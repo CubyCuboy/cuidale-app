@@ -1,4 +1,3 @@
-// Pruebas de los criterios C20-51 a C20-58, recargas con Mercado Pago y retiros (node --test).
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
@@ -172,7 +171,6 @@ test("Registrar destino MP acepta identificadores alfanuméricos (TESTUSER...)",
   assert.equal(cuenta.mpIdentificador, "TESTUSER7127016745970402067");
 });
 
-// ---------------- Recargas con Mercado Pago ----------------
 function fakeRes() {
   const r = { code: 0, body: "", headers: {} };
   r.status = (c) => { r.code = c; return r; };
@@ -257,7 +255,6 @@ test("Webhook: acredita y migra una recarga legacy (external_reference sin uid)"
   assert.equal(store.get("recargas/rcLegacy").estado, "aprobada");
 });
 
-// ---------------- Retiros ----------------
 test("Retiro: valida el mínimo y rechaza saldo insuficiente", async () => {
   await assert.rejects(call(P.retirarSaldo, REP, { monto: 500 }), (e) => e.code === "invalid-argument");
   store.set(`billetera/${REP}`, { uid: REP, saldo: 10000, movimientos: [] });
@@ -273,8 +270,8 @@ test("Retiro: el representante retira sin comisión", async () => {
   global.fetch = async () => ({ ok: true, status: 200, json: async () => ({ id: "payout1", status: "pending" }) });
   const r = await call(P.retirarSaldo, REP, { monto: 3000, cuentaId: "c1" });
   assert.equal(r.estado, "procesando");
-  assert.equal(r.comision, 0); // representante sin comisión
-  assert.equal(saldo(REP), 7000); // 10000 - 3000
+  assert.equal(r.comision, 0);
+  assert.equal(saldo(REP), 7000);
   const m = movimientos(REP).find((x) => x.id === r.movimientoId);
   assert.equal(m.tipoMovimiento, "retiro");
   assert.equal(m.monto, -3000);
@@ -290,8 +287,8 @@ test("Retiro: el cuidador paga comisión de 2%", async () => {
   global.fetch = async () => ({ ok: true, status: 200, json: async () => ({ id: "payout2", status: "pending" }) });
   const r = await call(P.retirarSaldo, CUI, { monto: 3000, cuentaId: "c2" });
   assert.equal(r.estado, "procesando");
-  assert.equal(r.comision, 60); // 2% de 3000
-  assert.equal(saldo(CUI), 6940); // 10000 - (3000 + 60)
+  assert.equal(r.comision, 60);
+  assert.equal(saldo(CUI), 6940);
   const m = movimientos(CUI).find((x) => x.id === r.movimientoId);
   assert.equal(m.monto, -3060);
   assert.equal(m.estado, "procesando");

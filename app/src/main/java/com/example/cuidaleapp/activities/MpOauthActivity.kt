@@ -27,8 +27,7 @@ class MpOauthActivity : ComponentActivity() {
         } else {
             startActivity(
                 Intent(this, MenuActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP
                     putExtra("TARGET_SCREEN", "CUENTAS")
                     putExtra("OAUTH_MP_ESTADO", estado)

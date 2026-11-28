@@ -232,9 +232,6 @@ async function sendEmailCode(email, type, uid) {
   const user = await findUserDocByEmailOrUid(email, uid);
   if (!user) throw new HttpsError("not-found", "Usuario no registrado");
 
-  // Reenvío: si ya existe un código del mismo tipo, se reemplaza (se elimina
-  // el viejo y se genera uno nuevo) sin chocar con el intervalo mínimo de 60s,
-  // pero respetando el límite horario.
   const previous = getCode(user.data, prefix);
   await enforceRateLimit("code_" + normalizedEmail, "solicitud", !!previous);
 
@@ -389,9 +386,6 @@ exports.resolveAccountByRut = onCall(
       ? data.linkedAccounts.some((a) => a.providerId === "email")
       : false;
 
-    // Cuentas vinculadas o heredadas pueden no tener el campo linkedAccounts con
-    // el proveedor "email". Consultamos Firebase Auth para confirmar si la
-    // cuenta realmente tiene contraseña (proveedor password).
     if (!hasPassword) {
       try {
         const authUser = await auth.getUserByEmail(email);
@@ -667,7 +661,6 @@ exports.cleanupTrashScheduler = onSchedule(
   {
     schedule: "every 12 hours",
     timeZone: "America/Santiago",
-    // Cloud Scheduler no está disponible en southamerica-west1; se usa east1.
     region: "southamerica-east1"
   },
   async () => {
@@ -688,9 +681,6 @@ exports.cleanupTrashScheduler = onSchedule(
   }
 );
 
-// Módulo de billetera/pagos. Se reexportan TODAS las funciones para que un
-// despliegue global (firebase deploy --only functions) no elimine las que ya
-// están activas en la nube (webhook, retorno, recargas y cobros).
 const {
   iniciarCobroTurno,
   webhookMercadoPago,
@@ -699,6 +689,7 @@ const {
   iniciarCobro,
   responderCambiosCobro,
   pagarCobro,
+  retirarSaldo,
   registrarCuentaDestino,
   webhookMercadoPagoPayout,
   iniciarOauthMp,
@@ -716,6 +707,7 @@ exports.crearRecarga = crearRecarga;
 exports.iniciarCobro = iniciarCobro;
 exports.responderCambiosCobro = responderCambiosCobro;
 exports.pagarCobro = pagarCobro;
+exports.retirarSaldo = retirarSaldo;
 exports.registrarCuentaDestino = registrarCuentaDestino;
 exports.webhookMercadoPagoPayout = webhookMercadoPagoPayout;
 exports.iniciarOauthMp = iniciarOauthMp;

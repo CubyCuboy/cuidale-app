@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -269,10 +270,16 @@ class MenuActivity : ComponentActivity() {
                 }
             }
 
+            // Procesa el retorno del OAuth de Mercado Pago UNA sola vez (fuera
+            // de la composición) y evita reprocesar al rotar/recomponer.
             val oauthEstado = intent.getStringExtra("OAUTH_MP_ESTADO")
-            if (!oauthEstado.isNullOrBlank()) {
-                billeteraViewModel.mostrarResultadoOauthMp(oauthEstado)
-                currentScreen = Cuentas(returnTo = Billetera)
+            var oauthResultadoConsumido by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(oauthEstado, oauthResultadoConsumido) {
+                if (!oauthEstado.isNullOrBlank() && !oauthResultadoConsumido) {
+                    oauthResultadoConsumido = true
+                    billeteraViewModel.mostrarResultadoOauthMp(oauthEstado)
+                    currentScreen = Cuentas(returnTo = Billetera)
+                }
             }
 
             BackHandler(enabled = currentScreen != Main) {
@@ -337,6 +344,15 @@ class MenuActivity : ComponentActivity() {
                         } else {
                             delay(100)
                         }
+                        showSplash = false
+                    }
+                }
+
+                // Red de seguridad: si por cualquier motivo los datos no cargan,
+                // el splash nunca debe dejar la app congelada.
+                LaunchedEffect(Unit) {
+                    if (showSplash) {
+                        kotlinx.coroutines.delay(6000)
                         showSplash = false
                     }
                 }
@@ -819,6 +835,7 @@ class MenuActivity : ComponentActivity() {
                                                             val cuentas by billeteraViewModel.cuentasDestino.collectAsState()
                                                             val oauthEnProceso by billeteraViewModel.oauthMpEnProceso.collectAsState()
                                                             val oauthMpFeedback by billeteraViewModel.oauthMpFeedback.collectAsState()
+                                                            val oauthMpUi by billeteraViewModel.oauthMpUi.collectAsState()
                                                             val cuentasFeedback by billeteraViewModel.cuentasFeedback.collectAsState()
                                                             val oauthMpAuthUrl by billeteraViewModel.oauthMpAuthUrl.collectAsState()
                                                             val abrirFormularioMpManual by billeteraViewModel.abrirFormularioMpManual.collectAsState()
@@ -827,6 +844,8 @@ class MenuActivity : ComponentActivity() {
                                                                 oauthEnProceso = oauthEnProceso,
                                                                 oauthMpFeedback = oauthMpFeedback,
                                                                 onConsumirOauthMpFeedback = { billeteraViewModel.consumirOauthMpFeedback() },
+                                                                oauthMpUi = oauthMpUi,
+                                                                onConsumirOauthMpUi = { billeteraViewModel.consumirOauthMpUi() },
                                                                 cuentasFeedback = cuentasFeedback,
                                                                 onConsumirCuentasFeedback = { billeteraViewModel.consumirCuentasFeedback() },
                                                                 oauthMpAuthUrl = oauthMpAuthUrl,

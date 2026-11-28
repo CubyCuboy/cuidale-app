@@ -34,8 +34,10 @@ import com.example.cuidaleapp.models.CuentaDestino
 import com.example.cuidaleapp.ui.components.HardShadowButton
 import com.example.cuidaleapp.ui.components.LogoBanco
 import com.example.cuidaleapp.ui.components.LogoCuenta
+import com.example.cuidaleapp.ui.components.OauthMpOverlay
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 import com.example.cuidaleapp.utils.CheckoutLauncher
+import com.example.cuidaleapp.viewmodel.OauthMpUi
 
 /**
  * Pantalla propia de cuentas de destino (bancarias y Mercado Pago).
@@ -59,6 +61,8 @@ fun CuentasScreen(
     onDesconectarMp: () -> Unit = {},
     oauthMpFeedback: String? = null,
     onConsumirOauthMpFeedback: () -> Unit = {},
+    oauthMpUi: OauthMpUi? = null,
+    onConsumirOauthMpUi: () -> Unit = {},
     cuentasFeedback: String? = null,
     onConsumirCuentasFeedback: () -> Unit = {},
     oauthMpAuthUrl: String? = null,
@@ -193,6 +197,14 @@ fun CuentasScreen(
                 )
             }
         }
+    }
+
+    if (oauthMpUi != null) {
+        OauthMpOverlay(
+            ui = oauthMpUi,
+            onReintentar = onVincularMp,
+            onDismiss = { onConsumirOauthMpUi() }
+        )
     }
 }
 

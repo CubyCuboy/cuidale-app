@@ -71,6 +71,7 @@ import com.example.cuidaleapp.models.SolicitudCuidado
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 import com.example.cuidaleapp.utils.MontoUtils
 import com.example.cuidaleapp.utils.RecargaUi
+import com.example.cuidaleapp.viewmodel.OauthMpUi
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -1508,4 +1509,190 @@ private fun estadoPorDefecto(tipo: String): String = when (tipo) {
     "pago" -> "aprobado"
     "retiro" -> "pendiente"
     else -> ""
+}
+
+/**
+ * Overlay de pantalla completa del flujo OAuth de Mercado Pago (vinculación).
+ * Estados: redirigiendo / procesando / final (éxito, error o cancelado).
+ */
+@Composable
+fun OauthMpOverlay(
+    ui: OauthMpUi,
+    onDismiss: () -> Unit,
+    onReintentar: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val vivid = MaterialTheme.colorScheme.primary
+    val custom = CuidaleThemeExtras.customColors
+    val isDark = CuidaleThemeExtras.customColors.isDark
+    val bgTop = if (isDark) Color(0xFF080D1A) else Color(0xFFEDF3FB)
+    val bgBottom = if (isDark) Color(0xFF141D36) else Color(0xFFF7FAFD)
+    val textoPrincipal = if (isDark) Color.White else Color(0xFF0F172A)
+
+    // Solo el estado final de éxito se autocierra; error/cancelado requieren
+    // que el usuario sepa qué pasó y cierre/Reintente.
+    LaunchedEffect(ui) {
+        val final = ui as? OauthMpUi.Final
+        if (final?.estado == "ok") {
+            kotlinx.coroutines.delay(3000)
+            onDismiss()
+        }
+    }
+
+    Dialog(
+        onDismissRequest = {
+            if (ui is OauthMpUi.Final) onDismiss()
+        },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = ui is OauthMpUi.Final,
+            dismissOnClickOutside = ui is OauthMpUi.Final
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(modifier)
+                .background(Brush.verticalGradient(listOf(bgTop, bgBottom)))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(460.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(vivid.copy(alpha = 0.28f), Color.Transparent)
+                        )
+                    )
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = 32.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Spacer(Modifier.weight(0.05f))
+
+                Text(
+                    text = "Mercado Pago",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = vivid.copy(alpha = 0.95f)
+                )
+
+                Spacer(Modifier.height(8.dp))
+
+                Text(
+                    text = when (ui) {
+                        OauthMpUi.Redirigiendo -> "Vinculando tu cuenta"
+                        OauthMpUi.Procesando -> "Confirmando vinculación"
+                        is OauthMpUi.Final -> when (ui.estado) {
+                            "ok" -> "¡Cuenta vinculada!"
+                            "cancelado" -> "Vinculación cancelada"
+                            else -> "No se pudo vincular"
+                        }
+                    },
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Black,
+                    color = textoPrincipal,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(Modifier.weight(0.08f))
+
+                when (ui) {
+                    OauthMpUi.Redirigiendo, OauthMpUi.Procesando -> {
+                        MpLoader()
+                        Spacer(Modifier.height(20.dp))
+                        Text(
+                            text = "Estamos abriendo Mercado Pago en tu navegador. Completa la autorización y al volver verás el resultado.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    is OauthMpUi.Final -> {
+                        var visible by remember { mutableStateOf(false) }
+                        LaunchedEffect(Unit) { visible = true }
+                        val scale by animateFloatAsState(
+                            targetValue = if (visible) 1f else 0.3f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessLow
+                            ),
+                            label = "oauthFinalScale"
+                        )
+                        val alpha by animateFloatAsState(
+                            targetValue = if (visible) 1f else 0f,
+                            animationSpec = tween(250),
+                            label = "oauthFinalAlpha"
+                        )
+                        val (icono, color) = when (ui.estado) {
+                            "ok" -> Icons.Default.CheckCircle to custom.success
+                            "cancelado" -> Icons.Default.Close to custom.warning
+                            else -> Icons.Default.ErrorOutline to MaterialTheme.colorScheme.error
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(120.dp)
+                                .clip(CircleShape)
+                                .background(color.copy(alpha = 0.14f * alpha))
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    this.alpha = alpha
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = icono,
+                                contentDescription = null,
+                                tint = color,
+                                modifier = Modifier.size(64.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(24.dp))
+                        Text(
+                            text = when (ui.estado) {
+                                "ok" -> "Ya puedes retirar tu saldo directamente a Mercado Pago."
+                                "cancelado" -> "No se realizaron cambios en tus cuentas."
+                                else -> ui.mensaje ?: "Ocurrió un error. Inténtalo nuevamente."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(32.dp))
+                        if (ui.estado == "error") {
+                            HardShadowButton(
+                                text = "Reintentar",
+                                containerColor = vivid,
+                                contentColor = Color.White,
+                                shadowColor = vivid.copy(alpha = 0.3f),
+                                modifier = Modifier.fillMaxWidth().height(52.dp),
+                                onClick = onReintentar
+                            )
+                            Spacer(Modifier.height(10.dp))
+                        }
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text(
+                                text = if (ui.estado == "ok") "Continuar" else "Cerrar",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.weight(0.10f))
+            }
+        }
+    }
 }

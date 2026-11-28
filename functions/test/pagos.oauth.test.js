@@ -1,4 +1,3 @@
-// Pruebas del OAuth de Mercado Pago Connect con Redirect URI https (retornoOauthMp).
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");

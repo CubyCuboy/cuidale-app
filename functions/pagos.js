@@ -1,27 +1,3 @@
-/*
- * Cuidale App v2.1 – Billetera (colección `billetera`), recargas con Mercado Pago
- * (Checkout Pro) y cobro de servicios.
- *
- * Modelo de datos:
- *   billetera/{uid}  Documento único por usuario (id = uid del dueño de la billetera).
- *                     { uid, saldo, actualizadoAt, movimientos: [ { id, tipoMovimiento,
- *                       monto, saldoResultante, referencia, descripcion, timestamp,
- *                       estado, emisorUid, receptorUid, paymentId, preferenceId } ] }
- *
- *   tipoMovimiento:
- *     - "recarga": abona saldo (Checkout Pro de Mercado Pago). Estado: pendiente → aprobada/rechazada.
- *     - "pago":    transfiere saldo entre billeteras (pago del representante al cuidador).
- *                  monto negativo para quien paga, positivo para quien recibe.
- *     - "retiro":  retiro de saldo (monto negativo). Función lista; payout por implementar.
- *
- *   cobros/{solicitudId}  { solicitudId, cuidadorUid, representanteUid, monto, horas,
- *                           comentario, estado, saldoSuficiente, ... }
- *   Estados de un cobro: pendiente | requiere_confirmacion | pagado | rechazado
- *
- * Secretos requeridos (firebase functions:secrets:set NOMBRE):
- *   MP_ACCESS_TOKEN     Access Token de la aplicación en Mercado Pago Developers.
- *   MP_WEBHOOK_SECRET   Clave secreta generada al configurar los Webhooks.
- */
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { defineSecret } = require("firebase-functions/params");
@@ -31,42 +7,21 @@ const crypto = require("crypto");
 const MP_ACCESS_TOKEN = defineSecret("MP_ACCESS_TOKEN");
 const MP_WEBHOOK_SECRET = defineSecret("MP_WEBHOOK_SECRET");
 
-// Credenciales OAuth de Mercado Pago Connect. En modo prueba no es obligatorio
-// configurarlas: el flujo cae a un modo de compatibilidad que vincula la cuenta
-// de la propia aplicación. Para producción, basta con setearlas y cambiar el
-// Access Token (MP_ACCESS_TOKEN) por el token real.
 const MP_CLIENT_ID = defineSecret("MP_CLIENT_ID");
 const MP_USER_ID = defineSecret("MP_USER_ID");
-// Client Secret de la MISMA aplicación de Mercado Pago que MP_CLIENT_ID y
-// MP_ACCESS_TOKEN (firebase functions:secrets:set MP_CLIENT_SECRET).
 const MP_CLIENT_SECRET = defineSecret("MP_CLIENT_SECRET");
 
-// OAuth de Mercado Pago Connect:
-//  - Mercado Pago solo acepta Redirect URI https, por eso se usa la función
-//    `retornoOauthMp`. Esa misma URL se registra en Mercado Pago Developers →
-//    tu aplicación → Configuración avanzada → URLs de redireccionamiento:
-//    https://southamerica-west1-cuidale-app.cloudfunctions.net/retornoOauthMp
-//  - La función canjea el código en el backend y luego abre la app con el
-//    deep link MP_OAUTH_DEEPLINK (declarado en AndroidManifest, MpOauthActivity).
 const MP_OAUTH_DEEPLINK = "cuidaleapp://oauthmp";
-const OAUTH_ESTADO_TTL_MS = 10 * 60 * 1000; // el state de OAuth vence en 10 minutos
+const OAUTH_ESTADO_TTL_MS = 10 * 60 * 1000;
 
 function mpOauthRedirectUri() {
   return functionUrl("retornoOauthMp");
 }
 
-/*
- * El modo prueba se detecta automáticamente según la credencial: si el Access
- * Token empieza con "TEST-", todo opera contra el sandbox. Al pasar a
- * producción solo hay que cambiar MP_ACCESS_TOKEN por el token real.
- */
 function mpModoPrueba() {
-  // Permite forzar el modo vía entorno (p.ej. MP_MODO_PRUEBA=false en producción
-  // si la credencial productiva también empezara con APP_USR-).
   const forzado = process.env.MP_MODO_PRUEBA;
   if (forzado !== undefined) return String(forzado) === "true";
   const token = String(MP_ACCESS_TOKEN.value() || "");
-  // Las credenciales de prueba de Mercado Pago usan prefijo TEST- o APP_USR-.
   return token.startsWith("TEST-") || token.startsWith("APP_USR-");
 }
 
@@ -84,11 +39,8 @@ const RUN_OPTIONS = { memory: "512MiB", timeoutSeconds: 60 };
 
 const db = () => admin.firestore();
 const FieldValue = admin.firestore.FieldValue;
-// Firestore no permite FieldValue.serverTimestamp() dentro de arreglos; para los
-// movimientos embebidos se usa un Timestamp concreto calculado en el servidor.
 const ahora = () => admin.firestore.Timestamp.now();
 
-// ---------------------------------------------------------------- utilidades
 
 function requireAuth(req) {
   if (!req.auth || !req.auth.uid) throw new HttpsError("unauthenticated", "Debes iniciar sesión.");
@@ -115,7 +67,6 @@ function functionUrl(name) {
   return `https://${REGION}-${projectId()}.cloudfunctions.net/${name}`;
 }
 
-/* Devuelve el rol del usuario autenticado (representante | cuidador | ""). */
 async function rolDeUsuario(uid) {
   try {
     const q = await db().collection("usuarios").where("uid", "==", uid).limit(1).get();
@@ -125,7 +76,6 @@ async function rolDeUsuario(uid) {
   }
 }
 
-/* Crea una notificación in-app; el trigger sendPushNotification de index.js envía el push. */
 async function notificar(uid, tipo, emisor, data) {
   try {
     const q = await db().collection("usuarios").where("uid", "==", uid).limit(1).get();
@@ -142,7 +92,6 @@ async function notificar(uid, tipo, emisor, data) {
   }
 }
 
-/* Lee la billetera de un usuario dentro de una transacción. */
 async function leerBilletera(tx, uid) {
   const ref = db().collection("billetera").doc(uid);
   const snap = await tx.get(ref);
@@ -154,7 +103,6 @@ async function leerBilletera(tx, uid) {
   };
 }
 
-/* Actualiza saldo y agregra un movimiento embebido en la billetera. */
 function agregarMovimiento(tx, billetera, mov) {
   tx.set(billetera.ref, {
     uid: billetera.ref.id,
@@ -168,7 +116,6 @@ function formatoCLP(n) {
   return "$" + Number(n).toLocaleString("es-CL");
 }
 
-/* Catálogo de bancos chilenos (código MP → nombre). Verificar códigos vigentes. */
 const BANCOS_CHILE = {
   "001": "Banco de Chile",
   "002": "Banco Internacional",
@@ -187,7 +134,6 @@ const BANCOS_CHILE = {
   "668": "Coopeuch"
 };
 
-/* Valida un RUT chileno (cuerpo + dígito verificador). */
 function validarRutChileno(rut) {
   const limpio = String(rut || "").replace(/\./g, "").replace(/-/g, "");
   const m = /^(\d{1,8})([0-9kK])$/.exec(limpio);
@@ -205,12 +151,10 @@ function validarRutChileno(rut) {
   return dvEsperado === dv;
 }
 
-/* Comisión por retiro: 2% con tope $5.000 CLP. */
 function calcularComisionRetiro(monto) {
   return Math.min(Math.round(monto * COMISION_RETIRO_PCT), COMISION_RETIRO_TOPE);
 }
 
-/* Convierte un detalle de Mercado Pago en un mensaje amigable. */
 function amigableDetalleRetiro(detalle) {
   const d = String(detalle || "").toLowerCase();
   if (
@@ -218,7 +162,7 @@ function amigableDetalleRetiro(detalle) {
     d.includes("does not exist") || d.includes("inexistente") ||
     d.includes("invalid receiver") || d.includes("receiver")
   ) {
-    return "La cuenta de destino no existe o no está habilitada para recibir retiros. Verifica los datos.";
+    return "Mercado Pago no encontró la cuenta de destino. Verifica que la cuenta vinculada por OAuth pertenezca a la misma aplicación y al mismo entorno (pruebas/producción) que el Access Token de la app, y que esté habilitada para recibir desembolsos.";
   }
   if (
     d.includes("account_not_verified") || d.includes("not verified") ||
@@ -232,7 +176,6 @@ function amigableDetalleRetiro(detalle) {
   return String(detalle || "No se pudo procesar el retiro.");
 }
 
-/* Lee una cuenta destino verificando que pertenezca al usuario. */
 async function leerCuentaDestino(uid, cuentaId) {
   if (!cuentaId) return null;
   const ref = db().collection("cuentas_bancarias").doc(String(cuentaId));
@@ -243,7 +186,6 @@ async function leerCuentaDestino(uid, cuentaId) {
   return { id: snap.id, ...d };
 }
 
-/* Calcula las horas de un turno desde "De HH:mm a HH:mm" (soporta cruce de medianoche). */
 function horasDesdeHorario(horarioStr) {
   const m = /de\s*(\d{1,2}):(\d{2})\s*a\s*(\d{1,2}):(\d{2})/i.exec(horarioStr || "");
   if (!m) return null;
@@ -254,7 +196,6 @@ function horasDesdeHorario(horarioStr) {
   return Math.round((minutos / 60) * 100) / 100;
 }
 
-/* Fecha de hoy en formato yyyy-MM-dd (huso de Chile). */
 function fechaHoyCL() {
   try {
     const dtf = new Intl.DateTimeFormat("en-CA", {
@@ -266,7 +207,6 @@ function fechaHoyCL() {
   }
 }
 
-// ---------------------------------------------------------------- Mercado Pago
 
 async function mpFetch(path, options) {
   const res = await fetch(`${MP_API}${path}`, {
@@ -285,10 +225,6 @@ async function mpFetch(path, options) {
   return body;
 }
 
-/*
- * Valida el encabezado x-signature de un webhook de Mercado Pago.
- * Plantilla firmada: "id:{data.id};request-id:{x-request-id};ts:{ts};" con HMAC-SHA256.
- */
 function firmaValida(req, secret) {
   const header = String(req.get("x-signature") || "");
   const requestId = String(req.get("x-request-id") || "");
@@ -309,9 +245,7 @@ function firmaValida(req, secret) {
   }
 }
 
-// ---------------------------------------------------------------- RECARGAS
 
-/* El usuario solicita recargar su billetera. Devuelve la URL del Checkout Pro. */
 exports.crearRecarga = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, async (req) => {
   const uid = requireAuth(req);
   const monto = toPesos(req.data && req.data.monto, "El monto");
@@ -319,7 +253,6 @@ exports.crearRecarga = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, as
     throw new HttpsError("invalid-argument", `El monto debe estar entre ${formatoCLP(MONTO_MIN_RECARGA)} y ${formatoCLP(MONTO_MAX_RECARGA)}.`);
   }
 
-  // Regla de negocio: solo los representantes pueden cargar saldo a su billetera.
   const rol = await rolDeUsuario(uid);
   if (rol !== "representante") {
     throw new HttpsError("permission-denied", "Solo los representantes pueden recargar la billetera.");
@@ -327,7 +260,6 @@ exports.crearRecarga = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, as
 
   const recargaId = nuevoMovimientoId();
 
-  // La recarga pendiente se guarda como movimiento embebido en la billetera del usuario.
   await db().runTransaction(async (tx) => {
     const billetera = await leerBilletera(tx, uid);
     agregarMovimiento(tx, billetera, {
@@ -354,8 +286,6 @@ exports.crearRecarga = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, as
         currency_id: "CLP",
         unit_price: monto
       }],
-      // Permite débito y crédito de cualquier medio soportado por Mercado Pago
-      // (no se excluye ningún método/tipo y se habilitan cuotas para crédito).
       payment_methods: {
         excluded_payment_methods: [],
         excluded_payment_types: [],
@@ -386,12 +316,6 @@ exports.crearRecarga = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, as
   return { recargaId, url };
 });
 
-/* Página a la que vuelve el navegador después del pago; devuelve al usuario a la app.
- * En Android con Chrome se responde con un redirect HTTP 302 al esquema intent://,
- * que es la forma más confiable de abrir la app automáticamente. Para el resto de
- * casos (escritorio, iOS, otros navegadores) se sirve una página HTML con botón y
- * deep link directo como respaldo.
- */
 exports.retornoPago = onRequest({ memory: "256MiB" }, (req, res) => {
   const estado = String(req.query.estado || "pendiente").replace(/[^a-z_]/gi, "");
   const recarga = String(req.query.recarga || "").replace(/[^a-z0-9%23]/gi, "");
@@ -400,8 +324,6 @@ exports.retornoPago = onRequest({ memory: "256MiB" }, (req, res) => {
   const ua = String(req.get("user-agent") || "");
   const esChromeAndroid = /Android/i.test(ua) && /Chrome\//i.test(ua);
 
-  // En móviles Android con Chrome, un redirect 302 a intent:// abre la app de
-  // forma automática (navegación de nivel superior iniciada por el usuario).
   if (esChromeAndroid && req.query.ui !== "html") {
     res.set("Cache-Control", "no-store, no-cache, must-revalidate");
     res.redirect(302, intent);
@@ -441,11 +363,6 @@ window.addEventListener("load", function(){
 </script></body></html>`);
 });
 
-/* Webhook de Mercado Pago: acredita la recarga solo si el pago está aprobado. Idempotente.
- * Soporta dos formatos de external_reference:
- *   - Nuevo: `${uid}#${recargaId}` (movimiento embebido en `billetera/{uid}`).
- *   - Legacy: `${recargaId}` (documento en la colección `recargas`): migra y acredita.
- */
 exports.webhookMercadoPago = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN, MP_WEBHOOK_SECRET] }, async (req, res) => {
   if (req.method !== "POST") {
     res.status(405).send("Método no permitido");
@@ -478,7 +395,6 @@ exports.webhookMercadoPago = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOK
         return;
       }
     } else if (ext) {
-      // Compatibilidad: pago creado con el modelo anterior (solo id de recarga).
       legacyRef = db().collection("recargas").doc(ext);
       const legacySnap = await legacyRef.get();
       if (!legacySnap.exists) {
@@ -506,8 +422,6 @@ exports.webhookMercadoPago = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOK
       );
       const mov = idx >= 0 ? billetera.movimientos[idx] : null;
 
-      // Si no existe el movimiento en el modelo nuevo pero hay una recarga legacy,
-      // se migra: se crea la billetera (si falta) con su saldo y movimiento.
       let montoRecarga = mov ? Number(mov.monto) : 0;
       if (!montoRecarga && legacyRef) {
         const legacySnap = await tx.get(legacyRef);
@@ -515,7 +429,7 @@ exports.webhookMercadoPago = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOK
       }
       if (!montoRecarga) return;
 
-      if (mov && mov.estado === "aprobada") return; // ya acreditada
+      if (mov && mov.estado === "aprobada") return;
 
       if (pago.status === "approved") {
         if (Number(pago.transaction_amount) !== montoRecarga || pago.currency_id !== "CLP") {
@@ -579,7 +493,6 @@ exports.webhookMercadoPago = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOK
       }
     });
 
-    // Notificar una sola vez cuando la recarga queda aprobada.
     const final = await billeteraRef.get();
     if (final.exists) {
       const mov = (final.data().movimientos || []).find((m) => m.id === recargaId);
@@ -606,17 +519,11 @@ exports.webhookMercadoPago = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOK
     res.status(200).send("OK");
   } catch (e) {
     console.error("webhookMercadoPago error:", e);
-    res.status(500).send("Error"); // Mercado Pago reintentará
+    res.status(500).send("Error");
   }
 });
 
-// ---------------------------------------------------------------- RETIROS
 
-/*
- * Registra un destino de retiro (cuenta bancaria o cuenta Mercado Pago).
- * Se permiten varias cuentas por usuario y NO se exige que la cuenta esté a
- * nombre del usuario ni que el RUT coincida con el del autenticado.
- */
 exports.registrarCuentaDestino = onCall(RUN_OPTIONS, async (req) => {
   const uid = requireAuth(req);
   const d = req.data || {};
@@ -652,7 +559,6 @@ exports.registrarCuentaDestino = onCall(RUN_OPTIONS, async (req) => {
     }
     const esEmail = /^[\w.+-]+@[\w-]+\.[\w.]+$/.test(mpIdentificador);
     const esId = /^\d+$/.test(mpIdentificador);
-    // Acepta IDs de usuario de Mercado Pago (ej. TESTUSER...) y similares.
     const esAlfa = /^[A-Za-z0-9_-]{4,}$/.test(mpIdentificador);
     if (!esEmail && !esId && !esAlfa) {
       throw new HttpsError("invalid-argument", "Identificador de Mercado Pago no válido.");
@@ -660,7 +566,6 @@ exports.registrarCuentaDestino = onCall(RUN_OPTIONS, async (req) => {
     base.mpIdentificador = mpIdentificador;
   }
 
-  // Evitar duplicados exactos.
   const existentes = await db().collection("cuentas_bancarias")
     .where("uid", "==", uid)
     .get();
@@ -696,7 +601,6 @@ exports.registrarCuentaDestino = onCall(RUN_OPTIONS, async (req) => {
   };
 });
 
-/* Construye el cuerpo del payout según el tipo de destino (banco / MP). */
 function construirBodyPayout(cuenta, monto, uid, movimientoId) {
   const esBanco = cuenta.tipoDestino === "banco";
   const body = {
@@ -704,8 +608,6 @@ function construirBodyPayout(cuenta, monto, uid, movimientoId) {
     type: esBanco ? "bank_transfer" : "mercado_pago_account",
     external_reference: `${uid}#${movimientoId}`,
     description: "Retiro Cuidale App",
-    // IMPORTANTE: sin esta URL Mercado Pago no notifica el estado del payout
-    // y el retiro quedaría "procesando" para siempre.
     notification_url: functionUrl("webhookMercadoPagoPayout")
   };
 
@@ -724,24 +626,15 @@ function construirBodyPayout(cuenta, monto, uid, movimientoId) {
     if (cuenta.email) receiver.email = String(cuenta.email);
     body.receiver = receiver;
   } else {
-    // Para cuentas de Mercado Pago el receptor se identifica con su user_id
-    // (account_id). No se envían first_name/identification vacíos: pueden hacer
-    // fallar la creación del payout en sandbox/producción.
     body.receiver = {
       mercado_pago_account: {
         account_id: String(cuenta.accountIdMp || "")
       }
     };
-    if (cuenta.email) body.receiver.email = String(cuenta.email);
   }
   return body;
 }
 
-/*
- * Retira saldo de la billetera hacia una cuenta bancaria o una cuenta de
- * Mercado Pago usando la API de Payouts. Comisión 2% (tope $5.000), tope por
- * retiro $200.000 y máximo RETIROS_MAX_POR_DIA retiros por día.
- */
 exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, async (req) => {
   const uid = requireAuth(req);
   const monto = toPesos(req.data && req.data.monto, "El monto");
@@ -759,17 +652,12 @@ exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, as
     throw new HttpsError("failed-precondition", "Debes registrar un destino de retiro.");
   }
 
-  // La comisión por retiro (2% tope $5.000) aplica solo al cuidador. El
-  // representante retira sin comisión.
   const rol = await rolDeUsuario(uid);
   const aplicaComision = rol !== "representante";
   const comision = aplicaComision ? calcularComisionRetiro(monto) : 0;
   const totalDebito = monto + comision;
   const hoy = fechaHoyCL();
 
-  // Para destinos de Mercado Pago el receptor se identifica con su ID numérico
-  // de usuario. Si el registro trae otro formato (correo/nickname) avisamos
-  // antes de descontar saldo y evitar errores tipo "not found" de MP.
   if (cuenta.tipoDestino === "mercado_pago") {
     const accountIdMp = String(cuenta.mpUserId || cuenta.mpIdentificador || "").trim();
     if (!/^\d+$/.test(accountIdMp)) {
@@ -777,6 +665,19 @@ exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, as
         "failed-precondition",
         "Para retirar a Mercado Pago registra el ID numérico de tu cuenta (el número de usuario, no el correo ni el apodo)."
       );
+    }
+    try {
+      const respUser = await fetch(`${MP_API}/users/${accountIdMp}`, {
+        headers: { Authorization: `Bearer ${MP_ACCESS_TOKEN.value()}` }
+      });
+      if (respUser.status === 404) {
+        throw new HttpsError(
+          "failed-precondition",
+          "Mercado Pago no encontró la cuenta vinculada para retirar. Confirma que la cuenta OAuth pertenezca a la misma aplicación y al mismo entorno (pruebas/producción) que el Access Token de la app."
+        );
+      }
+    } catch (e) {
+      if (e instanceof HttpsError) throw e;
     }
   }
 
@@ -832,8 +733,6 @@ exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, as
     titular: cuenta.titular,
     rut: cuenta.rut,
     email: cuenta.email,
-    // Para MP se prioriza el user_id obtenido vía Connect (mpUserId); si no,
-    // se usa el identificador registrado (número de usuario o TESTUSER…).
     accountIdMp: String(cuenta.mpUserId || cuenta.mpIdentificador || "")
   }, monto, uid, resultado.movimientoId);
     let mpErrorDetalle = "";
@@ -856,6 +755,9 @@ exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, as
       payout = data;
     } catch (e) {
       console.error("Payout create error:", e);
+      console.error("Payout debug: cuentaMp=" + String(cuenta.mpUserId || "") +
+        " tokenPrefijo=" + String(MP_ACCESS_TOKEN.value() || "").slice(0, 5) +
+        " mpError=" + (mpErrorDetalle || ""));
       const detalle = amigableDetalleRetiro(mpErrorDetalle || e.message || "No se pudo crear el payout");
       await db().runTransaction(async (tx) => {
         const billetera = await leerBilletera(tx, uid);
@@ -884,10 +786,6 @@ exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, as
       throw new HttpsError("failed-precondition", detalle);
     }
 
-  // Evalúa el estado inicial del payout. Si ya viene resuelto (aprobado o
-  // rechazado), se actualiza el movimiento de inmediato sin depender del
-  // webhook. Si queda pending/processing, el webhook (notification_url) lo
-  // resolverá después.
   const payoutStatus = String(payout.status || "");
   const payoutDetalle = amigableDetalleRetiro(String(payout.status_detail || payoutStatus));
   let estadoFinal = "procesando";
@@ -919,7 +817,6 @@ exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, as
       }, { merge: true });
       estadoFinal = "rechazada";
     } else {
-      // pending / processing / in_process: se guarda el payoutId y se espera webhook.
       billetera.movimientos[idx] = conPayoutId;
       tx.set(billetera.ref, { movimientos: billetera.movimientos }, { merge: true });
     }
@@ -940,10 +837,6 @@ exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, as
   };
 });
 
-/*
- * Webhook de Mercado Pago para el estado de los Payouts. Acredita el retiro
- * cuando se procesa y revierte el saldo cuando se rechaza/cancela. Idempotente.
- */
 exports.webhookMercadoPagoPayout = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN, MP_WEBHOOK_SECRET] }, async (req, res) => {
   if (req.method !== "POST") {
     res.status(405).send("Método no permitido");
@@ -983,7 +876,7 @@ exports.webhookMercadoPagoPayout = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCE
       );
       if (idx < 0) return;
       const mov = billetera.movimientos[idx];
-      if (["aprobada", "rechazada"].includes(mov.estado)) return; // idempotente
+      if (["aprobada", "rechazada"].includes(mov.estado)) return;
 
       if (payout.status === "processed" || payout.status === "completed") {
         billetera.movimientos[idx] = { ...mov, estado: "aprobada", payoutId, fechaAcreditado: ahora() };
@@ -1035,12 +928,7 @@ exports.webhookMercadoPagoPayout = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCE
   }
 });
 
-// ---------------------------------------------------------------- COBROS
 
-/*
- * C20-51 / C20-52 / C20-53 / C20-54: el cuidador inicia el cobro del servicio.
- * data: { solicitudId, monto?, horas?, comentario? }  (si no se envían monto/horas se usan los acordados)
- */
 exports.iniciarCobro = onCall(RUN_OPTIONS, async (req) => {
   const uid = requireAuth(req);
   const d = req.data || {};
@@ -1048,11 +936,10 @@ exports.iniciarCobro = onCall(RUN_OPTIONS, async (req) => {
   if (!solicitudId) throw new HttpsError("invalid-argument", "Falta el servicio a cobrar.");
 
   const solRef = db().collection("solicitudes").doc(solicitudId);
-  const cobroRef = db().collection("cobros").doc(solicitudId); // un cobro por servicio: evita duplicados
+  const cobroRef = db().collection("cobros").doc(solicitudId);
 
   const resultado = await db().runTransaction(async (tx) => {
     const solSnap = await tx.get(solRef);
-    // C20-54: servicio inexistente, cancelado o que no pertenece al cuidador
     if (!solSnap.exists || solSnap.data().estado !== "cerrada" || solSnap.data().cuidadorUid !== uid) {
       throw new HttpsError("failed-precondition", "No existe un servicio activo que te vincule con este representante.");
     }
@@ -1060,7 +947,6 @@ exports.iniciarCobro = onCall(RUN_OPTIONS, async (req) => {
     const cobroSnap = await tx.get(cobroRef);
     if (cobroSnap.exists) {
       const estado = cobroSnap.data().estado;
-      // C20-53: ya existe un cobro activo
       if (COBRO_ACTIVO.includes(estado)) throw new HttpsError("already-exists", "Ya existe un proceso de cobro activo para este servicio.");
       if (estado === "pagado") throw new HttpsError("failed-precondition", "Este servicio ya fue pagado.");
     }
@@ -1072,7 +958,6 @@ exports.iniciarCobro = onCall(RUN_OPTIONS, async (req) => {
     const monto = d.monto != null ? toPesos(d.monto, "El monto") : montoAcordado;
     const horas = d.horas != null ? Number(d.horas) : horasAcordadas;
     if (!Number.isFinite(horas) || horas < 0) throw new HttpsError("invalid-argument", "Horas inválidas.");
-    // C20-52: datos diferentes a los pre-acordados requieren confirmación del representante
     const cambios = monto !== montoAcordado || horas !== horasAcordadas;
 
     const bill = await leerBilletera(tx, sol.representanteUid);
@@ -1102,7 +987,6 @@ exports.iniciarCobro = onCall(RUN_OPTIONS, async (req) => {
   return { cobroId: resultado.id, estado: resultado.estado, saldoSuficiente: resultado.saldoSuficiente };
 });
 
-/* C20-52: el representante acepta o rechaza los cambios de monto/horas. data: { cobroId, aceptar } */
 exports.responderCambiosCobro = onCall(RUN_OPTIONS, async (req) => {
   const uid = requireAuth(req);
   const cobroId = String((req.data && req.data.cobroId) || "");
@@ -1129,10 +1013,6 @@ exports.responderCambiosCobro = onCall(RUN_OPTIONS, async (req) => {
   return { estado: cobro.estado };
 });
 
-/*
- * C20-55 / C20-56 / C20-57 / C20-58: el representante paga el cobro desde su billetera.
- * La transferencia es atómica y, si se aprueba, finaliza el servicio. data: { cobroId }
- */
 exports.pagarCobro = onCall(RUN_OPTIONS, async (req) => {
   const uid = requireAuth(req);
   const cobroId = String((req.data && req.data.cobroId) || "");
@@ -1140,7 +1020,6 @@ exports.pagarCobro = onCall(RUN_OPTIONS, async (req) => {
 
   const r = await db().runTransaction(async (tx) => {
     const snap = await tx.get(cobroRef);
-    // C20-57: servicio ya finalizado o sin cobro pendiente
     if (!snap.exists) return { ok: false, motivo: "sin_cobro" };
     const c = snap.data();
     if (c.representanteUid !== uid) throw new HttpsError("permission-denied", "Este cobro no te corresponde.");
@@ -1153,13 +1032,11 @@ exports.pagarCobro = onCall(RUN_OPTIONS, async (req) => {
     const saldoRep = repBilletera.saldo;
     const saldoCui = cuiBilletera.saldo;
 
-    // C20-56 / C20-58: saldo insuficiente
     if (saldoRep < c.monto) {
       tx.update(cobroRef, { saldoSuficiente: false, updatedAt: FieldValue.serverTimestamp() });
       return { ok: false, motivo: "saldo_insuficiente", c, saldoRep };
     }
 
-    // C20-55: transferencia atómica entre billeteras (movimientos embebidos).
     const nuevoRep = saldoRep - c.monto;
     const nuevoCui = saldoCui + c.monto;
     const timestamp = ahora();
@@ -1228,7 +1105,6 @@ exports.pagarCobro = onCall(RUN_OPTIONS, async (req) => {
   return { estado: "pagado" };
 });
 
-/* Equivalente en servidor de SolicitudViewModel.finalizarServicio(): historial + cierre del servicio. */
 async function finalizarServicio(c) {
   try {
     const solRef = db().collection("solicitudes").doc(c.solicitudId);
@@ -1271,12 +1147,6 @@ async function finalizarServicio(c) {
   }
 }
 
-/*
- * Modelo único: contrato multi-turno con tarifa horaria.
- * C20-51 / C20-53 / C20-54: el cuidador finaliza un turno e inicia su cobro.
- * data: { solicitudId, horas?, comentario? }
- * Crea el turno y el cobro borrador SIN cerrar el contrato (la solicitud sigue viva).
- */
 exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
   const uid = requireAuth(req);
   const d = req.data || {};
@@ -1310,10 +1180,6 @@ exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
     const bill = await leerBilletera(tx, sol.representanteUid);
     const saldoRep = bill.saldo;
 
-    // Un turno por día (C20-53): si ya existe uno activo del mismo cuidador,
-    // se reutiliza (idempotencia) actualizando horas/comentario en lugar de
-    // rechazar. Solo se rechaza si el turno activo de hoy pertenece a otro
-    // cuidador o ya fue pagado/rechazado.
     const existentes = await db().collection("turnos").where("solicitudId", "==", solicitudId).get();
     const activoHoy = existentes.docs.find((doc) => {
       const t = doc.data();
@@ -1360,7 +1226,6 @@ exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
       confirmaciones: {}, propuestaTarifa: null, propuestaPor: "",
       observaciones: {}, registroInformeId: ""
     });
-    // El cobro usa los nombres que lee la app (monto, horas, tarifaHora).
     tx.set(db().collection("cobros").doc(turnoId), {
       id: turnoId, solicitudId, turnoId,
       cuidadorUid: uid, cuidadorNombre: String(sol.cuidadorNombre || ""),
@@ -1388,27 +1253,13 @@ exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
   };
 });
 
-// Expuesto solo para pruebas unitarias (no enumerable: no se despliega como función)
-/* ---------- Mercado Pago Connect: conexión de cuenta para retiros ---------- */
-// Modelo Marketplace (Mercado Pago Connect):
-//  - Cada usuario vincula su cuenta MP mediante OAuth (authorization code).
-//  - La plataforma guarda el access_token del vendedor en mp_conexiones/{uid}
-//    (solo backend) y registra su user_id como destino de retiro.
-//  - Los payouts se crean con el Access Token de la app (MP_ACCESS_TOKEN) y el
-//    account_id del vendedor, por lo que al pasar a producción solo hay que
-//    cambiar MP_ACCESS_TOKEN por el token real.
-//  - Sin MP_CLIENT_ID/MP_CLIENT_SECRET (modo prueba) el flujo usa la cuenta de
-//    la propia aplicación como destino (compatibilidad/demo).
 
-// Lee un secreto opcional sin lanzar error si aún no está configurado.
 function valorSecreto(param) {
   try { return String(param.value() || "").trim(); } catch (_) { return ""; }
 }
 
 function upsertCuentaMp(uid, userId, email) {
   const idResuelto = String(userId || "").trim() || String(email || "").trim();
-  // Nunca guardamos un identificador sintético: si no se pudo resolver uno
-  // real, la conexión falla y el usuario debe ingresar su ID numérico a mano.
   if (!idResuelto) return Promise.resolve(null);
   return db().collection("cuentas_bancarias")
     .where("uid", "==", uid)
@@ -1438,16 +1289,10 @@ function upsertCuentaMp(uid, userId, email) {
     });
 }
 
-/* ¿Están configuradas las credenciales OAuth (client_id + client_secret)? */
 function oauthMpConfigurado() {
   return Boolean(valorSecreto(MP_CLIENT_ID) && valorSecreto(MP_CLIENT_SECRET));
 }
 
-/*
- * Devuelve la URL de autorización OAuth de Mercado Pago Connect ("" si faltan
- * credenciales). `state` es un valor aleatorio de un solo uso guardado en
- * mp_oauth_estados/{state}; NO se usa el uid para evitar ataques CSRF.
- */
 function urlAutorizacionMp(state) {
   if (!oauthMpConfigurado()) return "";
   const params = new URLSearchParams({
@@ -1460,7 +1305,6 @@ function urlAutorizacionMp(state) {
   return `https://auth.mercadopago.com/authorization?${params.toString()}`;
 }
 
-/* Intercambia el código de autorización por el token del vendedor (Connect). */
 async function canjearCodeOauthMp(code) {
   const clientId = valorSecreto(MP_CLIENT_ID);
   const clientSecret = valorSecreto(MP_CLIENT_SECRET);
@@ -1490,7 +1334,6 @@ async function canjearCodeOauthMp(code) {
   };
 }
 
-/* Fallback (demo): resuelve la cuenta MP de la propia aplicación. */
 async function resolverCuentaMpApp() {
   let userId = "";
   let email = "";
@@ -1514,7 +1357,6 @@ exports.iniciarOauthMp = onCall(
   async (req) => {
     const uid = requireAuth(req);
     if (oauthMpConfigurado()) {
-      // state aleatorio de un solo uso, ligado al usuario y con vencimiento.
       const state = crypto.randomBytes(24).toString("hex");
       await db().collection("mp_oauth_estados").doc(state).set({
         uid,
@@ -1524,7 +1366,6 @@ exports.iniciarOauthMp = onCall(
       const authUrl = urlAutorizacionMp(state);
       return { ok: true, authUrl, requiereRedirect: true };
     }
-    // Modo prueba: sin client_id se intenta vincular la cuenta de la app.
     const { userId, email } = await resolverCuentaMpApp();
     const creada = await upsertCuentaMp(uid, userId, email);
     if (!creada) {
@@ -1534,13 +1375,6 @@ exports.iniciarOauthMp = onCall(
   }
 );
 
-/*
- * Compatibilidad con versiones anteriores de la app. Con OAuth configurado el
- * código se canjea en `retornoOauthMp` (backend), así que aquí NO se aceptan
- * códigos: un código recibido por deep link no se puede ligar de forma segura
- * al usuario (sin state). Sin OAuth configurado (demo) vincula la cuenta de la
- * propia aplicación, como antes.
- */
 exports.canjearOauthMp = onCall(
   { ...RUN_OPTIONS, secrets: [MP_CLIENT_ID, MP_CLIENT_SECRET, MP_USER_ID, MP_ACCESS_TOKEN] },
   async (req) => {
@@ -1554,7 +1388,6 @@ exports.canjearOauthMp = onCall(
       throw new HttpsError("failed-precondition", "No se completó la vinculación con Mercado Pago. Vuelve a intentarlo desde Cuentas.");
     }
 
-    // Fallback (demo): intenta vincular la cuenta de la aplicación.
     const { userId, email } = await resolverCuentaMpApp();
     const creadaFallback = await upsertCuentaMp(uid, userId, email);
     if (!creadaFallback) {
@@ -1564,11 +1397,6 @@ exports.canjearOauthMp = onCall(
   }
 );
 
-/*
- * Guarda la conexión OAuth del usuario. Los tokens del vendedor van en
- * mp_conexiones/{uid}, colección SIN reglas de lectura para la app (solo
- * backend), y no dentro de la billetera, que el usuario sí puede leer.
- */
 async function guardarConexionMp(uid, conexion) {
   await db().collection("mp_conexiones").doc(uid).set({
     uid,
@@ -1578,12 +1406,10 @@ async function guardarConexionMp(uid, conexion) {
     public_key: conexion.publicKey,
     actualizadoAt: Date.now()
   });
-  // upsertCuentaMp devuelve null solo si no hay un identificador real.
   const resultado = await upsertCuentaMp(uid, conexion.userId, conexion.email);
   return resultado !== null;
 }
 
-/* Página/redirect que devuelve al usuario a la app tras el OAuth. */
 function responderRetornoOauth(req, res, estado) {
   const query = `estado=${estado}`;
   const fallbackHtml = `${functionUrl("retornoOauthMp")}?${query}&ui=html`;
@@ -1613,12 +1439,6 @@ a.btn{display:block;margin-top:22px;padding:14px 20px;background:#1F4E79;color:#
 <a class="btn" href="${directo}">Volver a la app</a></div></body></html>`);
 }
 
-/*
- * Redirect URI (https) del OAuth de Mercado Pago. Recibe ?code&state, valida el
- * state (existe, no vencido, un solo uso), canjea el código en el backend con
- * el Client Secret y vuelve a la app con cuidaleapp://oauthmp?estado=ok|error.
- * El código nunca pasa por el teléfono.
- */
 exports.retornoOauthMp = onRequest(
   { ...RUN_OPTIONS, secrets: [MP_CLIENT_ID, MP_CLIENT_SECRET] },
   async (req, res) => {
@@ -1638,7 +1458,7 @@ exports.retornoOauthMp = onRequest(
       const uid = await db().runTransaction(async (tx) => {
         const snap = await tx.get(estadoRef);
         if (!snap.exists) return null;
-        tx.delete(estadoRef); // un solo uso
+        tx.delete(estadoRef);
         const d = snap.data() || {};
         if (!d.uid || Number(d.expiraAt || 0) < Date.now()) return null;
         return String(d.uid);
@@ -1661,11 +1481,9 @@ exports.retornoOauthMp = onRequest(
   }
 );
 
-/* Desvincula la cuenta de Mercado Pago: elimina el destino y limpia la conexión. */
 exports.desvincularMp = onCall(RUN_OPTIONS, async (req) => {
   const uid = requireAuth(req);
 
-  // Elimina la cuenta destino tipo Mercado Pago del usuario.
   const cuentasQ = await db().collection("cuentas_bancarias")
     .where("uid", "==", uid)
     .where("tipoDestino", "==", "mercado_pago")
@@ -1676,7 +1494,6 @@ exports.desvincularMp = onCall(RUN_OPTIONS, async (req) => {
     batch.delete(doc.ref);
   }
 
-  // Borra los tokens guardados y limpia el campo antiguo de la billetera.
   batch.delete(db().collection("mp_conexiones").doc(uid));
   batch.set(db().collection("billetera").doc(uid), {
     mp_conexion: admin.firestore.FieldValue.delete()
@@ -1686,7 +1503,6 @@ exports.desvincularMp = onCall(RUN_OPTIONS, async (req) => {
   return { ok: true };
 });
 
-/* Cancela una recarga pendiente (la marca como rechazada en Firestore). */
 exports.cancelarRecarga = onCall(RUN_OPTIONS, async (req) => {
   const uid = requireAuth(req);
   const recargaId = String((req.data && req.data.recargaId) || "");
@@ -1713,12 +1529,10 @@ exports.cancelarRecarga = onCall(RUN_OPTIONS, async (req) => {
   return { ok: true };
 });
 
-/* Scheduler: consulta a Mercado Pago y sanea recargas huérfanas en "pendiente". */
 exports.sincronizarRecargasPendientes = onSchedule(
   {
     schedule: "every 12 hours",
     timeZone: "America/Santiago",
-    // Cloud Scheduler no está disponible en southamerica-west1; se usa east1.
     region: "southamerica-east1",
     timeoutSeconds: 300,
     secrets: [MP_ACCESS_TOKEN]
@@ -1754,7 +1568,6 @@ exports.sincronizarRecargasPendientes = onSchedule(
               } else if (["rejected", "cancelled", "refunded", "charged_back"].includes(status)) {
                 nuevo = { estado: "rechazada", paymentId: pagoId, detalle: `MP: ${status}` };
               }
-              // "pending"/"in_process" se dejan intactos (aún puede confirmarse).
             }
           } catch (e) {
             console.error("mp payment search error:", e.message);

@@ -41,6 +41,13 @@ sealed class RetiroUi {
     data class Final(val estado: String, val mensaje: String? = null) : RetiroUi()
 }
 
+/** Estado del flujo OAuth de Mercado Pago (vinculación de cuenta). */
+sealed class OauthMpUi {
+    object Redirigiendo : OauthMpUi()
+    object Procesando : OauthMpUi()
+    data class Final(val estado: String, val mensaje: String? = null) : OauthMpUi()
+}
+
 /**
  * ViewModel de billetera y cobros.
  * La billetera vive en la colección `billetera/{uid}` con el saldo y un arreglo
@@ -90,6 +97,10 @@ class BilleteraViewModel : ViewModel() {
     // una vez en la pantalla de cuentas y luego se limpia.
     private val _oauthMpFeedback = MutableStateFlow<String?>(null)
     val oauthMpFeedback: StateFlow<String?> = _oauthMpFeedback
+
+    // Estado del flujo OAuth de Mercado Pago (redirigiendo/procesando/final).
+    private val _oauthMpUi = MutableStateFlow<OauthMpUi?>(null)
+    val oauthMpUi: StateFlow<OauthMpUi?> = _oauthMpUi
 
     // URL de autorización OAuth (Mercado Pago Connect) para abrir en navegador.
     private val _oauthMpAuthUrl = MutableStateFlow<String?>(null)
@@ -327,7 +338,11 @@ class BilleteraViewModel : ViewModel() {
                 rut = rut,
                 mpIdentificador = mpIdentificador
             )
-                .onSuccess { _cuentasFeedback.value = "Cuenta guardada correctamente" }
+                .onSuccess { _cuentasFeedback.value = "Cuenta guardada correctamente"
+                    if (tipoDestino == CuentaDestino.TIPO_MP) {
+                        _oauthMpUi.value = OauthMpUi.Final("ok")
+                    }
+                }
                 .onFailure { e ->
                     val codigo = (e as? FirebaseFunctionsException)?.code?.name?.lowercase()?.replace('_', '-')
                     val server = (e as? FirebaseFunctionsException)?.message
@@ -393,25 +408,31 @@ class BilleteraViewModel : ViewModel() {
     fun iniciarVincularMp() {
         if (_oauthMpEnProceso.value) return
         _oauthMpEnProceso.value = true
+        _oauthMpUi.value = OauthMpUi.Redirigiendo
         viewModelScope.launch {
             FirebaseFunctionsApi.mpOauthIniciar()
                 .onSuccess { data ->
                     _oauthMpEnProceso.value = false
                     val authUrl = data["authUrl"].orEmpty()
                     if (authUrl.isNotBlank()) {
+                        // El navegador (Chrome Custom Tabs) se abrirá; el overlay
+                        // permanece en "redirigiendo" hasta el retorno.
                         _oauthMpAuthUrl.value = authUrl
                     } else {
                         // Sin client_id configurado: no hay OAuth; se abre el
                         // formulario manual para ingresar el User ID numérico.
+                        _oauthMpUi.value = null
                         _oauthMpFeedback.value = "Vincula tu cuenta ingresando tu User ID numérico."
                         _abrirFormularioMpManual.value = true
                     }
                 }
                 .onFailure { e ->
                     _oauthMpEnProceso.value = false
-                    _oauthMpFeedback.value =
+                    val mensaje =
                         if (e is FirebaseFunctionsException) e.message ?: "Error al vincular Mercado Pago."
                         else "Error de conexión al vincular Mercado Pago."
+                    _oauthMpUi.value = OauthMpUi.Final("error", mensaje)
+                    _oauthMpFeedback.value = mensaje
                 }
         }
     }
@@ -433,12 +454,15 @@ class BilleteraViewModel : ViewModel() {
                 .onSuccess {
                     _oauthMpEnProceso.value = false
                     _oauthMpFeedback.value = "Mercado Pago conectado correctamente"
+                    _oauthMpUi.value = OauthMpUi.Final("ok")
                 }
                 .onFailure { e ->
                     _oauthMpEnProceso.value = false
-                    _oauthMpFeedback.value =
+                    val mensaje =
                         if (e is FirebaseFunctionsException) e.message ?: "Error al vincular Mercado Pago."
                         else "Error de conexión al vincular Mercado Pago."
+                    _oauthMpUi.value = OauthMpUi.Final("error", mensaje)
+                    _oauthMpFeedback.value = mensaje
                 }
         }
     }
@@ -452,11 +476,21 @@ class BilleteraViewModel : ViewModel() {
         _oauthMpEnProceso.value = false
         when (estado.lowercase()) {
             "ok" -> {
+                _oauthMpUi.value = OauthMpUi.Final("ok")
                 _oauthMpFeedback.value = "Cuenta de Mercado Pago vinculada"
                 recargarCuentasDestino()
             }
-            "cancelado" -> _oauthMpFeedback.value = "Vinculación cancelada"
-            else -> _oauthMpFeedback.value = "No se pudo vincular tu cuenta de Mercado Pago. Inténtalo de nuevo."
+            "cancelado" -> {
+                _oauthMpUi.value = OauthMpUi.Final("cancelado")
+                _oauthMpFeedback.value = "Vinculación cancelada"
+            }
+            else -> {
+                _oauthMpUi.value = OauthMpUi.Final(
+                    "error",
+                    "No se pudo vincular tu cuenta de Mercado Pago. Inténtalo de nuevo."
+                )
+                _oauthMpFeedback.value = "No se pudo vincular tu cuenta de Mercado Pago. Inténtalo de nuevo."
+            }
         }
     }
 
@@ -470,6 +504,10 @@ class BilleteraViewModel : ViewModel() {
         _oauthMpFeedback.value = null
     }
 
+    fun consumirOauthMpUi() {
+        _oauthMpUi.value = null
+    }
+
     fun consumirCuentasFeedback() {
         _cuentasFeedback.value = null
     }
@@ -478,6 +516,7 @@ class BilleteraViewModel : ViewModel() {
     fun desvincularConexionMp() {
         if (_oauthMpEnProceso.value) return
         _oauthMpEnProceso.value = true
+        _oauthMpUi.value = null
         viewModelScope.launch {
             FirebaseFunctionsApi.mpOauthDesvincular()
                 .onSuccess {

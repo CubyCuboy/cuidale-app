@@ -1,5 +1,3 @@
-// Pruebas de retiros a cuenta bancaria / Mercado Pago (Payouts), comisión 2%
-// (tope $5.000), tope por retiro $200.000 y límite de 5 retiros/día.
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
@@ -80,7 +78,7 @@ test("validarRutChileno acepta/rechaza correctamente", () => {
 test("calcularComisionRetiro aplica 2% con tope $5.000", () => {
   assert.equal(P._test.calcularComisionRetiro(10000), 200);
   assert.equal(P._test.calcularComisionRetiro(1000), 20);
-  assert.equal(P._test.calcularComisionRetiro(500000), 5000); // tope
+  assert.equal(P._test.calcularComisionRetiro(500000), 5000);
   assert.equal(P._test.calcularComisionRetiro(100000), 2000);
 });
 
@@ -106,7 +104,7 @@ test("registrarCuentaDestino crea cuenta de banco y evita duplicados", async () 
     titular: "Ana Perez",
     rut: "11111111-1"
   });
-  assert.equal(r2.id, r1.id); // no duplica
+  assert.equal(r2.id, r1.id);
 
   await assert.rejects(
     call(P.registrarCuentaDestino, UID, { tipoDestino: "banco", banco: "999", tipoCuenta: "corriente", numeroCuenta: "12345678", titular: "X", rut: "11111111-1" }),
@@ -130,7 +128,7 @@ test("retirarSaldo descuenta monto + comisión y crea payout", async () => {
   assert.equal(r.estado, "procesando");
   assert.equal(r.comision, 200);
   assert.ok(r.payoutId);
-  assert.equal(saldo(UID), 39800); // 50000 - (10000 + 200)
+  assert.equal(saldo(UID), 39800);
   const mov = movimientos(UID)[0];
   assert.equal(mov.tipoMovimiento, "retiro");
   assert.equal(mov.estado, "procesando");
@@ -145,7 +143,7 @@ test("retirarSaldo revierte saldo si el payout falla", async () => {
     call(P.retirarSaldo, UID, { monto: 10000, cuentaId: CUENTA }),
     (e) => e.code === "failed-precondition"
   );
-  assert.equal(saldo(UID), 50000); // revertido
+  assert.equal(saldo(UID), 50000);
   assert.equal(movimientos(UID)[0].estado, "rechazada");
   assert.ok(notifs("hashUser").includes("retiro_rechazado"));
 });
@@ -168,7 +166,6 @@ test("retirarSaldo valida tope por retiro $200.000", async () => {
 test("retirarSaldo limita a 5 retiros por día", async () => {
   seedCuentaBanco();
   const hoy = new Date().toISOString().slice(0, 10);
-  // fechaHoyCL usa huso de Chile; usamos el mismo string como aproximación.
   const movs = Array.from({ length: 5 }, () => ({
     id: "x",
     tipoMovimiento: "retiro",
@@ -200,7 +197,7 @@ test("webhook payout rechazado revierte saldo", async () => {
   const req = webhookReq({ type: "payout", data: { id: "payout1" } }, "payout1", "rid-1", Date.now());
   await P.webhookMercadoPagoPayout(req, resMock());
   assert.equal(movimientos(UID)[0].estado, "rechazada");
-  assert.equal(saldo(UID), 50000); // revertido
+  assert.equal(saldo(UID), 50000);
   assert.ok(notifs("hashUser").includes("retiro_rechazado"));
 });
 
@@ -217,13 +214,13 @@ test("MP: retirarSaldo a cuenta de Mercado Pago usa el user_id como account_id s
     return { ok: true, status: 200, json: async () => ({ id: "payout-mp-1", status: "processed" }) };
   };
   const r = await call(P.retirarSaldo, UID, { monto: 5000, cuentaId: CUENTA });
-  assert.equal(r.estado, "aprobada"); // resolución inmediata en sandbox
+  assert.equal(r.estado, "aprobada");
   assert.equal(enviado.url, "https://api.mercadopago.com/v1/payouts");
   assert.equal(enviado.body.type, "mercado_pago_account");
   assert.equal(enviado.body.receiver.mercado_pago_account.account_id, "3877352752");
   assert.equal(enviado.body.receiver.first_name, undefined);
   assert.equal(enviado.body.receiver.identification, undefined);
-  assert.equal(saldo(UID), 44900); // 50000 - (5000 + 100)
+  assert.equal(saldo(UID), 44900);
   const mov = movimientos(UID)[0];
   assert.equal(mov.montoNeto, 5000);
   assert.equal(mov.estado, "aprobada");
@@ -253,12 +250,12 @@ test("MP: retirarSaldo rechaza identificador no numérico con mensaje claro", as
     call(P.retirarSaldo, UID, { monto: 5000, cuentaId: CUENTA }),
     (e) => e.code === "failed-precondition" && /numérico/.test(e.message)
   );
-  assert.equal(saldo(UID), 50000); // no se descuenta nada
+  assert.equal(saldo(UID), 50000);
 });
 
 test("MP: amigableDetalleRetiro traduce el 403 de políticas de desembolsos", () => {
   const m = P._test.amigableDetalleRetiro("PA_UNAUTHORIZED_RESULT_FROM_POLICIES");
   assert.ok(m.includes("Payouts"), "menciona Payouts/Connect");
   assert.ok(m.includes("no habilita"), "avisa que no está habilitado");
-  assert.equal(P._test.amigableDetalleRetiro("not_found"), "La cuenta de destino no existe o no está habilitada para recibir retiros. Verifica los datos.");
+  assert.equal(P._test.amigableDetalleRetiro("not_found"), "Mercado Pago no encontró la cuenta de destino. Verifica que la cuenta vinculada por OAuth pertenezca a la misma aplicación y al mismo entorno (pruebas/producción) que el Access Token de la app, y que esté habilitada para recibir desembolsos.");
 });
