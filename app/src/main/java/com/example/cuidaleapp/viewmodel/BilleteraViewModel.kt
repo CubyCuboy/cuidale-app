@@ -150,6 +150,9 @@ class BilleteraViewModel : ViewModel() {
             escucharBilletera(uid)
             escucharCobros(uid, rol)
             escucharCuentasDestino(uid)
+            try {
+                FirebaseFunctionsApi.sincronizarMisRecargas()
+            } catch (_: Exception) {}
         }
     }
 

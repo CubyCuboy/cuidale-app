@@ -261,4 +261,19 @@ object FirebaseFunctionsApi {
             Result.failure(e)
         }
     }
+
+    /**
+     * Sincroniza y acredita recargas pendientes verificando directamente con la API de Mercado Pago.
+     */
+    suspend fun sincronizarMisRecargas(): Result<Int> {
+        return try {
+            val result = functions.getHttpsCallable("sincronizarMisRecargas")
+                .call(emptyMap<String, Any>())
+                .await()
+            val acreditadas = ((result.data as? Map<*, *>)?.get("acreditadas") as? Number)?.toInt() ?: 0
+            Result.success(acreditadas)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 }

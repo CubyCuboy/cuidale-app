@@ -697,6 +697,7 @@ const {
   retornoOauthMp,
   desvincularMp,
   cancelarRecarga,
+  sincronizarMisRecargas,
   sincronizarRecargasPendientes
 } = require("./pagos");
 
@@ -715,4 +716,5 @@ exports.canjearOauthMp = canjearOauthMp;
 exports.retornoOauthMp = retornoOauthMp;
 exports.desvincularMp = desvincularMp;
 exports.cancelarRecarga = cancelarRecarga;
+exports.sincronizarMisRecargas = sincronizarMisRecargas;
 exports.sincronizarRecargasPendientes = sincronizarRecargasPendientes;

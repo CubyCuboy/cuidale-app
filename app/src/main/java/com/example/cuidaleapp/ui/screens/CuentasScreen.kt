@@ -28,6 +28,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.unit.dp
 import com.example.cuidaleapp.models.BancosChile
 import com.example.cuidaleapp.models.CuentaDestino
@@ -90,11 +93,33 @@ fun CuentasScreen(
         }
     }
 
+    var tabOAuthAbierta by remember { mutableStateOf(false) }
+    val currentTabOAuthAbierta by rememberUpdatedState(tabOAuthAbierta)
+    val currentOauthEnProceso by rememberUpdatedState(oauthEnProceso)
+
+    val lifecycleOwner = LocalContext.current as? LifecycleOwner
+    DisposableEffect(lifecycleOwner) {
+        val owner = lifecycleOwner ?: return@DisposableEffect onDispose {}
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && currentTabOAuthAbierta) {
+                tabOAuthAbierta = false
+                if (currentOauthEnProceso) {
+                    onConsumirOauthMpUi()
+                }
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+
     val context = LocalContext.current
     LaunchedEffect(oauthMpAuthUrl) {
         val url = oauthMpAuthUrl ?: return@LaunchedEffect
+        tabOAuthAbierta = true
         if (!CheckoutLauncher.abrir(context, url)) {
             snackbarHostState.showSnackbar("No se pudo abrir la ventana de Mercado Pago.")
+            tabOAuthAbierta = false
+            onConsumirOauthMpUi()
         }
         onConsumirOauthMpAuthUrl()
     }

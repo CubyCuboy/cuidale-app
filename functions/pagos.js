@@ -246,7 +246,7 @@ function firmaValida(req, secret) {
 }
 
 
-exports.crearRecarga = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, async (req) => {
+exports.crearRecarga = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN, MP_USER_ID] }, async (req) => {
   const uid = requireAuth(req);
   const monto = toPesos(req.data && req.data.monto, "El monto");
   if (monto < MONTO_MIN_RECARGA || monto > MONTO_MAX_RECARGA) {
@@ -259,7 +259,46 @@ exports.crearRecarga = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, as
   }
 
   const recargaId = nuevoMovimientoId();
+  const retorno = functionUrl("retornoPago");
+  const collectorId = String(MP_USER_ID.value() || "").trim();
 
+  const bodyPref = {
+    items: [{
+      id: "recarga_billetera",
+      title: "Recarga de billetera Cuidale App",
+      quantity: 1,
+      currency_id: "CLP",
+      unit_price: monto
+    }],
+    payment_methods: {
+      excluded_payment_methods: [],
+      excluded_payment_types: [],
+      installments: 12
+    },
+    external_reference: `${uid}#${recargaId}`,
+    notification_url: functionUrl("webhookMercadoPago"),
+    back_urls: {
+      success: `${retorno}?estado=aprobado&recarga=${uid}%23${recargaId}`,
+      pending: `${retorno}?estado=pendiente&recarga=${uid}%23${recargaId}`,
+      failure: `${retorno}?estado=rechazado&recarga=${uid}%23${recargaId}`
+    },
+    auto_return: "approved",
+    metadata: { uid, recarga_id: recargaId }
+  };
+
+  if (collectorId && /^\d+$/.test(collectorId)) {
+    bodyPref.collector_id = Number(collectorId);
+  }
+
+  // Primero se crea la preferencia en Mercado Pago. Si MP falla, no queda nada en la billetera.
+  const preferencia = await mpFetch("/checkout/preferences", {
+    method: "POST",
+    headers: { "X-Idempotency-Key": recargaId },
+    body: JSON.stringify(bodyPref)
+  });
+
+  // Solo cuando MP confirma la preferencia se registra el movimiento pendiente.
+  // El saldo no cambia: lo acredita el webhook cuando MP informa el estado del pago.
   await db().runTransaction(async (tx) => {
     const billetera = await leerBilletera(tx, uid);
     agregarMovimiento(tx, billetera, {
@@ -270,46 +309,9 @@ exports.crearRecarga = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, as
       referencia: recargaId,
       descripcion: "Recarga con Mercado Pago",
       estado: "pendiente",
+      preferenceId: preferencia.id,
       timestamp: ahora()
     });
-  });
-
-  const retorno = functionUrl("retornoPago");
-  const preferencia = await mpFetch("/checkout/preferences", {
-    method: "POST",
-    headers: { "X-Idempotency-Key": recargaId },
-    body: JSON.stringify({
-      items: [{
-        id: "recarga_billetera",
-        title: "Recarga de billetera Cuidale App",
-        quantity: 1,
-        currency_id: "CLP",
-        unit_price: monto
-      }],
-      payment_methods: {
-        excluded_payment_methods: [],
-        excluded_payment_types: [],
-        installments: 12
-      },
-      external_reference: `${uid}#${recargaId}`,
-      notification_url: functionUrl("webhookMercadoPago"),
-      back_urls: {
-        success: `${retorno}?estado=aprobado&recarga=${uid}%23${recargaId}`,
-        pending: `${retorno}?estado=pendiente&recarga=${uid}%23${recargaId}`,
-        failure: `${retorno}?estado=rechazado&recarga=${uid}%23${recargaId}`
-      },
-      auto_return: "approved",
-      metadata: { uid, recarga_id: recargaId }
-    })
-  });
-
-  await db().runTransaction(async (tx) => {
-    const billetera = await leerBilletera(tx, uid);
-    const idx = billetera.movimientos.findIndex((m) => m.id === recargaId);
-    if (idx >= 0) {
-      billetera.movimientos[idx] = { ...billetera.movimientos[idx], preferenceId: preferencia.id };
-      tx.set(billetera.ref, { movimientos: billetera.movimientos }, { merge: true });
-    }
   });
 
   const url = mpModoPrueba() && preferencia.sandbox_init_point ? preferencia.sandbox_init_point : preferencia.init_point;
@@ -373,7 +375,10 @@ exports.webhookMercadoPago = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOK
     res.status(401).send("Firma inválida");
     return;
   }
-  const tipo = String((req.body && req.body.type) || req.query.type || "");
+  const tipo = String((req.body && req.body.type) || req.query.type || (req.body && req.body.action) || "");
+  if (tipo === "payout") {
+    return procesarWebhookPayoutLogic(req, res);
+  }
   const paymentId = String((req.body && req.body.data && req.body.data.id) || req.query["data.id"] || "");
   if (tipo !== "payment" || !paymentId) {
     res.status(200).send("Ignorado");
@@ -837,19 +842,9 @@ exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, as
   };
 });
 
-exports.webhookMercadoPagoPayout = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN, MP_WEBHOOK_SECRET] }, async (req, res) => {
-  if (req.method !== "POST") {
-    res.status(405).send("Método no permitido");
-    return;
-  }
-  if (!firmaValida(req, MP_WEBHOOK_SECRET.value())) {
-    console.warn("Webhook payout con firma inválida");
-    res.status(401).send("Firma inválida");
-    return;
-  }
-  const tipo = String((req.body && req.body.type) || req.query.type || "");
+async function procesarWebhookPayoutLogic(req, res) {
   const payoutId = String((req.body && req.body.data && req.body.data.id) || req.query["data.id"] || "");
-  if (tipo !== "payout" || !payoutId) {
+  if (!payoutId) {
     res.status(200).send("Ignorado");
     return;
   }
@@ -926,6 +921,19 @@ exports.webhookMercadoPagoPayout = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCE
     console.error("webhookMercadoPagoPayout error:", e);
     res.status(500).send("Error");
   }
+}
+
+exports.webhookMercadoPagoPayout = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN, MP_WEBHOOK_SECRET] }, async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).send("Método no permitido");
+    return;
+  }
+  if (!firmaValida(req, MP_WEBHOOK_SECRET.value())) {
+    console.warn("Webhook payout con firma inválida");
+    res.status(401).send("Firma inválida");
+    return;
+  }
+  return procesarWebhookPayoutLogic(req, res);
 });
 
 
@@ -1528,6 +1536,74 @@ exports.cancelarRecarga = onCall(RUN_OPTIONS, async (req) => {
   });
   return { ok: true };
 });
+
+exports.sincronizarMisRecargas = onCall(
+  { ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] },
+  async (req) => {
+    const uid = requireAuth(req);
+    const billeteraRef = db().collection("billetera").doc(uid);
+    let acreditadas = 0;
+
+    try {
+      await db().runTransaction(async (tx) => {
+        const billetera = await leerBilletera(tx, uid);
+        const movs = Array.isArray(billetera.movimientos) ? [...billetera.movimientos] : [];
+        let cambio = false;
+
+        for (let i = 0; i < movs.length; i++) {
+          const m = movs[i];
+          if (m.tipoMovimiento !== "recarga" || m.estado !== "pendiente") continue;
+          const ext = `${uid}#${m.id}`;
+          try {
+            const search = await mpFetch(
+              `/v1/payments/search?external_reference=${encodeURIComponent(ext)}&limit=1`
+            );
+            const results = search.results || [];
+            if (results.length > 0) {
+              const pago = results[0];
+              const status = String(pago.status || "");
+              const pagoId = String(pago.id || "");
+              if (status === "approved") {
+                const montoRecarga = Number(m.monto || 0);
+                if (montoRecarga > 0 && Number(pago.transaction_amount || 0) === montoRecarga) {
+                  const nuevoSaldo = billetera.saldo + montoRecarga;
+                  billetera.saldo = nuevoSaldo;
+                  movs[i] = {
+                    ...m,
+                    estado: "aprobada",
+                    paymentId: pagoId,
+                    saldoResultante: nuevoSaldo,
+                    aprobadaAt: ahora()
+                  };
+                  cambio = true;
+                  acreditadas++;
+                }
+              } else if (["rejected", "cancelled", "refunded", "charged_back"].includes(status)) {
+                movs[i] = { ...m, estado: "rechazada", paymentId: pagoId, detalle: `MP: ${status}` };
+                cambio = true;
+              }
+            }
+          } catch (e) {
+            console.error("sincronizarMisRecargas payment search error:", e.message);
+          }
+        }
+
+        if (cambio) {
+          tx.set(billeteraRef, {
+            uid,
+            saldo: billetera.saldo,
+            movimientos: movs,
+            actualizadoAt: FieldValue.serverTimestamp()
+          }, { merge: true });
+        }
+      });
+    } catch (e) {
+      console.error("sincronizarMisRecargas transaction error:", e.message);
+    }
+
+    return { ok: true, acreditadas };
+  }
+);
 
 exports.sincronizarRecargasPendientes = onSchedule(
   {
