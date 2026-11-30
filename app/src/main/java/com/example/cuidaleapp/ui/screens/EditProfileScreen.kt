@@ -243,58 +243,57 @@ fun EditProfileScreen(
         )
     }
 
-    val gradient = CuidaleThemeExtras.gradient
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(gradient.top, gradient.bottom)))
+            .background(MaterialTheme.colorScheme.background)
+            .imePadding()
+            .navigationBarsPadding()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
                 .verticalScroll(scrollState)
-                .imePadding()
-                .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onNavigateBack, modifier = Modifier.background(Color.Black.copy(alpha = 0.15f), CircleShape)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back), tint = Color.White)
+                IconButton(onClick = onNavigateBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back), tint = MaterialTheme.colorScheme.primary)
                 }
                 Column(modifier = Modifier.padding(start = 12.dp)) {
-                    Text(stringResource(R.string.edit_profile_title), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, color = Color.White))
+                    Text(stringResource(R.string.edit_profile_title), style = MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.onBackground))
                     Text(
                         stringResource(R.string.edit_profile_subtitle),
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.7f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
             if (!isOnline) {
-                Surface(color = Color.Black.copy(alpha = 0.3f), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                Surface(color = customColors.warningContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.WifiOff, null, tint = Color.White)
+                        Icon(Icons.Default.WifiOff, null, tint = MaterialTheme.colorScheme.onSurface)
                         Spacer(Modifier.width(12.dp))
-                        Text(stringResource(R.string.edit_profile_offline), color = Color.White, style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.edit_profile_offline), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
 
-            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-                Box(modifier = Modifier.size(150.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.size(96.dp)) {
                     // Avatar
                     Surface(
                         modifier = Modifier
-                            .size(150.dp)
+                            .size(96.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.1f))
                             .clickable(enabled = !isLoading && isOnline) { showImageSourceDialog = true },
                         shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.15f),
-                        border = BorderStroke(3.dp, Color.White.copy(alpha = 0.9f))
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.5.dp, CuidaleThemeExtras.brand)
                     ) {
                         val imageModel = when {
                             pendingPhotoUri != null -> pendingPhotoUri
@@ -305,7 +304,7 @@ fun EditProfileScreen(
                         if (imageModel != null) {
                             AsyncImage(model = imageModel, contentDescription = null, modifier = Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
                         } else {
-                            Icon(Icons.Default.Person, null, modifier = Modifier.size(90.dp).align(Alignment.Center), tint = Color.White.copy(alpha = 0.7f))
+                            Icon(Icons.Default.Person, null, modifier = Modifier.size(48.dp).align(Alignment.Center), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
 
                         if (isLoading) {
@@ -323,16 +322,16 @@ fun EditProfileScreen(
                                 .align(Alignment.BottomEnd)
                                 .size(48.dp),
                             shape = CircleShape,
-                            color = accentColor,
-                            shadowElevation = 6.dp,
-                            border = BorderStroke(3.dp, if (customColors.isDark) Color(0xFF1B263B) else Color.White)
+                            color = MaterialTheme.colorScheme.primary,
+                            shadowElevation = 0.dp,
+                            border = BorderStroke(3.dp, MaterialTheme.colorScheme.outline)
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                                 Icon(
                                     imageVector = if (userData.fotoUrl.isEmpty() && pendingPhotoUri == null) Icons.Default.CameraAlt else Icons.Default.Edit,
                                     contentDescription = stringResource(R.string.edit_profile_change_photo_title),
                                     modifier = Modifier.size(22.dp),
-                                    tint = Color.White
+                                    tint = MaterialTheme.colorScheme.onPrimary
                                 )
                             }
                         }
@@ -341,9 +340,9 @@ fun EditProfileScreen(
             }
 
             HardShadowPanel(
-                backgroundColor = customColors.panelBackground,
+                backgroundColor = MaterialTheme.colorScheme.surface,
                 shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = 0.2f),
-                cornerRadius = 28.dp
+                cornerRadius = 14.dp
             ) {
                 Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
                     
@@ -498,7 +497,7 @@ fun EditProfileScreen(
                                 Text(
                                     stringResource(R.string.edit_profile_hint_lines),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = textColor.copy(alpha = 0.45f),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 6.dp)
                                 )
                             }
@@ -515,7 +514,7 @@ fun EditProfileScreen(
                                 Text(
                                     stringResource(R.string.edit_profile_hint_lines),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = textColor.copy(alpha = 0.45f),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 6.dp)
                                 )
                             }
@@ -532,7 +531,7 @@ fun EditProfileScreen(
                                 Text(
                                     stringResource(R.string.edit_profile_hint_lines),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = textColor.copy(alpha = 0.45f),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 6.dp)
                                 )
                             }
@@ -543,16 +542,14 @@ fun EditProfileScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(120.dp))
+            Spacer(modifier = Modifier.height(24.dp))
         }
 
         if (!isImeVisible) {
-            Box(
+            Column(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .imePadding()
-                    .navigationBarsPadding()
+                    .background(MaterialTheme.colorScheme.surface)
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 val bottomError = (remoteState as? ProfileViewModel.RemoteState.Error)?.message
@@ -611,10 +608,10 @@ fun EditProfileScreen(
                             )
                         }
                     },
-                    containerColor = if (isFormValid && isOnline) accentColor else Color.Gray.copy(alpha = 0.5f),
+                    containerColor = MaterialTheme.colorScheme.primary,
                     enabled = isFormValid && isOnline && !isLoading,
                     icon = if (isLoading) null else Icons.Default.Save,
-                    cornerRadius = 16.dp
+                    cornerRadius = 10.dp
                 )
             }
         }
