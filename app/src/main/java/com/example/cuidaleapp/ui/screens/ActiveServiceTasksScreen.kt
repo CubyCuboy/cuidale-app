@@ -45,7 +45,8 @@ fun ActiveServiceTasksScreen(
     tareasViewModel: TareasViewModel,
     currentUserId: String,
     onNavigateBack: () -> Unit,
-    onNavigateToChat: (String, String, String?) -> Unit
+    onNavigateToChat: (String, String, String?) -> Unit,
+    onNavigateToHorarios: (SolicitudCuidado) -> Unit
 ) {
     val isOnline by ConnectivityObserver.isOnline.collectAsState()
     val tareasHoy by tareasViewModel.tareasHoy.collectAsState()
@@ -701,7 +702,8 @@ fun ActiveServiceTasksScreen(
         }
 
         if (mostrarHorario) {
-            HorarioContratoDialog(solicitud, horarioContrato, isRepresentative) { mostrarHorario = false }
+            onNavigateToHorarios(solicitud)
+            mostrarHorario = false
         }
         if (showCobroDialog) {
             AlertDialog(

@@ -51,7 +51,8 @@ fun SolicitudesScreen(
     onViewPatientDetails: (String) -> Unit,
     onViewCaregiverProfile: (String) -> Unit,
     onViewTasks: (SolicitudCuidado) -> Unit,
-    onNavigateToHistory: () -> Unit
+    onNavigateToHistory: () -> Unit,
+    onNavigateToHorarios: (SolicitudCuidado) -> Unit
 ) {
     val isOnline by ConnectivityObserver.isOnline.collectAsState()
     val misSolicitudes by viewModel.misSolicitudes.collectAsState()
@@ -114,7 +115,8 @@ fun SolicitudesScreen(
                         onReject = { if (isOnline) viewModel.rechazarPostulacion(it) },
                         onViewCaregiverProfile = onViewCaregiverProfile,
                         onViewPatientDetails = onViewPatientDetails,
-                        onViewTasks = onViewTasks
+                        onViewTasks = onViewTasks,
+                        onNavigateToHorarios = onNavigateToHorarios
                     )
                 } else {
                     CuidadorRequestsContent(
@@ -126,7 +128,8 @@ fun SolicitudesScreen(
                         onViewDetails = onViewPatientDetails,
                         onViewTasks = onViewTasks,
                         onFinalizarYCobrar = onViewTasks,
-                        onCancelPostulacion = { if (isOnline) viewModel.eliminarPostulacionPorId(it) }
+                        onCancelPostulacion = { if (isOnline) viewModel.eliminarPostulacionPorId(it) },
+                        onNavigateToHorarios = onNavigateToHorarios
                     )
                 }
             }
@@ -146,7 +149,8 @@ fun RepresentanteRequestsContent(
     onReject: (PostulacionCuidado) -> Unit,
     onViewCaregiverProfile: (String) -> Unit,
     onViewPatientDetails: (String) -> Unit,
-    onViewTasks: (SolicitudCuidado) -> Unit
+    onViewTasks: (SolicitudCuidado) -> Unit,
+    onNavigateToHorarios: (SolicitudCuidado) -> Unit
 ) {
     Column {
         HardShadowButton(
@@ -193,6 +197,7 @@ fun RepresentanteRequestsContent(
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 val acuerdoOk = sol.estadoAcuerdo.isBlank() || sol.estadoAcuerdo == "acordado"
                                 ActionButton(text = stringResource(R.string.solicitudes_tareas), icon = Icons.Default.ListAlt, color = Color(0xFF4CAF50), modifier = Modifier.fillMaxWidth(), enabled = isOnline && acuerdoOk) { onViewTasks(sol) }
+                                ActionButton(text = "Horarios y Turnos", icon = Icons.Default.DateRange, color = Color(0xFF2196F3), modifier = Modifier.fillMaxWidth()) { onNavigateToHorarios(sol) }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     ActionButton(text = stringResource(R.string.solicitudes_detalles), icon = Icons.Default.Info, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f)) { onViewPatientDetails(sol.pacienteFichaId) }
                                     ActionButton(text = stringResource(R.string.solicitudes_editar), icon = Icons.Default.Edit, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.weight(1f), enabled = isOnline) { onEdit(sol.id) }
@@ -237,7 +242,8 @@ fun CuidadorRequestsContent(
     onViewDetails: (String) -> Unit,
     onViewTasks: (SolicitudCuidado) -> Unit,
     onFinalizarYCobrar: (SolicitudCuidado) -> Unit,
-    onCancelPostulacion: (String) -> Unit
+    onCancelPostulacion: (String) -> Unit,
+    onNavigateToHorarios: (SolicitudCuidado) -> Unit
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 100.dp)) {
         if (solicitudesAceptadas.isNotEmpty()) {
@@ -265,9 +271,12 @@ fun CuidadorRequestsContent(
                             )
                         }
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionButton(text = stringResource(R.string.solicitudes_tareas), icon = Icons.Default.ListAlt, color = Color(0xFF4CAF50), enabled = isOnline && acuerdoOk) { onViewTasks(sol) }
-                        ActionButton(text = stringResource(R.string.solicitudes_detalles), icon = Icons.Default.Info, color = MaterialTheme.colorScheme.primary) { onViewDetails(sol.pacienteFichaId) }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ActionButton(text = stringResource(R.string.solicitudes_tareas), icon = Icons.Default.ListAlt, color = Color(0xFF4CAF50), modifier = Modifier.fillMaxWidth(), enabled = isOnline && acuerdoOk) { onViewTasks(sol) }
+                        ActionButton(text = "Horarios y Turnos", icon = Icons.Default.DateRange, color = Color(0xFF2196F3), modifier = Modifier.fillMaxWidth()) { onNavigateToHorarios(sol) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ActionButton(text = stringResource(R.string.solicitudes_detalles), icon = Icons.Default.Info, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f)) { onViewDetails(sol.pacienteFichaId) }
+                        }
                     }
                     if (!acuerdoOk) {
                         Text(

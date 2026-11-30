@@ -64,6 +64,7 @@ sealed class MenuNavigation {
     object MapaCuidadores : MenuNavigation()
     data class OtherFicha(val uid: String, val returnTo: MenuNavigation = Main) : MenuNavigation()
     data class Chat(val chatId: String, val otherUid: String, val otherUser: UserData? = null, val returnTo: MenuNavigation = Chats, val initialMessage: String? = null) : MenuNavigation()
+    data class Horarios(val solicitud: SolicitudCuidado) : MenuNavigation()
 }
 
 class MenuActivity : ComponentActivity() {
@@ -241,6 +242,7 @@ class MenuActivity : ComponentActivity() {
                     is ReviewRequest -> "REVIEW_REQUEST"
                     is ActiveTasks -> "ACTIVE_TASKS"
                     is ServiceReport -> "SERVICE_REPORT"
+                    is Horarios -> "HORARIOS"
                 }
                 AppNavigationState.setScreen(screenName)
             }
@@ -318,6 +320,7 @@ class MenuActivity : ComponentActivity() {
                     is ManageApplications -> Requests
                     is ReviewRequest -> cs.returnTo
                     is ActiveTasks -> Requests
+                    is Horarios -> ActiveTasks(cs.solicitud)
                     is ServiceReport -> Requests
                     Billetera -> Main
                     Transferencias -> Billetera
@@ -720,7 +723,8 @@ class MenuActivity : ComponentActivity() {
                                                                 },
                                                                 onViewCaregiverProfile = { uid -> currentScreen = OtherFicha(uid, returnTo = Requests) },
                                                                 onViewTasks = { sol -> currentScreen = ActiveTasks(sol) },
-                                                                onNavigateToHistory = { currentScreen = History }
+                                                                onNavigateToHistory = { currentScreen = History },
+                                                                onNavigateToHorarios = { sol -> currentScreen = Horarios(sol) }
                                                             )
                                                         }
                                                         is CreateRequest -> {
@@ -841,6 +845,20 @@ class MenuActivity : ComponentActivity() {
                                                                 tareasViewModel = tareasViewModel,
                                                                 currentUserId = userData.uid,
                                                                 onNavigateBack = { currentScreen = Requests },
+                                                                onNavigateToChat = { chatId, otherUid, initialMsg ->
+                                                                    currentScreen = Chat(chatId, otherUid, returnTo = cs, initialMessage = initialMsg)
+                                                                },
+                                                                onNavigateToHorarios = { sol ->
+                                                                    currentScreen = Horarios(sol)
+                                                                }
+                                                            )
+                                                        }
+                                                        is Horarios -> {
+                                                            HorariosScreen(
+                                                                solicitud = cs.solicitud,
+                                                                currentUserId = userData.uid,
+                                                                isRepresentative = userData.rol == "representante",
+                                                                onNavigateBack = { currentScreen = ActiveTasks(cs.solicitud) },
                                                                 onNavigateToChat = { chatId, otherUid, initialMsg ->
                                                                     currentScreen = Chat(chatId, otherUid, returnTo = cs, initialMessage = initialMsg)
                                                                 }

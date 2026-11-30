@@ -52,9 +52,9 @@ data class HorarioContrato(
 
 private val diasCortos = listOf("Lu", "Ma", "Mi", "Ju", "Vi", "Sá", "Do")
 private val formatoMes = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.forLanguageTag("es-CL"))
-private val formatoDia = DateTimeFormatter.ofPattern("EEE d MMM", Locale.forLanguageTag("es-CL"))
-private val horaValida = Regex("^(?:[01]\\d|2[0-3]):[0-5]\\d$")
-private val frecuencias = mapOf("turno" to "Por turno", "dia" to "Por día", "semana" to "Por semana", "mes" to "Por mes")
+internal val formatoDia = DateTimeFormatter.ofPattern("EEE d MMM", Locale.forLanguageTag("es-CL"))
+internal val horaValida = Regex("^(?:[01]\\d|2[0-3]):[0-5]\\d$")
+internal val frecuencias = mapOf("turno" to "Por turno", "dia" to "Por día", "semana" to "Por semana", "mes" to "Por mes")
 
 internal fun inicioCalendario(fecha: LocalDate, semanal: Boolean): LocalDate =
     if (semanal) fecha.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) else fecha.withDayOfMonth(1)
@@ -66,7 +66,9 @@ internal fun CalendarioPlan(
     seleccion: Set<LocalDate>,
     onMover: (Long) -> Unit,
     onDia: (LocalDate) -> Unit,
-    habilitado: (LocalDate) -> Boolean = { true }
+    habilitado: (LocalDate) -> Boolean = { !it.isBefore(LocalDate.now(ZoneId.of("America/Santiago"))) },
+    turnosPasadosRealizados: Set<LocalDate> = emptySet(),
+    hoy: LocalDate = LocalDate.now(ZoneId.of("America/Santiago"))
 ) {
     val inicio = inicioCalendario(referencia, semanal)
     val dias = if (semanal) 7 else YearMonth.from(inicio).lengthOfMonth()
@@ -94,14 +96,31 @@ internal fun CalendarioPlan(
                 semana.forEach { dia ->
                     if (dia == null) Spacer(Modifier.weight(1f).height(40.dp))
                     else {
+                        val esHoy = dia == hoy
+                        val esPasado = dia.isBefore(hoy)
                         val marcado = dia in seleccion
+                        val pasadoRealizado = esPasado && (dia in turnosPasadosRealizados || marcado)
+
+                        val (colorFondo, colorTexto) = when {
+                            esPasado && pasadoRealizado -> androidx.compose.ui.graphics.Color(0xFF7A9A7A) to androidx.compose.ui.graphics.Color.White // Verde grisáceo
+                            esPasado -> androidx.compose.ui.graphics.Color(0xFFCFD8DC) to androidx.compose.ui.graphics.Color(0xFF546E7A) // Past unselected (past days not taken)
+                            esHoy -> if (marcado) androidx.compose.ui.graphics.Color(0xFF1565C0) to androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color(0xFF2196F3) to androidx.compose.ui.graphics.Color.White // En azul
+                            marcado -> androidx.compose.ui.graphics.Color(0xFFA5D6A7) to androidx.compose.ui.graphics.Color(0xFF1B3B1B) // Verdes claro (selected days)
+                            else -> androidx.compose.ui.graphics.Color(0xFFE0E0E0) to androidx.compose.ui.graphics.Color(0xFF424242) // Grises (unselected future/today days)
+                        }
+
                         Surface(
                             modifier = Modifier.weight(1f).height(40.dp)
                                 .selectable(marcado, habilitado(dia), Role.Checkbox) { onDia(dia) },
                             shape = MaterialTheme.shapes.small,
-                            color = if (marcado) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                            color = colorFondo
                         ) {
-                            Box(contentAlignment = Alignment.Center) { Text(dia.dayOfMonth.toString()) }
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = dia.dayOfMonth.toString(),
+                                    color = colorTexto
+                                )
+                            }
                         }
                     }
                 }
@@ -123,13 +142,14 @@ internal fun observarHorarioContrato(solicitudId: String): State<HorarioContrato
     return horario
 }
 
-private data class HorasPlan(val entrada: String, val salida: String)
+internal data class HorasPlan(val entrada: String, val salida: String)
 
 @Composable
 internal fun HorarioContratoDialog(
     solicitud: SolicitudCuidado,
     horario: HorarioContrato,
     representante: Boolean,
+    onNavigateToChat: (chatId: String, otherUid: String, initialMessage: String?) -> Unit = { _, _, _ -> },
     onCerrar: () -> Unit
 ) {
     val hoy = LocalDate.now(ZoneId.of("America/Santiago"))
@@ -152,20 +172,6 @@ internal fun HorarioContratoDialog(
         fechas.groupingBy { inicioCalendario(it, true) }.eachCount()
             .filter { (semana, dias) -> semana in semanasEditadas && dias > 6 }
             .keys.sorted()
-    }
-
-    fun cargarPeriodo(fecha: LocalDate, semana: Boolean) {
-        val desde = inicioCalendario(fecha, semana)
-        val hasta = if (semana) desde.plusWeeks(1) else desde.plusMonths(1)
-        val vigentes = horario.turnos.values.filter { it.dia >= maxOf(hoy, desde).toString() && it.dia < hasta.toString() }
-        seleccion = vigentes.associate { LocalDate.parse(it.dia) to HorasPlan(it.entrada, it.salida) }
-        if (vigentes.isEmpty()) {
-            val horas = Regex("(\\d{2}:\\d{2}).*?(\\d{2}:\\d{2})").find(solicitud.horarioStr)?.groupValues
-            seleccion = solicitud.diasPlanificados.mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }
-                .filter { it >= maxOf(hoy, desde) && it < hasta }
-                .associateWith { HorasPlan(horas?.get(1) ?: "09:00", horas?.get(2) ?: "18:00") }
-        }
-        frecuencia = vigentes.firstOrNull()?.frecuencia?.takeIf { it in frecuencias } ?: frecuencia
     }
 
     fun ejecutar(accion: suspend () -> Unit) {
@@ -192,7 +198,6 @@ internal fun HorarioContratoDialog(
                     listOf(true to "Semana", false to "Mes").forEach { (semana, nombre) ->
                         FilterChip(semanal == semana, {
                             semanal = semana
-                            if (editando) cargarPeriodo(referencia, semana)
                         }, label = { Text(nombre) })
                     }
                 }
@@ -201,13 +206,25 @@ internal fun HorarioContratoDialog(
                     Text("Deja al menos un día sin turno por semana, de lunes a domingo.")
                     Text("La propuesta reemplaza los turnos futuros del período cuando el cuidador la acepte.")
                     val horasReferencia = Regex("(\\d{2}:\\d{2}).*?(\\d{2}:\\d{2})").find(solicitud.horarioStr)?.groupValues
+                    val entradaDef = horasReferencia?.get(1) ?: "09:00"
+                    val salidaDef = horasReferencia?.get(2) ?: "18:00"
                     CalendarioPlan(referencia, semanal, seleccion.keys, { delta ->
                         referencia = if (semanal) referencia.plusWeeks(delta) else referencia.plusMonths(delta)
-                        cargarPeriodo(referencia, semanal)
                     }, { dia ->
                         seleccion = if (dia in seleccion) seleccion - dia else seleccion +
-                            (dia to HorasPlan(horasReferencia?.get(1) ?: "09:00", horasReferencia?.get(2) ?: "18:00"))
-                    }, { it >= hoy })
+                            (dia to HorasPlan(entradaDef, salidaDef))
+                    }, { dia ->
+                        if (dia.isBefore(hoy)) {
+                            false
+                        } else if (dia in seleccion) {
+                            true
+                        } else {
+                            val inicioSemana = dia.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                            val finSemana = inicioSemana.plusDays(6)
+                            val diasEnSemana = seleccion.keys.count { d -> !d.isBefore(inicioSemana) && !d.isAfter(finSemana) }
+                            diasEnSemana < 6
+                        }
+                    })
                     if (semanasSinDescanso.isNotEmpty()) {
                         Text(
                             "Deja un día libre en la semana del ${semanasSinDescanso.first().format(formatoDia)}.",
@@ -235,10 +252,11 @@ internal fun HorarioContratoDialog(
                     }
                 } else {
                     val turnos = horario.turnos.values.filter { it.dia >= inicio.toString() && it.dia < fin.toString() }.sortedBy { it.dia }
+                    val turnosPasadosRealizados = turnos.map { LocalDate.parse(it.dia) }.filter { it.isBefore(hoy) }.toSet()
                     Text("Turnos aceptados", style = MaterialTheme.typography.titleSmall)
                     CalendarioPlan(referencia, semanal, turnos.map { LocalDate.parse(it.dia) }.toSet(), { delta ->
                         referencia = if (semanal) referencia.plusWeeks(delta) else referencia.plusMonths(delta)
-                    }, {}, { false })
+                    }, {}, { false }, turnosPasadosRealizados)
                     if (turnos.isEmpty()) Text("No hay turnos aceptados en este período.")
                     turnos.forEach { turno -> Text(detalleTurno(turno)) }
                     if (propuesta != null) {
@@ -263,10 +281,10 @@ internal fun HorarioContratoDialog(
             }
         },
         confirmButton = {
-            if (representante && editando) {
+            if (editando) {
                 Button(
                     enabled = !ocupado && seleccion.isNotEmpty() && semanasSinDescanso.isEmpty() && seleccion.values.all {
-                        horaValida.matches(it.entrada) && horaValida.matches(it.salida) && it.entrada != it.salida
+                        horaValida.matches(it.entrada) && horaValida.matches(it.salida) && duracionValida(it.entrada, it.salida)
                     },
                     onClick = {
                         ejecutar {
@@ -274,12 +292,38 @@ internal fun HorarioContratoDialog(
                                 frecuencia, seleccion.toSortedMap().map { (dia, h) ->
                                     mapOf("dia" to dia.toString(), "entrada" to h.entrada, "salida" to h.salida)
                                 })
-                            editando = false
+                            val myUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+                            val otherUidTarget = if (myUid == solicitud.representanteUid) solicitud.cuidadorUid else solicitud.representanteUid
+                            if (!otherUidTarget.isNullOrBlank()) {
+                                val chatIdVal = if (myUid < otherUidTarget) "${myUid}_$otherUidTarget" else "${otherUidTarget}_$myUid"
+                                val rolStr = if (representante) "representante" else "cuidador"
+                                val mensajePropuesta = "He propuesto/actualizado el horario del contrato (${seleccion.size} días) como $rolStr. Revisa y acepta o propone cambios."
+                                editando = false
+                                onCerrar()
+                                onNavigateToChat(chatIdVal, otherUidTarget, mensajePropuesta)
+                            } else {
+                                editando = false
+                                onCerrar()
+                            }
                         }
                     }
                 ) { Text("Enviar propuesta") }
-            } else if (representante) {
-                Button(onClick = { cargarPeriodo(referencia, semanal); editando = true }) { Text("Proponer horario") }
+            } else {
+                Button(onClick = {
+                    val horas = Regex("(\\d{2}:\\d{2}).*?(\\d{2}:\\d{2})").find(solicitud.horarioStr)?.groupValues
+                    val entradaDef = horas?.get(1) ?: "09:00"
+                    val salidaDef = horas?.get(2) ?: "18:00"
+                    val vigentes = horario.turnos.values.filter { runCatching { LocalDate.parse(it.dia) }.getOrNull()?.let { !it.isBefore(hoy) } == true }
+                    seleccion = if (vigentes.isNotEmpty()) {
+                        vigentes.associate { LocalDate.parse(it.dia) to HorasPlan(it.entrada, it.salida) }
+                    } else {
+                        solicitud.diasPlanificados.mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }
+                            .filter { !it.isBefore(hoy) }
+                            .associateWith { HorasPlan(entradaDef, salidaDef) }
+                    }
+                    frecuencia = vigentes.firstOrNull()?.frecuencia?.takeIf { it in frecuencias } ?: frecuencia
+                    editando = true
+                }) { Text(if (representante) "Proponer horario" else "Proponer cambios de horario") }
             }
         },
         dismissButton = {
@@ -290,5 +334,14 @@ internal fun HorarioContratoDialog(
     )
 }
 
-private fun detalleTurno(turno: TurnoProgramado): String =
+internal fun detalleTurno(turno: TurnoProgramado): String =
     "${LocalDate.parse(turno.dia).format(formatoDia)} · ${turno.entrada}–${turno.salida} · ${frecuencias[turno.frecuencia].orEmpty()}"
+
+internal fun duracionValida(entrada: String, salida: String): Boolean {
+    val inParts = entrada.split(":")
+    val outParts = salida.split(":")
+    if (inParts.size != 2 || outParts.size != 2) return false
+    val inMin = (inParts[0].toIntOrNull() ?: return false) * 60 + (inParts[1].toIntOrNull() ?: return false)
+    val outMin = (outParts[0].toIntOrNull() ?: return false) * 60 + (outParts[1].toIntOrNull() ?: return false)
+    return (outMin - inMin) >= 60 // at least 1 hour
+}
