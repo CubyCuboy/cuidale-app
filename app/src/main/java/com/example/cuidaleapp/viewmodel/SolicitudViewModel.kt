@@ -259,6 +259,7 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         tarifaHoraReferencia: Long? = null,
         estadoAcuerdo: String = "acordado",
         propuestaPrecio: Long? = null,
+        diasPlanificados: List<String>,
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
@@ -292,6 +293,7 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                     fechaFin = fechaFin,
                     esIndefinido = esIndefinido,
                     horarioStr = horarioStr,
+                    diasPlanificados = diasPlanificados.sorted(),
                     periodos = periodos,
                     exigirFotoTareas = exigirFotoTareas,
                     tarifaHora = tarifaHora,
@@ -465,6 +467,7 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         fechaFin: Timestamp?,
         exigirFotoTareas: Boolean = false,
         tarifaHora: Long = 0L,
+        diasPlanificados: List<String>,
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
@@ -473,6 +476,7 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val updates = hashMapOf<String, Any>(
                     "horarioStr" to horarioStr,
+                    "diasPlanificados" to diasPlanificados.sorted(),
                     "periodos" to periodos,
                     "esIndefinido" to esIndefinido,
                     "exigirFotoTareas" to exigirFotoTareas,

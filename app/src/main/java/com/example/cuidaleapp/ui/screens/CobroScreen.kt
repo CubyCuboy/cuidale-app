@@ -17,12 +17,12 @@ import com.example.cuidaleapp.R
 import com.example.cuidaleapp.ui.components.HardShadowPanel
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 import com.example.cuidaleapp.utils.MontoUtils
+import com.example.cuidaleapp.utils.FirebaseFunctionsApi
 import com.example.cuidaleapp.viewmodel.BilleteraViewModel
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.functions.FirebaseFunctionsException
+import kotlinx.coroutines.launch
 
-/**
- * Detalle de un cobro/turno. En esta fase es solo lectura (desglose y estado);
- * las acciones (confirmar/pagar) llegan en la Fase 6 con el backend de acuerdos.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CobroScreen(
@@ -36,6 +36,30 @@ fun CobroScreen(
     }
 
     val cobro by viewModel.cobroDetalle.collectAsState()
+    val uid = FirebaseAuth.getInstance().currentUser?.uid
+    val scope = rememberCoroutineScope()
+    var procesando by remember(cobroId) { mutableStateOf(false) }
+    var error by remember(cobroId) { mutableStateOf("") }
+    var confirmarPago by remember(cobroId) { mutableStateOf(false) }
+    var cotizacion by remember(cobroId) { mutableStateOf<Pair<Long, Int>?>(null) }
+    var proponer by remember(cobroId) { mutableStateOf(false) }
+    var motivo by remember(cobroId) { mutableStateOf("") }
+    var rebaja by remember(cobroId) { mutableStateOf("") }
+
+    fun ejecutar(accion: suspend () -> Unit) {
+        if (procesando) return
+        procesando = true
+        error = ""
+        scope.launch {
+            try {
+                accion()
+            } catch (e: FirebaseFunctionsException) {
+                error = e.message ?: "No se pudo completar la operación."
+            } finally {
+                procesando = false
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -97,6 +121,107 @@ fun CobroScreen(
                     }
 
                     Spacer(Modifier.height(16.dp))
+                    val revision = actual.revisionTurno
+                    val disputa = actual.disputa
+                    val esRepresentante = uid == actual.representanteUid
+                    val puedePagar = esRepresentante && actual.estado in listOf("pendiente", "pendiente_confirmacion_rep", "acordado")
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        revision?.let {
+                            FilaCobro("Monto base", MontoUtils.formatClp(it.montoBase))
+                            Text("Tiempo registrado: ${it.minutosTrabajados / 60} h ${it.minutosTrabajados % 60} min")
+                            Text(if (it.faltas.isEmpty()) "Sin faltas registradas" else "Faltas registradas")
+                            it.faltas.forEach { falta -> Text("• $falta") }
+                        }
+                        if (disputa != null && disputa.estado != "retirada") {
+                            Text("Propuesta de rebaja: ${MontoUtils.formatClp(disputa.rebaja)}")
+                            Text(disputa.motivo)
+                            if (disputa.estado == "rechazada") Text("El cuidador rechazó la propuesta.")
+                        }
+                        if (puedePagar) {
+                            if (actual.grupoPago.isNotBlank()) {
+                                val frecuencia = when (actual.frecuenciaPago) {
+                                    "dia" -> "diario"
+                                    "semana" -> "semanal"
+                                    else -> "mensual"
+                                }
+                                Text("Pago $frecuencia. Disponible desde ${actual.periodoHasta}.")
+                            }
+                            Button(onClick = {
+                                if (actual.grupoPago.isNotBlank()) ejecutar {
+                                    cotizacion = FirebaseFunctionsApi.cotizarPeriodo(actual.id)
+                                    confirmarPago = true
+                                } else {
+                                    cotizacion = actual.monto to 1
+                                    confirmarPago = true
+                                }
+                            }, enabled = !procesando) {
+                                Text(if (actual.grupoPago.isNotBlank()) "Revisar pago del período" else "Pagar ${MontoUtils.formatClp(actual.monto)}")
+                            }
+                        }
+                        if (esRepresentante && actual.estado == "pendiente_confirmacion_rep" && revision?.faltas?.isNotEmpty() == true) {
+                            OutlinedButton(onClick = {
+                                rebaja = revision.rebajaMaxima.toString()
+                                motivo = ""
+                                proponer = true
+                            }, enabled = !procesando) { Text("Abrir disputa") }
+                        }
+                        if (actual.estado == "en_disputa" && esRepresentante && disputa != null) {
+                            OutlinedButton(
+                                enabled = !procesando,
+                                onClick = { ejecutar { FirebaseFunctionsApi.gestionarDisputa(actual.id, "retirar", disputaId = disputa.id) } }
+                            ) { Text("Retirar propuesta y mantener monto base") }
+                        } else if (actual.estado == "en_disputa" && uid == actual.cuidadorUid && disputa?.estado == "propuesta") {
+                            Button(enabled = !procesando, onClick = {
+                                ejecutar { FirebaseFunctionsApi.gestionarDisputa(actual.id, "responder", acepta = true, disputaId = disputa.id) }
+                            }) { Text("Aceptar rebaja") }
+                            OutlinedButton(enabled = !procesando, onClick = {
+                                ejecutar { FirebaseFunctionsApi.gestionarDisputa(actual.id, "responder", disputaId = disputa.id) }
+                            }) { Text("Rechazar rebaja") }
+                        }
+                        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+                    }
+
+                    val pagoConfirmado = cotizacion
+                    if (confirmarPago && puedePagar && pagoConfirmado != null) AlertDialog(
+                        onDismissRequest = { confirmarPago = false },
+                        title = { Text("Confirmar pago") },
+                        text = { Text("Se transferirán ${MontoUtils.formatClp(pagoConfirmado.first)} de tu billetera a ${actual.cuidadorNombre.ifBlank { "tu cuidador" }} por ${pagoConfirmado.second} turno(s).") },
+                        confirmButton = {
+                            Button(onClick = {
+                                confirmarPago = false
+                                ejecutar { FirebaseFunctionsApi.pagarCobro(actual.id, pagoConfirmado.first).getOrThrow() }
+                            }) { Text("Pagar") }
+                        },
+                        dismissButton = { TextButton(onClick = { confirmarPago = false }) { Text("Cancelar") } }
+                    )
+
+                    if (proponer && revision != null && actual.estado == "pendiente_confirmacion_rep") AlertDialog(
+                        onDismissRequest = { proponer = false },
+                        title = { Text("Proponer una rebaja") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("El cuidador debe aceptar la propuesta. Tareas con faltas: ${revision.tareasConFaltas} de ${revision.totalTareas}. Rebaja máxima: ${MontoUtils.formatClp(revision.rebajaMaxima)}.")
+                                if (revision.rebajaAtraso > 0) {
+                                    Text("El máximo incluye ${MontoUtils.formatClp(revision.rebajaAtraso)} por atraso que todavía no redujo el monto base.")
+                                }
+                                OutlinedTextField(value = motivo, onValueChange = { motivo = it.take(300) }, label = { Text("Motivo") })
+                                OutlinedTextField(value = rebaja, onValueChange = { rebaja = it.filter(Char::isDigit).take(12) }, label = { Text("Rebaja en pesos") })
+                            }
+                        },
+                        confirmButton = {
+                            val montoRebaja = rebaja.toLongOrNull()
+                            Button(
+                                enabled = motivo.isNotBlank() && montoRebaja != null && montoRebaja in 0L..revision.rebajaMaxima,
+                                onClick = {
+                                    proponer = false
+                                    ejecutar { FirebaseFunctionsApi.gestionarDisputa(actual.id, "proponer", motivo.trim(), montoRebaja ?: 0L) }
+                                }
+                            ) { Text("Enviar propuesta") }
+                        },
+                        dismissButton = { TextButton(onClick = { proponer = false }) { Text("Cancelar") } }
+                    )
+                    Spacer(Modifier.height(16.dp))
 
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
@@ -129,8 +254,9 @@ private fun FilaCobro(label: String, valor: String) {
 private fun avisoEstadoCobro(estado: String): String = when (estado) {
     "pendiente_confirmacion_rep" -> "El representante debe confirmar este cobro."
     "pendiente_confirmacion_cui" -> "El cuidador debe confirmar este cobro."
-    "acordado" -> "Cobro acordado. El pago se habilitará cuando esté disponible el backend de pagos."
-    "en_disputa", "en_conflicto" -> "Este cobro está en disputa/conflicto. Resuélvelo con la otra parte."
+    "pendiente" -> "El pago está pendiente."
+    "acordado" -> "La rebaja fue aceptada. El representante puede pagar el monto acordado."
+    "en_disputa", "en_conflicto" -> "El pago está en revisión."
     "pagado" -> "Este turno ya fue pagado."
     "rechazado" -> "Este cobro fue rechazado."
     else -> "Estado desconocido."

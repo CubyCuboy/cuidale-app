@@ -16,7 +16,7 @@ enum class EstadoCobro {
 
     companion object {
         fun fromString(value: String?): EstadoCobro = when (value) {
-            "pendiente" -> PENDIENTE
+            "pendiente", "pendiente_confirmacion_rep", "acordado" -> PENDIENTE
             "requiere_confirmacion" -> REQUIERE_CONFIRMACION
             "pagado" -> PAGADO
             "rechazado" -> RECHAZADO
@@ -161,10 +161,35 @@ data class Cobro(
     val saldoSuficiente: Boolean = false,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null,
-    val pagadoAt: Timestamp? = null
+    val pagadoAt: Timestamp? = null,
+    val revisionTurno: RevisionTurno? = null,
+    val disputa: DisputaTurno? = null,
+    val frecuenciaPago: String = "",
+    val grupoPago: String = "",
+    val periodoDesde: String = "",
+    val periodoHasta: String = ""
 ) {
     val estadoCobro: EstadoCobro get() = EstadoCobro.fromString(estado)
 }
+
+@IgnoreExtraProperties
+data class RevisionTurno(
+    val montoBase: Long = 0,
+    val faltas: List<String> = emptyList(),
+    val minutosTrabajados: Long = 0,
+    val totalTareas: Long = 0,
+    val tareasConFaltas: Long = 0,
+    val rebajaAtraso: Long = 0,
+    val rebajaMaxima: Long = 0
+)
+
+@IgnoreExtraProperties
+data class DisputaTurno(
+    val id: String = "",
+    val motivo: String = "",
+    val rebaja: Long = 0,
+    val estado: String = ""
+)
 
 /** Turno de un contrato: { fecha, horas, tarifa, monto, estado, confirmaciones, observaciones }. Solo lectura. */
 @Immutable

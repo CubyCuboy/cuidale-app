@@ -385,6 +385,7 @@ class BilleteraViewModel : ViewModel() {
                     _retiroPendienteMovimientoId = iniciado.movimientoId
                     when (iniciado.estado) {
                         "aprobada" -> _retiroUi.value = RetiroUi.Final("aprobada")
+                        "simulado" -> _retiroUi.value = RetiroUi.Final("simulado", "Prueba local completada. El saldo no cambió.")
                         "rechazada" -> _retiroUi.value = RetiroUi.Final(
                             "rechazada",
                             "El retiro fue rechazado por Mercado Pago. Se devolvió el saldo."

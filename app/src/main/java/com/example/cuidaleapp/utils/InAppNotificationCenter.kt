@@ -27,6 +27,7 @@ object InAppNotificationCenter {
     private val recentKeys = linkedMapOf<String, Long>()
     private val recentTypes = linkedMapOf<String, Long>()
     private val dismissedKeys = linkedMapOf<String, Long>()
+    private val handledIds = linkedMapOf<String, Long>()
 
     fun show(notification: InAppNotification) {
         // Suprimir notificaciones genéricas de respaldo (tipo "generica").
@@ -40,10 +41,11 @@ object InAppNotificationCenter {
         recentKeys.entries.removeAll { now - it.value > DEDUPE_WINDOW_MS }
         recentTypes.entries.removeAll { now - it.value > DEDUPE_WINDOW_MS }
         dismissedKeys.entries.removeAll { now - it.value > SUPPRESS_AFTER_DISMISS_MS }
+        handledIds.entries.removeAll { now - it.value > SUPPRESS_AFTER_DISMISS_MS }
 
         val alreadyShown = recentKeys.containsKey(key)
         val alreadyVisible = _events.value.any { it.id == notification.id || buildKey(it) == key }
-        if (alreadyShown || alreadyVisible || dismissedKeys.containsKey(key)) return
+        if (alreadyShown || alreadyVisible || dismissedKeys.containsKey(key) || handledIds.containsKey(notification.id)) return
 
         // Si llega una específica y hay una genérica del mismo tipo en cola, la específica la reemplaza.
         val isGeneric = NotificationTemplates.isGeneric(notification.title, notification.body)
@@ -73,6 +75,7 @@ object InAppNotificationCenter {
         if (ev != null) {
             val key = buildKey(ev)
             dismissedKeys[key] = System.currentTimeMillis()
+            handledIds[id] = System.currentTimeMillis()
         }
         _events.value = _events.value.filter { it.id != id }
         if (_events.value.isEmpty()) {

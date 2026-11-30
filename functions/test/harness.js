@@ -87,6 +87,11 @@ const firestore = {
     const run = txLock.then(async () => {
       const writes = []; let wrote = false;
       const tx = {
+        create: (ref, d) => {
+          if (store.has(ref.path)) throw new Error("document already exists");
+          wrote = true;
+          writes.push(() => writeSet(ref.path, d));
+        },
         get: async (ref) => { if (wrote) throw new Error("read after write in transaction"); return ref.get(); },
         set: (ref, d, o) => { wrote = true; writes.push(() => writeSet(ref.path, d, o)); },
         update: (ref, d) => { wrote = true; writes.push(() => writeUpdate(ref.path, d)); },

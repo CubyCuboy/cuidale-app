@@ -315,7 +315,8 @@ fun BilleteraScreen(
             saldoActual = saldoActual,
             onPagar = { cobroId ->
                 showPagar = false
-                viewModel.pagarCobro(cobroId)
+                if (cobros.any { it.id == cobroId && it.turnoId.isNotBlank() }) onVerCobro(cobroId)
+                else viewModel.pagarCobro(cobroId)
             },
             onVerCobro = { cobroId ->
                 showPagar = false

@@ -5,6 +5,7 @@ const admin = require("firebase-admin");
 const crypto = require("crypto");
 
 const MP_ACCESS_TOKEN = defineSecret("MP_ACCESS_TOKEN");
+const MP_PAYOUT_TEST_TOKEN = defineSecret("MP_PAYOUT_TEST_TOKEN");
 const MP_WEBHOOK_SECRET = defineSecret("MP_WEBHOOK_SECRET");
 
 const MP_CLIENT_ID = defineSecret("MP_CLIENT_ID");
@@ -170,8 +171,8 @@ function amigableDetalleRetiro(detalle) {
   ) {
     return "La cuenta de destino no está verificada. Completa la verificación en Mercado Pago.";
   }
-  if (d.includes("unauthorized") || d.includes("policy")) {
-    return "Mercado Pago aún no habilita retiros para esta integración (política de desembolsos). Activa los Payouts/Connect en tu aplicación y vuelve a intentar.";
+  if (d.includes("unauthorized") || d.includes("polic") || d.includes("forbidden")) {
+    return "Mercado Pago rechazó el acceso a Payouts. El equipo de Cuidale debe revisar los permisos y la credencial de prueba de la integración.";
   }
   return String(detalle || "No se pudo procesar el retiro.");
 }
@@ -212,7 +213,7 @@ async function mpFetch(path, options) {
   const res = await fetch(`${MP_API}${path}`, {
     ...options,
     headers: {
-      "Authorization": `Bearer ${MP_ACCESS_TOKEN.value()}`,
+      "Authorization": options?.headers?.Authorization ?? `Bearer ${MP_ACCESS_TOKEN.value()}`,
       "Content-Type": "application/json",
       ...(options && options.headers ? options.headers : {})
     }
@@ -365,7 +366,7 @@ window.addEventListener("load", function(){
 </script></body></html>`);
 });
 
-exports.webhookMercadoPago = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN, MP_WEBHOOK_SECRET] }, async (req, res) => {
+exports.webhookMercadoPago = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN, MP_WEBHOOK_SECRET, MP_PAYOUT_TEST_TOKEN] }, async (req, res) => {
   if (req.method !== "POST") {
     res.status(405).send("Método no permitido");
     return;
@@ -420,17 +421,21 @@ exports.webhookMercadoPago = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOK
 
     const billeteraRef = db().collection("billetera").doc(uid);
 
-    await db().runTransaction(async (tx) => {
+    const recargaRechazada = await db().runTransaction(async (tx) => {
       const billetera = await leerBilletera(tx, uid);
       const idx = billetera.movimientos.findIndex(
         (m) => m.id === recargaId && m.tipoMovimiento === "recarga"
       );
       const mov = idx >= 0 ? billetera.movimientos[idx] : null;
 
+      let estadoPrevio = mov?.estado;
       let montoRecarga = mov ? Number(mov.monto) : 0;
       if (!montoRecarga && legacyRef) {
         const legacySnap = await tx.get(legacyRef);
-        if (legacySnap.exists) montoRecarga = Number(legacySnap.data().monto || 0);
+        if (legacySnap.exists) {
+          montoRecarga = Number(legacySnap.data().monto || 0);
+          estadoPrevio = legacySnap.data().estado;
+        }
       }
       if (!montoRecarga) return;
 
@@ -479,6 +484,7 @@ exports.webhookMercadoPago = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOK
           tx.update(legacyRef, { estado: "aprobada", paymentId, aprobadaAt: FieldValue.serverTimestamp() });
         }
       } else if (["rejected", "cancelled", "refunded", "charged_back"].includes(pago.status)) {
+        if (estadoPrevio === "rechazada") return;
         if (mov) {
           billetera.movimientos[idx] = {
             ...mov, estado: "rechazada", paymentId,
@@ -488,6 +494,7 @@ exports.webhookMercadoPago = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOK
         } else if (legacyRef) {
           tx.update(legacyRef, { estado: "rechazada", paymentId, detalle: String(pago.status_detail || pago.status) });
         }
+        return true;
       } else {
         if (mov) {
           billetera.movimientos[idx] = { ...mov, paymentId };
@@ -498,6 +505,12 @@ exports.webhookMercadoPago = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOK
       }
     });
 
+    if (recargaRechazada) {
+      await notificar(uid, "recarga_rechazada", "sistema", {
+        titulo: "Recarga rechazada", texto: "Mercado Pago rechazó la recarga. Revisa el movimiento en tu billetera.",
+        recargaId
+      });
+    }
     const final = await billeteraRef.get();
     if (final.exists) {
       const mov = (final.data().movimientos || []).find((m) => m.id === recargaId);
@@ -606,41 +619,25 @@ exports.registrarCuentaDestino = onCall(RUN_OPTIONS, async (req) => {
   };
 });
 
-function construirBodyPayout(cuenta, monto, uid, movimientoId) {
-  const esBanco = cuenta.tipoDestino === "banco";
-  const body = {
-    amount: monto,
-    type: esBanco ? "bank_transfer" : "mercado_pago_account",
-    external_reference: `${uid}#${movimientoId}`,
+function construirBodyPayout(cuenta, monto, movimientoId) {
+  const destino = cuenta.tipoDestino === "banco" ? {
+    number: cuenta.numeroCuenta,
+    owner_type: "RUT",
+    owner_value: cuenta.rut.replace(/[.\s]/g, ""),
+    bank_id: cuenta.banco,
+    account_type: { corriente: "checking_account", vista: "view_account" }[cuenta.tipoCuenta],
+    holder: cuenta.titular
+  } : { email: cuenta.mpEmail };
+  return {
+    external_reference: movimientoId,
+    config: { notification_url: functionUrl("webhookMercadoPagoPayout") },
     description: "Retiro Cuidale App",
-    notification_url: functionUrl("webhookMercadoPagoPayout")
+    transactions: [{ type: "account", account: destino,
+      amount: { currency: "CLP", value: monto }, external_reference: movimientoId }]
   };
-
-  if (esBanco) {
-    const nombres = String(cuenta.titular || "").trim().split(/\s+/);
-    const receiver = {
-      bank_account: {
-        bank_code: String(cuenta.banco || ""),
-        account_type: String(cuenta.tipoCuenta || ""),
-        account_number: String(cuenta.numeroCuenta || "")
-      }
-    };
-    if (nombres[0]) receiver.first_name = nombres[0];
-    if (nombres.length > 1) receiver.last_name = nombres.slice(1).join(" ");
-    if (cuenta.rut) receiver.identification = { type: "RUT", number: String(cuenta.rut) };
-    if (cuenta.email) receiver.email = String(cuenta.email);
-    body.receiver = receiver;
-  } else {
-    body.receiver = {
-      mercado_pago_account: {
-        account_id: String(cuenta.accountIdMp || "")
-      }
-    };
-  }
-  return body;
 }
 
-exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, async (req) => {
+exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_PAYOUT_TEST_TOKEN] }, async (req) => {
   const uid = requireAuth(req);
   const monto = toPesos(req.data && req.data.monto, "El monto");
   const cuentaId = String((req.data && req.data.cuentaId) || "");
@@ -663,31 +660,45 @@ exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, as
   const totalDebito = monto + comision;
   const hoy = fechaHoyCL();
 
+  if (process.env.MP_MODO_PRUEBA === "false") {
+    throw new HttpsError("failed-precondition", "Payouts de producción requieren configuración de firma.");
+  }
+  const payoutToken = valorSecreto(MP_PAYOUT_TEST_TOKEN);
+  if (payoutToken === "PAYOUTS_DESACTIVADO" && process.env.FUNCTIONS_EMULATOR === "true") {
+    return { estado: "simulado", movimientoId: "", payoutId: "", comision: 0 };
+  }
+  if (!payoutToken || payoutToken === "PAYOUTS_DESACTIVADO") {
+    console.warn("Payout bloqueado antes del envío: falta MP_PAYOUT_TEST_TOKEN");
+    throw new HttpsError("failed-precondition", "Los retiros estarán disponibles cuando Mercado Pago habilite Payouts.");
+  }
   if (cuenta.tipoDestino === "mercado_pago") {
-    const accountIdMp = String(cuenta.mpUserId || cuenta.mpIdentificador || "").trim();
-    if (!/^\d+$/.test(accountIdMp)) {
-      throw new HttpsError(
-        "failed-precondition",
-        "Para retirar a Mercado Pago registra el ID numérico de tu cuenta (el número de usuario, no el correo ni el apodo)."
-      );
+    const conexion = (await db().collection("mp_conexiones").doc(uid).get()).data();
+    if (!conexion || !conexion.access_token || String(conexion.user_id) !== String(cuenta.mpUserId)) {
+      throw new HttpsError("failed-precondition", "Vuelve a vincular tu cuenta Mercado Pago.");
     }
-    try {
-      const respUser = await fetch(`${MP_API}/users/${accountIdMp}`, {
-        headers: { Authorization: `Bearer ${MP_ACCESS_TOKEN.value()}` }
-      });
-      if (respUser.status === 404) {
-        throw new HttpsError(
-          "failed-precondition",
-          "Mercado Pago no encontró la cuenta vinculada para retirar. Confirma que la cuenta OAuth pertenezca a la misma aplicación y al mismo entorno (pruebas/producción) que el Access Token de la app."
-        );
-      }
-    } catch (e) {
-      if (e instanceof HttpsError) throw e;
+    const perfil = await fetch(`${MP_API}/users/me`, { headers: { Authorization: `Bearer ${conexion.access_token}` } });
+    const perfilData = await perfil.json();
+    if (!perfil.ok || String(perfilData.id) !== String(conexion.user_id) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(perfilData.email || ""))) {
+      throw new HttpsError("failed-precondition", "No se pudo verificar el correo de Mercado Pago. Vuelve a vincular tu cuenta.");
     }
+    cuenta.mpEmail = perfilData.email;
+    cuenta.mpNombre = nombrePerfilMp(perfilData);
+  } else if (cuenta.tipoDestino !== "banco" || !/^\d{1,4}$/.test(cuenta.banco) ||
+      !/^[a-z0-9]{1,20}$/i.test(cuenta.numeroCuenta) || !validarRutChileno(cuenta.rut) ||
+      !["corriente", "vista"].includes(cuenta.tipoCuenta) || !cuenta.titular || cuenta.titular.length > 100) {
+    throw new HttpsError("failed-precondition", "Revisa los datos de la cuenta bancaria registrada.");
   }
 
   const resultado = await db().runTransaction(async (tx) => {
     const billetera = await leerBilletera(tx, uid);
+    const cuentaRef = db().collection("cuentas_bancarias").doc(cuentaId);
+    const cuentaActual = (await tx.get(cuentaRef)).data();
+    if (cuentaActual?.uid !== uid || cuentaActual.tipoDestino !== cuenta.tipoDestino ||
+        (cuenta.tipoDestino === "mercado_pago" && cuentaActual.mpUserId !== cuenta.mpUserId) ||
+        (cuenta.tipoDestino === "banco" && ["banco", "numeroCuenta", "rut", "tipoCuenta", "titular"]
+          .some((campo) => cuentaActual[campo] !== cuenta[campo]))) {
+      throw new HttpsError("failed-precondition", "La cuenta de destino cambió. Selecciónala nuevamente.");
+    }
     if (billetera.saldo < totalDebito) {
       throw new HttpsError("failed-precondition", "Saldo insuficiente en tu billetera.");
     }
@@ -726,213 +737,147 @@ exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] }, as
       payoutId: null,
       timestamp: ahora()
     });
+    tx.create(db().collection("mp_retiros").doc(movimientoId), {
+      uid, monto, destino: cuenta.tipoDestino, estado: "procesando", envio: "iniciado", creadoAt: ahora()
+    });
+    if (cuenta.tipoDestino === "mercado_pago" &&
+        (cuenta.mpEmail !== cuentaActual.mpEmail || cuenta.mpNombre !== cuentaActual.mpNombre)) {
+      tx.update(cuentaRef, { mpEmail: cuenta.mpEmail, mpNombre: cuenta.mpNombre });
+    }
     return { saldo: nuevoSaldo, movimientoId };
   });
 
   let payout;
-  const body = construirBodyPayout({
-    tipoDestino: cuenta.tipoDestino,
-    banco: cuenta.banco,
-    tipoCuenta: cuenta.tipoCuenta,
-    numeroCuenta: cuenta.numeroCuenta,
-    titular: cuenta.titular,
-    rut: cuenta.rut,
-    email: cuenta.email,
-    accountIdMp: String(cuenta.mpUserId || cuenta.mpIdentificador || "")
-  }, monto, uid, resultado.movimientoId);
-    let mpErrorDetalle = "";
-    try {
-      const resp = await fetch(`${MP_API}/v1/payouts`, {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${MP_ACCESS_TOKEN.value()}`,
-          "Content-Type": "application/json",
-          "X-Idempotency-Key": resultado.movimientoId
-        },
-        body: JSON.stringify(body)
-      });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        console.error("Payout create MP error:", resp.status, JSON.stringify(data));
-        mpErrorDetalle = String(data.message || data.error || `Mercado Pago respondió ${resp.status}`);
-        throw new Error(mpErrorDetalle);
-      }
-      payout = data;
-    } catch (e) {
-      console.error("Payout create error:", e);
-      console.error("Payout debug: cuentaMp=" + String(cuenta.mpUserId || "") +
-        " tokenPrefijo=" + String(MP_ACCESS_TOKEN.value() || "").slice(0, 5) +
-        " mpError=" + (mpErrorDetalle || ""));
-      const detalle = amigableDetalleRetiro(mpErrorDetalle || e.message || "No se pudo crear el payout");
-      await db().runTransaction(async (tx) => {
-        const billetera = await leerBilletera(tx, uid);
-        const idx = billetera.movimientos.findIndex((mv) => mv.id === resultado.movimientoId);
-        if (idx >= 0) {
-          const mov = billetera.movimientos[idx];
-          if (mov.estado === "procesando") {
-            billetera.saldo += totalDebito;
-            billetera.movimientos[idx] = {
-              ...mov,
-              estado: "rechazada",
-              detalle,
-              saldoResultante: billetera.saldo
-            };
-            tx.set(billetera.ref, {
-              uid, saldo: billetera.saldo, movimientos: billetera.movimientos,
-              actualizadoAt: FieldValue.serverTimestamp()
-            }, { merge: true });
-          }
+  const body = construirBodyPayout(cuenta, monto, resultado.movimientoId);
+  const retiroRef = db().collection("mp_retiros").doc(resultado.movimientoId);
+  console.info("Payout solicitud", { movimientoId: resultado.movimientoId, destino: cuenta.tipoDestino });
+  let rechazoConfirmado = false;
+  let httpPayout = null;
+  let mpErrorDetalle = "";
+  try {
+    const resp = await fetch(`${MP_API}/v1/payouts`, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${payoutToken}`,
+        "Content-Type": "application/json",
+        "X-Idempotency-Key": resultado.movimientoId,
+        "X-test-token": "true",
+        "X-enforce-signature": "false"
+      },
+      body: JSON.stringify(body)
+    });
+    httpPayout = resp.status;
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      console.error("Payout create MP error:", resp.status, resultado.movimientoId);
+      rechazoConfirmado = [400, 401, 403, 404, 422].includes(resp.status);
+      mpErrorDetalle = String(data.message || data.error || `Mercado Pago respondió ${resp.status}`);
+      throw new Error(mpErrorDetalle);
+    }
+    payout = data;
+  } catch (e) {
+    console.warn("Payout solicitud sin éxito", { movimientoId: resultado.movimientoId, httpPayout });
+    if (!rechazoConfirmado) {
+      await retiroRef.update({ envio: "incierto", httpPayout });
+      return { estado: "procesando", movimientoId: resultado.movimientoId, payoutId: "", comision };
+    }
+    const detalle = httpPayout === 401
+      ? "Mercado Pago rechazó la credencial de prueba de Payouts. Avisa al equipo de Cuidale."
+      : amigableDetalleRetiro(httpPayout === 403 ? "forbidden" : mpErrorDetalle || e.message);
+    await db().runTransaction(async (tx) => {
+      const billetera = await leerBilletera(tx, uid);
+      const idx = billetera.movimientos.findIndex((mv) => mv.id === resultado.movimientoId);
+      if (idx >= 0) {
+        const mov = billetera.movimientos[idx];
+        if (mov.estado === "procesando") {
+          billetera.saldo += totalDebito;
+          billetera.movimientos[idx] = {
+            ...mov,
+            estado: "rechazada",
+            detalle,
+            saldoResultante: billetera.saldo
+          };
+          tx.set(billetera.ref, {
+            uid, saldo: billetera.saldo, movimientos: billetera.movimientos,
+            actualizadoAt: FieldValue.serverTimestamp()
+          }, { merge: true });
+          tx.update(retiroRef, { estado: "rechazada", envio: "rechazado", httpPayout });
         }
-      });
-      await notificar(uid, "retiro_rechazado", "sistema", {
-        titulo: "Retiro rechazado",
-        texto: `No se pudo procesar tu retiro de ${formatoCLP(monto)}. ${detalle} Se devolvió el saldo.`
-      });
-      throw new HttpsError("failed-precondition", detalle);
-    }
-
-  const payoutStatus = String(payout.status || "");
-  const payoutDetalle = amigableDetalleRetiro(String(payout.status_detail || payoutStatus));
-  let estadoFinal = "procesando";
-
-  await db().runTransaction(async (tx) => {
-    const billetera = await leerBilletera(tx, uid);
-    const idx = billetera.movimientos.findIndex((mv) => mv.id === resultado.movimientoId);
-    if (idx < 0) return;
-    const mov = billetera.movimientos[idx];
-    const conPayoutId = { ...mov, payoutId: String(payout.id || "") };
-
-    if (["processed", "completed", "approved"].includes(payoutStatus)) {
-      billetera.movimientos[idx] = { ...conPayoutId, estado: "aprobada", payoutId: String(payout.id || ""), fechaAcreditado: ahora() };
-      tx.set(billetera.ref, { movimientos: billetera.movimientos }, { merge: true });
-      estadoFinal = "aprobada";
-    } else if (["rejected", "cancelled", "cancelled_partial"].includes(payoutStatus)) {
-      const reversion = Math.abs(Number(conPayoutId.monto) || 0);
-      billetera.saldo += reversion;
-      billetera.movimientos[idx] = {
-        ...conPayoutId,
-        estado: "rechazada",
-        payoutId: String(payout.id || ""),
-        detalle: payoutDetalle,
-        saldoResultante: billetera.saldo
-      };
-      tx.set(billetera.ref, {
-        uid, saldo: billetera.saldo, movimientos: billetera.movimientos,
-        actualizadoAt: FieldValue.serverTimestamp()
-      }, { merge: true });
-      estadoFinal = "rechazada";
-    } else {
-      billetera.movimientos[idx] = conPayoutId;
-      tx.set(billetera.ref, { movimientos: billetera.movimientos }, { merge: true });
-    }
-  });
-
-  if (estadoFinal === "rechazada") {
+      }
+    });
     await notificar(uid, "retiro_rechazado", "sistema", {
       titulo: "Retiro rechazado",
-      texto: `El retiro de ${formatoCLP(monto)} fue rechazado por Mercado Pago. Se devolvió el saldo.`
+      texto: `No se pudo procesar tu retiro de ${formatoCLP(monto)}. ${detalle} Se devolvió el saldo.`
     });
+    throw new HttpsError("failed-precondition", detalle);
   }
 
-  return {
-    estado: estadoFinal,
-    movimientoId: resultado.movimientoId,
-    payoutId: String(payout.id || ""),
-    comision
-  };
+  const payoutId = String(payout.id || "");
+  const transactionId = String(payout.transactions?.[0]?.id || "");
+  await db().runTransaction(async tx => {
+    const bill = await leerBilletera(tx, uid);
+    const i = bill.movimientos.findIndex(m => m.id === resultado.movimientoId);
+    if (i < 0) return;
+    const mov = bill.movimientos[i];
+    const ids = {
+      payoutId: payoutId || mov.payoutId || "",
+      transactionId: transactionId || mov.transactionId || ""
+    };
+    tx.update(retiroRef, { ...ids, envio: "aceptado", httpPayout });
+    bill.movimientos[i] = { ...mov, ...ids };
+    tx.update(bill.ref, { movimientos: bill.movimientos });
+  });
+  return { estado: "procesando", movimientoId: resultado.movimientoId, payoutId, comision };
 });
 
 async function procesarWebhookPayoutLogic(req, res) {
-  const payoutId = String((req.body && req.body.data && req.body.data.id) || req.query["data.id"] || "");
-  if (!payoutId) {
-    res.status(200).send("Ignorado");
-    return;
-  }
-
+  const payoutId = String(req.body?.payout?.id || "");
+  const transactionId = String(req.body?.id || "");
+  if (!/^POP[A-Za-z0-9]+$/.test(payoutId) || !/^TOP[A-Za-z0-9]+$/.test(transactionId)) return res.status(400).send("IDs inválidos");
   try {
-    const payout = await mpFetch(`/v1/payouts/${encodeURIComponent(payoutId)}`, { method: "GET" });
-    const ext = String(payout.external_reference || "");
-    if (!ext.includes("#")) {
-      res.status(200).send("Sin referencia");
-      return;
-    }
-    const [uid, movimientoId] = ext.split("#", 2);
-    if (!uid || !movimientoId) {
-      res.status(200).send("Sin referencia");
-      return;
-    }
-
-    const billeteraRef = db().collection("billetera").doc(uid);
-
-    await db().runTransaction(async (tx) => {
-      const billetera = await leerBilletera(tx, uid);
-      const idx = billetera.movimientos.findIndex(
-        (mv) => mv.id === movimientoId && mv.tipoMovimiento === "retiro"
-      );
-      if (idx < 0) return;
-      const mov = billetera.movimientos[idx];
-      if (["aprobada", "rechazada"].includes(mov.estado)) return;
-
-      if (payout.status === "processed" || payout.status === "completed") {
-        billetera.movimientos[idx] = { ...mov, estado: "aprobada", payoutId, fechaAcreditado: ahora() };
-        tx.set(billetera.ref, { movimientos: billetera.movimientos }, { merge: true });
-      } else if (payout.status === "rejected" || payout.status === "cancelled") {
-        const reversion = Math.abs(Number(mov.monto) || 0);
-        billetera.saldo += reversion;
-        billetera.movimientos[idx] = {
-          ...mov,
-          estado: "rechazada",
-          payoutId,
-          detalle: amigableDetalleRetiro(String(payout.status_detail || payout.status)),
-          saldoResultante: billetera.saldo
-        };
-        tx.set(billetera.ref, {
-          uid, saldo: billetera.saldo, movimientos: billetera.movimientos,
-          actualizadoAt: FieldValue.serverTimestamp()
-        }, { merge: true });
-      }
+    const payoutToken = valorSecreto(MP_PAYOUT_TEST_TOKEN);
+    if (!payoutToken || payoutToken === "PAYOUTS_DESACTIVADO") return res.status(503).send("Payouts sin configurar");
+    const headers = { "Authorization": `Bearer ${payoutToken}`, "X-test-token": "true" };
+    const lote = await mpFetch(`/v1/payouts/${payoutId}`, { headers });
+    const t = await mpFetch(`/v1/payouts/${payoutId}/transactions/${transactionId}`, { headers });
+    const id = String(lote.external_reference || "");
+    if (!/^[a-f0-9-]{36}$/.test(id) || t.external_reference !== id || String(t.id) !== transactionId) return res.status(400).send("Referencia inválida");
+    const registro = (await db().collection("mp_retiros").doc(id).get()).data();
+    if (!registro || (registro.payoutId && registro.payoutId !== payoutId) || (registro.transactionId && registro.transactionId !== transactionId) || t.amount?.currency !== "CLP" || Number(t.amount?.value) !== registro.monto) return res.status(400).send("Retiro no coincide");
+    console.info("Payout webhook verificado", { movimientoId: id, payoutId, transactionId });
+    // Mercado Pago también devuelve error/failed cuando no puede consultar el estado.
+    const rechazo = ["rejected", "canceled"].includes(t.status);
+    const estado = t.status === "success" && t.status_detail === "accredited"
+      ? "aprobada"
+      : rechazo ? "rechazada" : "procesando";
+    const cambioFinal = await db().runTransaction(async tx => {
+      const bill = await leerBilletera(tx, registro.uid);
+      const i = bill.movimientos.findIndex(m => m.id === id && m.tipoMovimiento === "retiro");
+      if (i < 0 || bill.movimientos[i].estado !== "procesando") return;
+      const m = bill.movimientos[i];
+      if (estado === "rechazada") bill.saldo += Math.abs(m.monto);
+      bill.movimientos[i] = { ...m, estado, payoutId, transactionId, detalle: String(t.status_detail || t.status || ""), ...(estado === "rechazada" ? { saldoResultante: bill.saldo } : {}), ...(estado === "aprobada" ? { fechaAcreditado: ahora() } : {}) };
+      tx.update(bill.ref, { saldo: bill.saldo, movimientos: bill.movimientos, actualizadoAt: FieldValue.serverTimestamp() });
+      tx.update(db().collection("mp_retiros").doc(id), {
+        estado, payoutId, transactionId, webhookAt: ahora(),
+        estadoProveedor: String(t.status || ""), detalleProveedor: String(t.status_detail || "")
+      });
+      return estado !== "procesando";
     });
-
-    const final = await billeteraRef.get();
-    if (final.exists) {
-      const mov = (final.data().movimientos || []).find((mv) => mv.id === movimientoId);
-      if (mov && (mov.estado === "aprobada" || mov.estado === "rechazada") && !mov.notificada) {
-        const nuevos = final.data().movimientos.map((mv) =>
-          mv.id === movimientoId ? { ...mv, notificada: true } : mv
-        );
-        await billeteraRef.update({ movimientos: nuevos });
-        const destino = mov.metodo === "banco" ? "cuenta bancaria" : "cuenta de Mercado Pago";
-        if (mov.estado === "aprobada") {
-          await notificar(uid, "retiro_aprobado", "sistema", {
-            titulo: "Retiro aprobado",
-            texto: `Se transfirió ${formatoCLP(mov.montoNeto || 0)} a tu ${destino}.`
-          });
-        } else {
-          await notificar(uid, "retiro_rechazado", "sistema", {
-            titulo: "Retiro rechazado",
-            texto: `Tu retiro de ${formatoCLP(mov.montoNeto || 0)} fue rechazado. Se devolvió el saldo.`
-          });
-        }
-      }
+    if (cambioFinal) {
+      await notificar(registro.uid, `retiro_${estado === "aprobada" ? "aprobado" : "rechazado"}`, "sistema", {
+        titulo: estado === "aprobada" ? "Retiro aprobado" : "Retiro rechazado",
+        texto: estado === "aprobada"
+          ? `Se acreditó tu retiro de ${formatoCLP(registro.monto)}.`
+          : `Se devolvió a tu billetera el saldo del retiro de ${formatoCLP(registro.monto)} y su comisión.`
+      });
     }
-
-    res.status(200).send("OK");
-  } catch (e) {
-    console.error("webhookMercadoPagoPayout error:", e);
-    res.status(500).send("Error");
-  }
+    return res.status(200).send("OK");
+  } catch (e) { console.error("Payout consulta:", e.message); return res.status(500).send("Error"); }
 }
 
-exports.webhookMercadoPagoPayout = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN, MP_WEBHOOK_SECRET] }, async (req, res) => {
-  if (req.method !== "POST") {
-    res.status(405).send("Método no permitido");
-    return;
-  }
-  if (!firmaValida(req, MP_WEBHOOK_SECRET.value())) {
-    console.warn("Webhook payout con firma inválida");
-    res.status(401).send("Firma inválida");
-    return;
-  }
+exports.webhookMercadoPagoPayout = onRequest({ ...RUN_OPTIONS, secrets: [MP_PAYOUT_TEST_TOKEN] }, async (req, res) => {
+  if (req.method !== "POST") return res.status(405).send("Método no permitido");
   return procesarWebhookPayoutLogic(req, res);
 });
 
@@ -953,6 +898,10 @@ exports.iniciarCobro = onCall(RUN_OPTIONS, async (req) => {
     }
     const sol = solSnap.data();
     const cobroSnap = await tx.get(cobroRef);
+    const horario = await tx.get(db().collection("horarios_contrato").doc(solicitudId));
+    if (sol.diasPlanificados?.length || horario.exists) {
+      throw new HttpsError("failed-precondition", "Este contrato se cobra desde las marcaciones del horario aceptado.");
+    }
     if (cobroSnap.exists) {
       const estado = cobroSnap.data().estado;
       if (COBRO_ACTIVO.includes(estado)) throw new HttpsError("already-exists", "Ya existe un proceso de cobro activo para este servicio.");
@@ -1024,7 +973,10 @@ exports.responderCambiosCobro = onCall(RUN_OPTIONS, async (req) => {
 exports.pagarCobro = onCall(RUN_OPTIONS, async (req) => {
   const uid = requireAuth(req);
   const cobroId = String((req.data && req.data.cobroId) || "");
+  if (!cobroId || cobroId.includes("/")) throw new HttpsError("invalid-argument", "Falta el cobro.");
   const cobroRef = db().collection("cobros").doc(cobroId);
+  const cotizar = req.data.accion === "cotizar_periodo";
+  if (req.data.accion && !cotizar) return gestionarDisputaTurno(uid, cobroRef, req.data);
 
   const r = await db().runTransaction(async (tx) => {
     const snap = await tx.get(cobroRef);
@@ -1033,28 +985,60 @@ exports.pagarCobro = onCall(RUN_OPTIONS, async (req) => {
     if (c.representanteUid !== uid) throw new HttpsError("permission-denied", "Este cobro no te corresponde.");
     if (c.estado === "pagado") return { ok: false, motivo: "ya_pagado", c };
     if (c.estado === "requiere_confirmacion") throw new HttpsError("failed-precondition", "Primero debes confirmar los cambios del cobro.");
-    if (c.estado !== "pendiente") return { ok: false, motivo: "sin_cobro", c };
+    if (!["pendiente", "pendiente_confirmacion_rep", "acordado"].includes(c.estado)) {
+      return { ok: false, motivo: "sin_cobro", c };
+    }
+    if (!c.cuidadorUid || c.cuidadorUid === c.representanteUid) {
+      throw new HttpsError("failed-precondition", "El pago requiere dos cuentas distintas.");
+    }
+    if (!Number.isSafeInteger(c.monto) || c.monto < 0) throw new HttpsError("failed-precondition", "Monto del cobro inválido.");
+    let cobrosPago = [{ ref: cobroRef, data: c }];
+    if (c.grupoPago) {
+      if (fechaHoyCL() < c.periodoHasta) {
+        throw new HttpsError("failed-precondition", `El período se puede pagar desde el ${c.periodoHasta}.`);
+      }
+      const jornada = (await tx.get(db().collection("turnos_en_curso").doc(c.solicitudId))).data();
+      if (jornada && !jornada.cerradoMs && jornada.fecha >= c.periodoDesde && jornada.fecha < c.periodoHasta) {
+        throw new HttpsError("failed-precondition", "Todavía hay un turno abierto en este período.");
+      }
+      const grupo = await tx.get(db().collection("cobros").where("grupoPago", "==", c.grupoPago));
+      cobrosPago = grupo.docs.filter((doc) => doc.data().estado !== "pagado").map((doc) => ({
+        ref: doc.ref, data: doc.data()
+      }));
+      if (!cobrosPago.length || cobrosPago.some(({ data }) =>
+        data.representanteUid !== uid || data.cuidadorUid !== c.cuidadorUid ||
+        data.solicitudId !== c.solicitudId || !data.turnoId || !Number.isSafeInteger(data.monto) ||
+        data.monto < 0 || !["pendiente_confirmacion_rep", "acordado"].includes(data.estado))) {
+        throw new HttpsError("failed-precondition", "Resuelve las disputas del período antes de pagarlo.");
+      }
+    }
+    const monto = cobrosPago.reduce((suma, item) => suma + item.data.monto, 0);
+    if (!Number.isSafeInteger(monto)) throw new HttpsError("failed-precondition", "Monto del período inválido.");
+    if (cotizar) return { ok: true, cotizacion: { monto, turnos: cobrosPago.length } };
+    if (c.revisionTurno && req.data.montoEsperado !== monto) {
+      throw new HttpsError("failed-precondition", "Confirma el monto actualizado del turno antes de pagar.");
+    }
 
     const repBilletera = await leerBilletera(tx, c.representanteUid);
     const cuiBilletera = await leerBilletera(tx, c.cuidadorUid);
     const saldoRep = repBilletera.saldo;
     const saldoCui = cuiBilletera.saldo;
 
-    if (saldoRep < c.monto) {
+    if (saldoRep < monto) {
       tx.update(cobroRef, { saldoSuficiente: false, updatedAt: FieldValue.serverTimestamp() });
-      return { ok: false, motivo: "saldo_insuficiente", c, saldoRep };
+      return { ok: false, motivo: "saldo_insuficiente", c: { ...c, monto }, saldoRep };
     }
 
-    const nuevoRep = saldoRep - c.monto;
-    const nuevoCui = saldoCui + c.monto;
+    const nuevoRep = saldoRep - monto;
+    const nuevoCui = saldoCui + monto;
     const timestamp = ahora();
 
     const movRep = {
       id: nuevoMovimientoId(),
       tipoMovimiento: "pago",
-      monto: -c.monto,
+      monto: -monto,
       saldoResultante: nuevoRep,
-      referencia: cobroId,
+      referencia: c.grupoPago || cobroId,
       descripcion: `Pago a ${c.cuidadorNombre || "cuidador"} por el cuidado de ${c.nombrePaciente || "paciente"}`,
       estado: "aprobado",
       emisorUid: c.representanteUid,
@@ -1064,9 +1048,9 @@ exports.pagarCobro = onCall(RUN_OPTIONS, async (req) => {
     const movCui = {
       id: nuevoMovimientoId(),
       tipoMovimiento: "pago",
-      monto: c.monto,
+      monto,
       saldoResultante: nuevoCui,
-      referencia: cobroId,
+      referencia: c.grupoPago || cobroId,
       descripcion: `Pago recibido de ${c.representanteNombre || "representante"}`,
       estado: "aprobado",
       emisorUid: c.representanteUid,
@@ -1074,19 +1058,26 @@ exports.pagarCobro = onCall(RUN_OPTIONS, async (req) => {
       timestamp
     };
 
-    tx.set(repBilletera.ref, {
-      uid: c.representanteUid, saldo: nuevoRep,
-      movimientos: [...repBilletera.movimientos, movRep],
-      actualizadoAt: timestamp
-    }, { merge: true });
-    tx.set(cuiBilletera.ref, {
-      uid: c.cuidadorUid, saldo: nuevoCui,
-      movimientos: [...cuiBilletera.movimientos, movCui],
-      actualizadoAt: timestamp
-    }, { merge: true });
+    if (monto > 0) {
+      tx.set(repBilletera.ref, {
+        uid: c.representanteUid, saldo: nuevoRep,
+        movimientos: [...repBilletera.movimientos, movRep],
+        actualizadoAt: timestamp
+      }, { merge: true });
+      tx.set(cuiBilletera.ref, {
+        uid: c.cuidadorUid, saldo: nuevoCui,
+        movimientos: [...cuiBilletera.movimientos, movCui],
+        actualizadoAt: timestamp
+      }, { merge: true });
+    }
 
-    tx.update(cobroRef, { estado: "pagado", saldoSuficiente: true, pagadoAt: timestamp, updatedAt: timestamp });
-    return { ok: true, c };
+    for (const item of cobrosPago) {
+      tx.update(item.ref, { estado: "pagado", saldoSuficiente: true, pagadoAt: timestamp, updatedAt: timestamp });
+      if (item.data.turnoId) {
+        tx.update(db().collection("turnos").doc(item.data.turnoId), { estado: "pagado", updatedAt: timestamp });
+      }
+    }
+    return { ok: true, c: { ...c, monto } };
   });
 
   if (!r.ok) {
@@ -1106,12 +1097,71 @@ exports.pagarCobro = onCall(RUN_OPTIONS, async (req) => {
     throw new HttpsError("failed-precondition", r.motivo === "ya_pagado" ? "Este servicio ya fue pagado." : "Este servicio ya no tiene un cobro pendiente.");
   }
 
-  await finalizarServicio(r.c);
+  if (r.cotizacion) return r.cotizacion;
+  if (!r.c.turnoId) await finalizarServicio(r.c);
   const texto = `Pago de ${formatoCLP(r.c.monto)} realizado correctamente.`;
-  await notificar(r.c.cuidadorUid, "pago_realizado", uid, { titulo: "¡Pago recibido!", texto, cobroId, solicitudId: r.c.solicitudId });
-  await notificar(r.c.representanteUid, "pago_realizado", "sistema", { titulo: "Pago realizado", texto, cobroId, solicitudId: r.c.solicitudId });
+  await notificar(r.c.cuidadorUid, r.c.turnoId ? "pago_recibido" : "pago_realizado", uid, {
+    titulo: "¡Pago recibido!", texto, cobroId, solicitudId: r.c.solicitudId
+  });
+  await notificar(r.c.representanteUid, r.c.turnoId ? "pago_enviado" : "pago_realizado", "sistema", {
+    titulo: "Pago enviado", texto, cobroId, solicitudId: r.c.solicitudId
+  });
   return { estado: "pagado" };
 });
+
+async function gestionarDisputaTurno(uid, cobroRef, datos) {
+  const resultado = await db().runTransaction(async (tx) => {
+    const c = (await tx.get(cobroRef)).data();
+    if (!c?.turnoId || !c.revisionTurno) throw new HttpsError("failed-precondition", "Este turno no tiene una revisión registrada.");
+    const abre = datos.accion === "proponer";
+    const retira = datos.accion === "retirar";
+    if (!abre && !retira && datos.accion !== "responder") throw new HttpsError("invalid-argument", "Acción inválida.");
+    if (uid !== (abre || retira ? c.representanteUid : c.cuidadorUid)) {
+      throw new HttpsError("permission-denied", "Esta acción no te corresponde.");
+    }
+    let estado;
+    let disputa;
+    let monto = c.monto;
+    if (abre) {
+      const motivo = String(datos.motivo || "").trim();
+      const rebaja = datos.rebaja;
+      if (c.estado !== "pendiente_confirmacion_rep" || !c.revisionTurno.faltas.length ||
+          !motivo || motivo.length > 300 || !Number.isSafeInteger(rebaja) ||
+          rebaja < 0 || rebaja > c.revisionTurno.rebajaMaxima) {
+        throw new HttpsError("failed-precondition", "La propuesta debe corresponder a las faltas registradas y respetar la rebaja máxima.");
+      }
+      estado = "en_disputa";
+      disputa = { id: nuevoMovimientoId(), motivo, rebaja, estado: "propuesta" };
+    } else {
+      if (c.estado !== "en_disputa" || (!retira && c.disputa?.estado !== "propuesta")) {
+        throw new HttpsError("failed-precondition", "Ya no hay una propuesta pendiente para esta acción.");
+      }
+      if (datos.disputaId !== c.disputa?.id) {
+        throw new HttpsError("failed-precondition", "Revisa la propuesta actualizada antes de responder.");
+      }
+      const acepta = datos.acepta === true;
+      estado = retira ? "pendiente_confirmacion_rep" : acepta ? "acordado" : "en_disputa";
+      disputa = { ...c.disputa, estado: retira ? "retirada" : acepta ? "aceptada" : "rechazada" };
+      if (!retira && acepta) monto = c.revisionTurno.montoBase - disputa.rebaja;
+    }
+    const campos = { estado, disputa, updatedAt: FieldValue.serverTimestamp() };
+    tx.update(cobroRef, { ...campos, monto });
+    tx.update(db().collection("turnos").doc(c.turnoId), { ...campos, montoCalculado: monto });
+    return { estado, fase: disputa.estado, receptor: uid === c.cuidadorUid ? c.representanteUid : c.cuidadorUid, solicitudId: c.solicitudId };
+  });
+  const avisos = {
+    propuesta: ["disputa_abierta", "Disputa abierta", "El representante propuso una rebaja. Revisa el cobro del turno."],
+    aceptada: ["disputa_aceptada", "Rebaja aceptada", "El cuidador aceptó la rebaja. Ya puedes pagar el monto acordado."],
+    rechazada: ["disputa_rechazada", "Rebaja rechazada", "El cuidador rechazó la propuesta. El cobro sigue en revisión."],
+    retirada: ["disputa_retirada", "Disputa retirada", "El representante retiró la propuesta. Se mantiene el monto base."]
+  };
+  const [tipo, titulo, texto] = avisos[resultado.fase];
+  await notificar(resultado.receptor, tipo, uid, {
+    titulo, texto,
+    cobroId: cobroRef.id, solicitudId: resultado.solicitudId
+  });
+  return { estado: resultado.estado };
+}
 
 async function finalizarServicio(c) {
   try {
@@ -1159,7 +1209,14 @@ exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
   const uid = requireAuth(req);
   const d = req.data || {};
   const solicitudId = String(d.solicitudId || "");
-  if (!solicitudId) throw new HttpsError("invalid-argument", "Falta el contrato.");
+  if (!solicitudId || solicitudId.includes("/")) throw new HttpsError("invalid-argument", "Falta el contrato.");
+  if (d.accion) {
+    if (["proponer_horario", "responder_horario"].includes(d.accion)) return gestionarHorario(uid, solicitudId, d);
+    if (!["consultar", "iniciar", "cerrar"].includes(d.accion)) {
+      throw new HttpsError("invalid-argument", "Acción de turno inválida.");
+    }
+    return registrarTurno(uid, solicitudId, d);
+  }
 
   const solRef = db().collection("solicitudes").doc(solicitudId);
   const resultado = await db().runTransaction(async (tx) => {
@@ -1167,6 +1224,11 @@ exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
     const sol = solSnap.data();
     if (!solSnap.exists || sol.estado !== "cerrada" || sol.cuidadorUid !== uid) {
       throw new HttpsError("failed-precondition", "No existe un servicio activo que te vincule con este representante.");
+    }
+    const jornada = (await tx.get(db().collection("turnos_en_curso").doc(solicitudId))).data();
+    const horario = await tx.get(db().collection("horarios_contrato").doc(solicitudId));
+    if (jornada || sol.diasPlanificados?.length || horario.exists) {
+      throw new HttpsError("failed-precondition", "Finaliza el turno programado desde la pantalla del contrato.");
     }
     if (sol.estadoAcuerdo && sol.estadoAcuerdo !== "acordado") {
       throw new HttpsError("failed-precondition", "Hay un acuerdo pendiente entre ambas partes. Resuélvelo antes de iniciar un turno.");
@@ -1189,6 +1251,9 @@ exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
     const saldoRep = bill.saldo;
 
     const existentes = await db().collection("turnos").where("solicitudId", "==", solicitudId).get();
+    if (existentes.docs.some((doc) => doc.data().fecha === fecha && doc.data().estado === "pagado")) {
+      throw new HttpsError("failed-precondition", "El turno de hoy ya fue pagado.");
+    }
     const activoHoy = existentes.docs.find((doc) => {
       const t = doc.data();
       return t.fecha === fecha && !["pagado", "rechazado"].includes(t.estado);
@@ -1261,12 +1326,308 @@ exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
   };
 });
 
+function fechaCalendario(fecha) {
+  if (typeof fecha !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return null;
+  const dia = new Date(`${fecha}T00:00:00Z`);
+  return Number.isFinite(dia.getTime()) && dia.toISOString().slice(0, 10) === fecha ? dia : null;
+}
+
+function periodoCalendario(fecha, tipo) {
+  const inicio = fechaCalendario(fecha);
+  const fin = new Date(inicio);
+  if (tipo === "semana") {
+    inicio.setUTCDate(inicio.getUTCDate() - (inicio.getUTCDay() + 6) % 7);
+    fin.setTime(inicio.getTime());
+    fin.setUTCDate(fin.getUTCDate() + 7);
+  } else if (tipo === "mes") {
+    inicio.setUTCDate(1);
+    fin.setTime(inicio.getTime());
+    fin.setUTCMonth(fin.getUTCMonth() + 1);
+  } else {
+    fin.setUTCDate(fin.getUTCDate() + 1);
+  }
+  return { desde: inicio.toISOString().slice(0, 10), hasta: fin.toISOString().slice(0, 10) };
+}
+
+function combinarHorario(actual, propuesta, hoy, diaMarcado) {
+  const turnos = { ...actual };
+  for (const dia of Object.keys(turnos)) {
+    if (dia >= hoy && dia >= propuesta.desde && dia < propuesta.hasta && dia !== diaMarcado) delete turnos[dia];
+  }
+  for (const turno of propuesta.turnos) {
+    if (turno.dia !== diaMarcado) turnos[turno.dia] = turno;
+  }
+  const semanasAfectadas = new Set(propuesta.turnos.map(({ dia }) => periodoCalendario(dia, "semana").desde));
+  for (const semana of semanasAfectadas) {
+    const { hasta } = periodoCalendario(semana, "semana");
+    if (Object.keys(turnos).filter((dia) => dia >= semana && dia < hasta).length > 6) {
+      throw new HttpsError("failed-precondition", `Deja al menos un día libre en la semana del ${semana}.`);
+    }
+  }
+  return turnos;
+}
+
+async function gestionarHorario(uid, solicitudId, datos) {
+  const solRef = db().collection("solicitudes").doc(solicitudId);
+  const horarioRef = db().collection("horarios_contrato").doc(solicitudId);
+  const jornadaRef = db().collection("turnos_en_curso").doc(solicitudId);
+  const hoy = fechaHoyCL();
+  const resultado = await db().runTransaction(async (tx) => {
+    const sol = (await tx.get(solRef)).data();
+    const horario = (await tx.get(horarioRef)).data() || {};
+    const jornada = (await tx.get(jornadaRef)).data();
+    if (!sol || sol.estado !== "cerrada" || !sol.cuidadorUid || sol.cuidadorUid === sol.representanteUid ||
+        (sol.estadoAcuerdo && sol.estadoAcuerdo !== "acordado")) {
+      throw new HttpsError("failed-precondition", "El contrato debe estar aceptado y activo.");
+    }
+    const proponiendo = datos.accion === "proponer_horario";
+    if (uid !== (proponiendo ? sol.representanteUid : sol.cuidadorUid)) {
+      throw new HttpsError("permission-denied", "Esta acción no te corresponde.");
+    }
+    let turnos = { ...(horario.turnos || {}) };
+    let propuesta;
+    if (proponiendo) {
+      const { alcance, fecha, frecuencia } = datos;
+      const tarifaHora = Number(sol.tarifaHora);
+      if (!fechaCalendario(fecha) || !["semana", "mes"].includes(alcance) ||
+          !["dia", "semana", "mes", "turno"].includes(frecuencia) ||
+          !Number.isSafeInteger(tarifaHora) || tarifaHora <= 0 ||
+          !Array.isArray(datos.turnos) || !datos.turnos.length || datos.turnos.length > 31) {
+        throw new HttpsError("invalid-argument", "Selecciona un período, una frecuencia de pago y al menos un turno.");
+      }
+      const periodo = periodoCalendario(fecha, alcance);
+      const limite = new Date(fechaCalendario(hoy).getTime() + 366 * 86400000).toISOString().slice(0, 10);
+      const fechas = new Set();
+      const horaValida = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+      const propuestos = datos.turnos.map((turno) => {
+        const { dia, entrada, salida } = turno || {};
+        if (!fechaCalendario(dia) || dia < hoy || dia > limite || dia < periodo.desde || dia >= periodo.hasta ||
+            fechas.has(dia) || typeof entrada !== "string" || typeof salida !== "string" ||
+            !horaValida.test(entrada) || !horaValida.test(salida) || entrada === salida) {
+          throw new HttpsError("invalid-argument", "Revisa las fechas y horas. Usa un turno por día y conserva los turnos ya marcados.");
+        }
+        fechas.add(dia);
+        if (dia === jornada?.fecha) {
+          const vigente = turnos[dia];
+          if (entrada !== vigente?.entrada || salida !== vigente?.salida) {
+            throw new HttpsError("failed-precondition", "El horario de un turno ya marcado no se puede cambiar.");
+          }
+          return vigente;
+        }
+        return { dia, entrada, salida, frecuencia, tarifaHora };
+      }).sort((a, b) => a.dia.localeCompare(b.dia));
+      propuesta = { id: nuevoMovimientoId(), alcance, frecuencia, tarifaHora, estado: "pendiente", ...periodo, turnos: propuestos };
+      combinarHorario(turnos, propuesta, hoy, jornada?.fecha);
+    } else {
+      if (typeof datos.acepta !== "boolean" || horario.propuesta?.estado !== "pendiente" ||
+          horario.propuesta.id !== datos.propuestaId) {
+        throw new HttpsError("failed-precondition", "Revisa la propuesta vigente antes de responder.");
+      }
+      propuesta = { ...horario.propuesta, estado: datos.acepta ? "aceptada" : "rechazada" };
+      if (datos.acepta) {
+        if (propuesta.turnos.some((turno) => turno.dia < hoy || (turno.dia === jornada?.fecha &&
+            (turno.entrada !== turnos[turno.dia]?.entrada || turno.salida !== turnos[turno.dia]?.salida)))) {
+          throw new HttpsError("failed-precondition", "La propuesta incluye un turno vencido o ya iniciado. Pide un horario actualizado.");
+        }
+        turnos = combinarHorario(turnos, propuesta, hoy, jornada?.fecha);
+      }
+    }
+    const caducidad = new Date(fechaCalendario(hoy).getTime() - 90 * 86400000).toISOString().slice(0, 10);
+    for (const dia of Object.keys(turnos)) if (dia < caducidad) delete turnos[dia];
+    tx.set(horarioRef, {
+      representanteUid: sol.representanteUid, cuidadorUid: sol.cuidadorUid, turnos, propuesta,
+      updatedAt: FieldValue.serverTimestamp()
+    });
+    return { estado: propuesta.estado, receptor: proponiendo ? sol.cuidadorUid : sol.representanteUid };
+  });
+  await notificar(resultado.receptor, "horario_contrato", uid, {
+    titulo: "Horario del contrato",
+    texto: "Abre la solicitud contratada para revisar el horario y la frecuencia de pago.",
+    solicitudId
+  });
+  return { estado: resultado.estado };
+}
+
+function minutoLocalTurno(ms) {
+  const partes = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "America/Santiago", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+  }).formatToParts(new Date(ms));
+  return Number(partes.find((p) => p.type === "hour").value) * 60 +
+    Number(partes.find((p) => p.type === "minute").value);
+}
+
+function tareaProgramadaPara(tarea, fecha) {
+  if (tarea.activa === false) return false;
+  const dia = new Date(`${fecha}T00:00:00Z`);
+  const dias = Array.isArray(tarea.diasSeleccionados) ? tarea.diasSeleccionados : [];
+  const meses = Array.isArray(tarea.mesesSeleccionados) ? tarea.mesesSeleccionados : [];
+  if (tarea.frecuencia === "UNA_VEZ") return tarea.fechaEspecifica === fecha;
+  if (tarea.frecuencia === "SEMANAL") return dias.includes(dia.getUTCDay() || 7);
+  if (tarea.frecuencia === "MENSUAL") {
+    return dias.includes(dia.getUTCDate()) && (!meses.length || meses.includes(dia.getUTCMonth() + 1));
+  }
+  return true;
+}
+
+async function registrarTurno(uid, solicitudId, datos) {
+  const solRef = db().collection("solicitudes").doc(solicitudId);
+  const jornadaRef = db().collection("turnos_en_curso").doc(solicitudId);
+  const momento = Date.now();
+  const resultado = await db().runTransaction(async (tx) => {
+    const sol = (await tx.get(solRef)).data();
+    const jornada = (await tx.get(jornadaRef)).data();
+    if (!sol || sol.estado !== "cerrada" || sol.cuidadorUid !== uid ||
+        !sol.representanteUid || sol.representanteUid === uid ||
+        (sol.estadoAcuerdo && sol.estadoAcuerdo !== "acordado")) {
+      throw new HttpsError("failed-precondition", "Necesitas un contrato activo con un acuerdo vigente.");
+    }
+    if (datos.accion === "consultar") {
+      const enCurso = jornada?.cuidadorUid === uid && !jornada.cerradoMs;
+      const cerradoHoy = jornada?.cuidadorUid === uid && jornada.fecha === fechaHoyCL() && jornada.cerradoMs;
+      const aprobado = (await tx.get(db().collection("horarios_contrato").doc(solicitudId))).data()
+        ?.turnos?.[fechaHoyCL()];
+      return {
+        estado: enCurso ? "en_curso" : cerradoHoy ? "cerrado" : aprobado ? "programado" : "sin_turno",
+        fecha: enCurso ? jornada.fecha : fechaHoyCL()
+      };
+    }
+    if (datos.accion === "iniciar") {
+      if (jornada?.cuidadorUid === uid && !jornada.cerradoMs) return { estado: "en_curso", fecha: jornada.fecha };
+      const fecha = fechaHoyCL();
+      if (jornada?.fecha === fecha) throw new HttpsError("failed-precondition", "El turno de hoy ya se cerró.");
+      const previos = await tx.get(db().collection("turnos").where("solicitudId", "==", solicitudId));
+      if (previos.docs.some((doc) => doc.data().fecha === fecha && doc.data().estado !== "rechazado")) {
+        throw new HttpsError("failed-precondition", "Ya existe un cobro para el turno de hoy.");
+      }
+      const contrato = (await tx.get(db().collection("horarios_contrato").doc(solicitudId))).data();
+      const turno = contrato?.turnos?.[fecha];
+      if (!turno || contrato.cuidadorUid !== uid || contrato.representanteUid !== sol.representanteUid) {
+        throw new HttpsError("failed-precondition", "Hoy no tienes un turno aceptado. Revisa el horario del contrato.");
+      }
+      const aMin = (hora) => Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3));
+      const tarifa = Number(turno.tarifaHora ?? sol.tarifaHora);
+      if (!Number.isSafeInteger(tarifa) || tarifa <= 0) {
+        throw new HttpsError("failed-precondition", "El contrato necesita una tarifa y un horario válidos.");
+      }
+      const inicio = aMin(turno.entrada);
+      const fin = aMin(turno.salida);
+      const minutosPrevistos = (fin - inicio + 1440) % 1440;
+      if (!minutosPrevistos) throw new HttpsError("failed-precondition", "El horario debe indicar el inicio y término del turno.");
+      const minuto = minutoLocalTurno(momento);
+      const plantillas = await tx.get(solRef.collection("tareas_servicio"));
+      const tareasPrevistas = plantillas.docs.filter((doc) => tareaProgramadaPara(doc.data(), fecha)).map((doc) => ({
+        id: doc.id, titulo: String(doc.data().titulo || "Tarea").slice(0, 100), exigirFoto: doc.data().exigirFoto === true
+      }));
+      tx.set(jornadaRef, {
+        turnoId: db().collection("turnos").doc().id,
+        cuidadorUid: uid, representanteUid: sol.representanteUid,
+        fecha, inicioMs: momento, cerradoMs: null, tarifa, minutosPrevistos, tareasPrevistas,
+        frecuenciaPago: turno.frecuencia,
+        inicioFacturableMs: minuto < inicio ? momento - momento % 60000 + (inicio - minuto) * 60000 : momento,
+        atrasoMinutos: Math.max(0, minuto - inicio)
+      });
+      return { estado: "en_curso", fecha, receptor: sol.representanteUid };
+    }
+    if (jornada?.cuidadorUid !== uid || jornada?.representanteUid !== sol.representanteUid) {
+      throw new HttpsError("failed-precondition", "Primero registra el inicio del turno.");
+    }
+    if (jornada.cerradoMs) return { estado: "pendiente_confirmacion_rep", cobroId: jornada.turnoId, fecha: jornada.fecha };
+    const minutos = Math.min(jornada.minutosPrevistos, Math.floor((momento - jornada.inicioFacturableMs) / 60000));
+    if (minutos <= 0) throw new HttpsError("failed-precondition", "El turno todavía no tiene minutos trabajados para cobrar.");
+    const registros = await tx.get(solRef.collection("registros_tareas").where("fecha", "==", jornada.fecha));
+    const plantillas = await tx.get(solRef.collection("tareas_servicio"));
+    const previstas = new Map((jornada.tareasPrevistas || []).map((tarea) => [tarea.id, tarea]));
+    const porId = new Map(plantillas.docs.filter((doc) => tareaProgramadaPara(doc.data(), jornada.fecha))
+      .map((doc) => [doc.id, doc.data()]));
+    for (const [id, tarea] of previstas) porId.set(id, tarea);
+    const porTarea = new Map();
+    for (const doc of registros.docs) {
+      const tarea = doc.data();
+      const id = tarea.tareaId || doc.id;
+      const previa = porTarea.get(id);
+      const completada = tarea.completada && tarea.completadaPor === uid;
+      const evidencia = completada && Boolean(String(tarea.fotoUrl || "").trim()) &&
+        Boolean(String(tarea.fotoStoragePath || "").trim());
+      porTarea.set(id, {
+        ...tarea, completada: Boolean(previa?.completada || completada), evidencia: Boolean(previa?.evidencia || evidencia)
+      });
+      if (!porId.has(id)) porId.set(id, tarea);
+    }
+    const faltas = [];
+    let tareasConFaltas = 0;
+    for (const [id, plantilla] of porId) {
+      const tarea = porTarea.get(id);
+      const nombre = String(plantilla.titulo || "Tarea").slice(0, 100);
+      const incompleta = !tarea?.completada;
+      const faltaFoto = plantilla.exigirFoto === true && !tarea?.evidencia;
+      if (incompleta) faltas.push(`${nombre}: tarea incompleta`);
+      if (faltaFoto) faltas.push(`${nombre}: falta la foto requerida`);
+      if (incompleta || faltaFoto) tareasConFaltas++;
+    }
+    if (jornada.atrasoMinutos) faltas.unshift(`Inicio con ${jornada.atrasoMinutos} min de atraso`);
+    const monto = Math.round(jornada.tarifa * minutos / 60);
+    if (!Number.isSafeInteger(monto) || monto <= 0) throw new HttpsError("failed-precondition", "Monto del turno inválido.");
+    const atrasoNoDescontado = Math.max(0, Math.min(jornada.atrasoMinutos, jornada.minutosPrevistos) -
+      (jornada.minutosPrevistos - minutos));
+    const rebajaAtraso = Math.floor(jornada.tarifa * atrasoNoDescontado / 60);
+    const rebajaTareas = porId.size ? Math.floor(monto * (tareasConFaltas / porId.size)) : 0;
+    const revisionTurno = {
+      montoBase: monto, faltas, minutosTrabajados: minutos, atrasoMinutos: jornada.atrasoMinutos,
+      inicioMs: jornada.inicioMs, cierreMs: momento, minutosPrevistos: jornada.minutosPrevistos,
+      totalTareas: porId.size, tareasConFaltas,
+      rebajaAtraso, rebajaTareas, rebajaMaxima: Math.min(monto, rebajaAtraso + rebajaTareas)
+    };
+    const turnoId = jornada.turnoId;
+    const estado = "pendiente_confirmacion_rep";
+    const frecuenciaPago = jornada.frecuenciaPago || "turno";
+    const periodo = periodoCalendario(jornada.fecha, frecuenciaPago);
+    const agrupado = ["dia", "semana", "mes"].includes(frecuenciaPago);
+    const campos = {
+      id: turnoId, solicitudId, turnoId, cuidadorUid: uid,
+      representanteUid: sol.representanteUid, cuidadorNombre: sol.cuidadorNombre || "",
+      representanteNombre: sol.representanteNombre || "", nombrePaciente: sol.nombrePaciente || "",
+      tarifaHora: jornada.tarifa, horas: minutos / 60, monto, revisionTurno,
+      frecuenciaPago,
+      ...(agrupado ? {
+        grupoPago: `${solicitudId}_${frecuenciaPago}_${periodo.desde}`,
+        periodoDesde: periodo.desde, periodoHasta: periodo.hasta
+      } : {}),
+      comentario: String(datos.comentario || "").slice(0, 300), estado,
+      createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp()
+    };
+    tx.create(db().collection("cobros").doc(turnoId), campos);
+    tx.create(db().collection("turnos").doc(turnoId), {
+      ...campos, fecha: jornada.fecha, horasTrabajadas: minutos / 60,
+      tarifaUsada: jornada.tarifa, montoCalculado: monto
+    });
+    tx.update(jornadaRef, { cerradoMs: momento });
+    tx.update(solRef, { cobroEstado: estado });
+    return { estado, cobroId: turnoId, receptor: sol.representanteUid, fecha: jornada.fecha };
+  });
+  if (resultado.receptor) {
+    const iniciado = resultado.estado === "en_curso";
+    await notificar(resultado.receptor, iniciado ? "turno_iniciado" : "turno_finalizado", uid, {
+      titulo: iniciado ? "Turno iniciado" : "Turno finalizado",
+      texto: iniciado ? "El cuidador registró su entrada. Puedes ver el turno en el contrato." :
+        "El cuidador registró su salida. Revisa el turno y el monto del cobro.",
+      ...(resultado.cobroId ? { cobroId: resultado.cobroId } : {}), solicitudId
+    });
+  }
+  return { estado: resultado.estado, cobroId: resultado.cobroId || "", fecha: resultado.fecha };
+}
+
 
 function valorSecreto(param) {
   try { return String(param.value() || "").trim(); } catch (_) { return ""; }
 }
 
-function upsertCuentaMp(uid, userId, email) {
+function nombrePerfilMp(perfil) {
+  return [perfil.first_name, perfil.last_name]
+    .filter((parte) => typeof parte === "string" && parte.trim())
+    .map((parte) => parte.trim()).join(" ");
+}
+
+function upsertCuentaMp(uid, userId, email, nombre = "") {
   const idResuelto = String(userId || "").trim() || String(email || "").trim();
   if (!idResuelto) return Promise.resolve(null);
   return db().collection("cuentas_bancarias")
@@ -1291,6 +1652,7 @@ function upsertCuentaMp(uid, userId, email) {
         mpIdentificador: idMp,
         mpUserId: userId || "",
         mpEmail: email || "",
+        mpNombre: nombre,
         mpAppId: valorSecreto(MP_CLIENT_ID),
         creadaAt: FieldValue.serverTimestamp()
       }, { merge: true });
@@ -1333,12 +1695,16 @@ async function canjearCodeOauthMp(code) {
     console.error("MP oauth/token error:", resp.status, JSON.stringify(j));
     return null;
   }
+  const perfil = await fetch(`${MP_API}/users/me`, { headers: { Authorization: `Bearer ${j.access_token}` } });
+  const usuario = await perfil.json();
+  if (!perfil.ok || String(usuario.id) !== String(j.user_id)) return null;
   return {
     accessToken: String(j.access_token),
     refreshToken: String(j.refresh_token || ""),
     userId: String(j.user_id || ""),
     publicKey: String(j.public_key || ""),
-    email: String(j.email || "")
+    email: String(usuario.email || ""),
+    nombre: nombrePerfilMp(usuario)
   };
 }
 
@@ -1414,7 +1780,7 @@ async function guardarConexionMp(uid, conexion) {
     public_key: conexion.publicKey,
     actualizadoAt: Date.now()
   });
-  const resultado = await upsertCuentaMp(uid, conexion.userId, conexion.email);
+  const resultado = await upsertCuentaMp(uid, conexion.userId, conexion.email, conexion.nombre);
   return resultado !== null;
 }
 

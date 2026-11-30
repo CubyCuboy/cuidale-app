@@ -1,0 +1,294 @@
+package com.example.cuidaleapp.ui.screens
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.example.cuidaleapp.models.SolicitudCuidado
+import com.example.cuidaleapp.utils.FirebaseFunctionsApi
+import com.example.cuidaleapp.utils.MontoUtils
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.functions.FirebaseFunctionsException
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
+import java.util.Locale
+import kotlinx.coroutines.launch
+
+@IgnoreExtraProperties
+data class TurnoProgramado(
+    val dia: String = "",
+    val entrada: String = "",
+    val salida: String = "",
+    val frecuencia: String = ""
+)
+
+@IgnoreExtraProperties
+data class PropuestaHorario(
+    val id: String = "",
+    val estado: String = "",
+    val alcance: String = "",
+    val frecuencia: String = "",
+    val tarifaHora: Long = 0,
+    val turnos: List<TurnoProgramado> = emptyList()
+)
+
+@IgnoreExtraProperties
+data class HorarioContrato(
+    val turnos: Map<String, TurnoProgramado> = emptyMap(),
+    val propuesta: PropuestaHorario? = null
+)
+
+private val diasCortos = listOf("Lu", "Ma", "Mi", "Ju", "Vi", "Sá", "Do")
+private val formatoMes = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.forLanguageTag("es-CL"))
+private val formatoDia = DateTimeFormatter.ofPattern("EEE d MMM", Locale.forLanguageTag("es-CL"))
+private val horaValida = Regex("^(?:[01]\\d|2[0-3]):[0-5]\\d$")
+private val frecuencias = mapOf("turno" to "Por turno", "dia" to "Por día", "semana" to "Por semana", "mes" to "Por mes")
+
+internal fun inicioCalendario(fecha: LocalDate, semanal: Boolean): LocalDate =
+    if (semanal) fecha.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) else fecha.withDayOfMonth(1)
+
+@Composable
+internal fun CalendarioPlan(
+    referencia: LocalDate,
+    semanal: Boolean,
+    seleccion: Set<LocalDate>,
+    onMover: (Long) -> Unit,
+    onDia: (LocalDate) -> Unit,
+    habilitado: (LocalDate) -> Boolean = { true }
+) {
+    val inicio = inicioCalendario(referencia, semanal)
+    val dias = if (semanal) 7 else YearMonth.from(inicio).lengthOfMonth()
+    val vacios = inicio.dayOfWeek.value - 1
+    val celdas = (0 until (vacios + dias + 6) / 7 * 7).map { indice ->
+        (indice - vacios).takeIf { it in 0 until dias }?.let { inicio.plusDays(it.toLong()) }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { onMover(-1) }) { Text("‹") }
+            Text(
+                if (semanal) "${inicio.format(formatoDia)} – ${inicio.plusDays(6).format(formatoDia)}"
+                else inicio.format(formatoMes),
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.titleSmall
+            )
+            TextButton(onClick = { onMover(1) }) { Text("›") }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            diasCortos.forEach { Text(it, Modifier.weight(1f), textAlign = TextAlign.Center) }
+        }
+        celdas.chunked(7).forEach { semana ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                semana.forEach { dia ->
+                    if (dia == null) Spacer(Modifier.weight(1f).height(40.dp))
+                    else {
+                        val marcado = dia in seleccion
+                        Surface(
+                            modifier = Modifier.weight(1f).height(40.dp)
+                                .selectable(marcado, habilitado(dia), Role.Checkbox) { onDia(dia) },
+                            shape = MaterialTheme.shapes.small,
+                            color = if (marcado) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Box(contentAlignment = Alignment.Center) { Text(dia.dayOfMonth.toString()) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun observarHorarioContrato(solicitudId: String): State<HorarioContrato> {
+    val horario = remember(solicitudId) { mutableStateOf(HorarioContrato()) }
+    DisposableEffect(solicitudId) {
+        val listener = FirebaseFirestore.getInstance().collection("horarios_contrato")
+            .document(solicitudId).addSnapshotListener { snap, _ ->
+                horario.value = snap?.toObject(HorarioContrato::class.java) ?: HorarioContrato()
+            }
+        onDispose { listener.remove() }
+    }
+    return horario
+}
+
+private data class HorasPlan(val entrada: String, val salida: String)
+
+@Composable
+internal fun HorarioContratoDialog(
+    solicitud: SolicitudCuidado,
+    horario: HorarioContrato,
+    representante: Boolean,
+    onCerrar: () -> Unit
+) {
+    val hoy = LocalDate.now(ZoneId.of("America/Santiago"))
+    var referencia by remember { mutableStateOf(hoy) }
+    var semanal by remember { mutableStateOf(true) }
+    var editando by remember { mutableStateOf(false) }
+    var frecuencia by remember { mutableStateOf("turno") }
+    var seleccion by remember { mutableStateOf<Map<LocalDate, HorasPlan>>(emptyMap()) }
+    var ocupado by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val propuesta = horario.propuesta
+    val inicio = inicioCalendario(referencia, semanal)
+    val fin = if (semanal) inicio.plusWeeks(1) else inicio.plusMonths(1)
+    val semanasSinDescanso = remember(horario.turnos, seleccion, inicio, fin, hoy) {
+        val vigentes = horario.turnos.keys.mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }
+            .filter { it < hoy || it < inicio || it >= fin }
+        val fechas = (vigentes + seleccion.keys).toSet()
+        val semanasEditadas = seleccion.keys.map { inicioCalendario(it, true) }.toSet()
+        fechas.groupingBy { inicioCalendario(it, true) }.eachCount()
+            .filter { (semana, dias) -> semana in semanasEditadas && dias > 6 }
+            .keys.sorted()
+    }
+
+    fun cargarPeriodo(fecha: LocalDate, semana: Boolean) {
+        val desde = inicioCalendario(fecha, semana)
+        val hasta = if (semana) desde.plusWeeks(1) else desde.plusMonths(1)
+        val vigentes = horario.turnos.values.filter { it.dia >= maxOf(hoy, desde).toString() && it.dia < hasta.toString() }
+        seleccion = vigentes.associate { LocalDate.parse(it.dia) to HorasPlan(it.entrada, it.salida) }
+        if (vigentes.isEmpty()) {
+            val horas = Regex("(\\d{2}:\\d{2}).*?(\\d{2}:\\d{2})").find(solicitud.horarioStr)?.groupValues
+            seleccion = solicitud.diasPlanificados.mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }
+                .filter { it >= maxOf(hoy, desde) && it < hasta }
+                .associateWith { HorasPlan(horas?.get(1) ?: "09:00", horas?.get(2) ?: "18:00") }
+        }
+        frecuencia = vigentes.firstOrNull()?.frecuencia?.takeIf { it in frecuencias } ?: frecuencia
+    }
+
+    fun ejecutar(accion: suspend () -> Unit) {
+        if (ocupado) return
+        ocupado = true
+        error = ""
+        scope.launch {
+            try {
+                accion()
+            } catch (e: FirebaseFunctionsException) {
+                error = e.message ?: "No se pudo actualizar el horario."
+            } finally {
+                ocupado = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!ocupado) onCerrar() },
+        title = { Text("Horario del contrato") },
+        text = {
+            Column(Modifier.heightIn(max = 580.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(true to "Semana", false to "Mes").forEach { (semana, nombre) ->
+                        FilterChip(semanal == semana, {
+                            semanal = semana
+                            if (editando) cargarPeriodo(referencia, semana)
+                        }, label = { Text(nombre) })
+                    }
+                }
+                if (editando) {
+                    Text("Hora de entrada y salida en formato de 24 horas (HH:mm).")
+                    Text("Deja al menos un día sin turno por semana, de lunes a domingo.")
+                    Text("La propuesta reemplaza los turnos futuros del período cuando el cuidador la acepte.")
+                    val horasReferencia = Regex("(\\d{2}:\\d{2}).*?(\\d{2}:\\d{2})").find(solicitud.horarioStr)?.groupValues
+                    CalendarioPlan(referencia, semanal, seleccion.keys, { delta ->
+                        referencia = if (semanal) referencia.plusWeeks(delta) else referencia.plusMonths(delta)
+                        cargarPeriodo(referencia, semanal)
+                    }, { dia ->
+                        seleccion = if (dia in seleccion) seleccion - dia else seleccion +
+                            (dia to HorasPlan(horasReferencia?.get(1) ?: "09:00", horasReferencia?.get(2) ?: "18:00"))
+                    }, { it >= hoy })
+                    if (semanasSinDescanso.isNotEmpty()) {
+                        Text(
+                            "Deja un día libre en la semana del ${semanasSinDescanso.first().format(formatoDia)}.",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    seleccion.toSortedMap().forEach { (dia, horas) ->
+                        Text(dia.format(formatoDia), style = MaterialTheme.typography.titleSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(horas.entrada, { valor ->
+                                seleccion = seleccion + (dia to horas.copy(entrada = valor.take(5)))
+                            }, Modifier.weight(1f), label = { Text("Entrada") }, singleLine = true)
+                            OutlinedTextField(horas.salida, { valor ->
+                                seleccion = seleccion + (dia to horas.copy(salida = valor.take(5)))
+                            }, Modifier.weight(1f), label = { Text("Salida") }, singleLine = true)
+                        }
+                    }
+                    Text("Frecuencia de pago", style = MaterialTheme.typography.titleSmall)
+                    frecuencias.entries.chunked(2).forEach { fila ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            fila.forEach { (clave, texto) ->
+                                FilterChip(frecuencia == clave, { frecuencia = clave }, label = { Text(texto) })
+                            }
+                        }
+                    }
+                } else {
+                    val turnos = horario.turnos.values.filter { it.dia >= inicio.toString() && it.dia < fin.toString() }.sortedBy { it.dia }
+                    Text("Turnos aceptados", style = MaterialTheme.typography.titleSmall)
+                    CalendarioPlan(referencia, semanal, turnos.map { LocalDate.parse(it.dia) }.toSet(), { delta ->
+                        referencia = if (semanal) referencia.plusWeeks(delta) else referencia.plusMonths(delta)
+                    }, {}, { false })
+                    if (turnos.isEmpty()) Text("No hay turnos aceptados en este período.")
+                    turnos.forEach { turno -> Text(detalleTurno(turno)) }
+                    if (propuesta != null) {
+                        HorizontalDivider()
+                        Text("Propuesta ${propuesta.estado}", style = MaterialTheme.typography.titleSmall)
+                        Text("Pago ${frecuencias[propuesta.frecuencia]?.lowercase().orEmpty()}")
+                        if (propuesta.tarifaHora > 0) Text("Tarifa acordada: ${MontoUtils.formatClp(propuesta.tarifaHora)} por hora")
+                        propuesta.turnos.forEach { turno -> Text(detalleTurno(turno)) }
+                        if (!representante && propuesta.estado == "pendiente") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(enabled = !ocupado, onClick = {
+                                    ejecutar { FirebaseFunctionsApi.responderHorario(solicitud.id, propuesta.id, true) }
+                                }) { Text("Aceptar") }
+                                OutlinedButton(enabled = !ocupado, onClick = {
+                                    ejecutar { FirebaseFunctionsApi.responderHorario(solicitud.id, propuesta.id, false) }
+                                }) { Text("Rechazar") }
+                            }
+                        }
+                    }
+                }
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            if (representante && editando) {
+                Button(
+                    enabled = !ocupado && seleccion.isNotEmpty() && semanasSinDescanso.isEmpty() && seleccion.values.all {
+                        horaValida.matches(it.entrada) && horaValida.matches(it.salida) && it.entrada != it.salida
+                    },
+                    onClick = {
+                        ejecutar {
+                            FirebaseFunctionsApi.proponerHorario(solicitud.id, referencia.toString(), if (semanal) "semana" else "mes",
+                                frecuencia, seleccion.toSortedMap().map { (dia, h) ->
+                                    mapOf("dia" to dia.toString(), "entrada" to h.entrada, "salida" to h.salida)
+                                })
+                            editando = false
+                        }
+                    }
+                ) { Text("Enviar propuesta") }
+            } else if (representante) {
+                Button(onClick = { cargarPeriodo(referencia, semanal); editando = true }) { Text("Proponer horario") }
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !ocupado, onClick = { if (editando) editando = false else onCerrar() }) {
+                Text(if (editando) "Volver" else "Cerrar")
+            }
+        }
+    )
+}
+
+private fun detalleTurno(turno: TurnoProgramado): String =
+    "${LocalDate.parse(turno.dia).format(formatoDia)} · ${turno.entrada}–${turno.salida} · ${frecuencias[turno.frecuencia].orEmpty()}"

@@ -79,20 +79,7 @@ class CuidaleMessagingService : FirebaseMessagingService() {
                 return
             }
 
-            if (AppNavigationState.isAppVisible.value) {
-                InAppNotificationCenter.show(
-                    InAppNotification(
-                        tipo = type,
-                        title = content.title,
-                        body = content.body,
-                        targetScreen = content.targetScreen,
-                        payload = data + mapOf(
-                            "notifId" to (data["notifId"] ?: ""),
-                            "emisorFoto" to (data["emisorFoto"] ?: "")
-                        )
-                    )
-                )
-            } else {
+            if (!AppNavigationState.isAppVisible.value) {
                 showNotification(content.title, content.body, data)
             }
         } catch (e: Exception) {
@@ -133,6 +120,8 @@ class CuidaleMessagingService : FirebaseMessagingService() {
             val type = data["tipo"] ?: "generica"
             val selectedChannel = if (type == "nuevo_mensaje") chatChannelId else alertChannelId
             val resolved = NotificationTemplates.resolve(this, type, data)
+            val stableId = data["notifId"]?.takeIf(String::isNotBlank)?.hashCode()
+                ?: abs((type.hashCode() * 31 + title.hashCode()) * 31 + body.hashCode()) % Int.MAX_VALUE
 
             val intent = Intent(this, MenuActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
@@ -143,14 +132,13 @@ class CuidaleMessagingService : FirebaseMessagingService() {
 
             val pendingIntent = PendingIntent.getActivity(
                 this,
-                System.currentTimeMillis().toInt(),
+                stableId,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val stableId = abs((type.hashCode() * 31 + title.hashCode()) * 31 + body.hashCode()) % Int.MAX_VALUE
-
             val isChat = type == "nuevo_mensaje"
+            val icono = iconoNotificacionSistema(type)
             val senderName = data["emisorNombre"] ?: getString(R.string.notification_chat_default_sender)
             val chatName = data["chatNombre"] ?: ""
             val messageText = data["text"]?.take(160) ?: body.take(160)
@@ -158,7 +146,7 @@ class CuidaleMessagingService : FirebaseMessagingService() {
             val mediaUrl = data["mediaUrl"] ?: ""
 
             val builder = NotificationCompat.Builder(this, selectedChannel)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(icono)
                 .setContentTitle(if (isChat) senderName else title)
                 .setContentText(messageText)
                 .setSubText(if (isChat && chatName.isNotBlank()) chatName else null)
@@ -166,7 +154,9 @@ class CuidaleMessagingService : FirebaseMessagingService() {
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(if (isChat) NotificationCompat.CATEGORY_MESSAGE else NotificationCompat.CATEGORY_EVENT)
                 .setContentIntent(pendingIntent)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setVisibility(if (icono in iconosFinancieros)
+                    NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC)
+            if (!isChat) builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
 
             // Foto del remitente (desde el perfil) como icono grande.
             if (isChat) {
@@ -230,4 +220,26 @@ class CuidaleMessagingService : FirebaseMessagingService() {
             null
         }
     }
+}
+
+private val iconosFinancieros = setOf(
+    R.drawable.ic_notif_pago, R.drawable.ic_notif_enviado, R.drawable.ic_notif_cobro,
+    R.drawable.ic_notif_recarga, R.drawable.ic_notif_retiro, R.drawable.ic_notif_error,
+    R.drawable.ic_notif_pendiente, R.drawable.ic_notif_disputa
+)
+
+private fun iconoNotificacionSistema(tipo: String): Int = when (tipo) {
+    "pago_enviado" -> R.drawable.ic_notif_enviado
+    "pago_recibido", "pago_realizado" -> R.drawable.ic_notif_pago
+    "pago_pendiente", "retiro_pendiente" -> R.drawable.ic_notif_pendiente
+    "pago_saldo_insuficiente", "pago_error", "pago_rechazado", "recarga_rechazada", "recarga_error",
+    "retiro_rechazado", "retiro_error", "cobro_rechazado" -> R.drawable.ic_notif_error
+    "cobro_recibido", "cobro_con_cambios", "cobro_cambios_aceptados" -> R.drawable.ic_notif_cobro
+    "recarga_aprobada", "recarga_recibida" -> R.drawable.ic_notif_recarga
+    "retiro_aprobado" -> R.drawable.ic_notif_retiro
+    "turno_iniciado" -> R.drawable.ic_notif_inicio
+    "turno_finalizado", "servicio_finalizado" -> R.drawable.ic_notif_fin
+    "horario_contrato" -> R.drawable.ic_notif_horario
+    "disputa_abierta", "disputa_aceptada", "disputa_rechazada", "disputa_retirada" -> R.drawable.ic_notif_disputa
+    else -> R.drawable.ic_launcher_foreground
 }

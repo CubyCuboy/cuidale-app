@@ -1090,7 +1090,7 @@ fun RetiroOverlay(
 private fun infoRetiroFinal(estado: String, mensaje: String?): InfoEstadoOverlay {
     val custom = CuidaleThemeExtras.customColors
     val (icono, color) = when (estado) {
-        "aprobada" -> Icons.Default.Check to custom.success
+        "aprobada", "simulado" -> Icons.Default.Check to custom.success
         "rechazada" -> Icons.Default.Close to MaterialTheme.colorScheme.error
         "cancelado" -> Icons.Default.Close to custom.warning
         "pendiente" -> Icons.Default.Schedule to custom.warning
@@ -1098,6 +1098,7 @@ private fun infoRetiroFinal(estado: String, mensaje: String?): InfoEstadoOverlay
     }
     val titulo = when (estado) {
         "aprobada" -> "Retiro aprobado"
+        "simulado" -> "Retiro simulado"
         "rechazada" -> "Retiro rechazado"
         "cancelado" -> "Retiro cancelado"
         "pendiente" -> "Retiro pendiente"
@@ -1105,12 +1106,13 @@ private fun infoRetiroFinal(estado: String, mensaje: String?): InfoEstadoOverlay
     }
     val descripcion = when (estado) {
         "aprobada" -> "El dinero fue enviado a tu cuenta. Se acredita en 1 a 2 días hábiles."
+        "simulado" -> mensaje ?: "Prueba local completada."
         "rechazada" -> mensaje ?: "Mercado Pago rechazó el retiro. Se devolvió el saldo."
         "cancelado" -> "El retiro fue cancelado."
         "pendiente" -> "El retiro está pendiente de confirmación."
         else -> mensaje ?: "No se pudo procesar el retiro."
     }
-    val ayuda = if (estado == "rechazada" || estado == "error") {
+    val ayuda = if ((estado == "rechazada" || estado == "error") && mensaje.isNullOrBlank()) {
         "Verifica que los datos de la cuenta destino sean correctos."
     } else null
     return InfoEstadoOverlay(icono, color, titulo, descripcion, ayuda)

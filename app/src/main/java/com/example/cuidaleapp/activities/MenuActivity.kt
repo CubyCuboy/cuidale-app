@@ -188,6 +188,24 @@ class MenuActivity : ComponentActivity() {
                                   else postulacionesRecibidas.values.flatten().count { it.estado == "pendiente" }
 
             var currentScreen by remember { mutableStateOf<MenuNavigation>(Main) }
+            fun abrirTurnoDesdeAviso(solicitudId: String?) {
+                currentScreen = Requests
+                if (solicitudId.isNullOrBlank() || '/' in solicitudId) return
+                scope.launch {
+                    val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return@launch
+                    try {
+                        val solicitud = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                            .collection("solicitudes").document(solicitudId).get().await()
+                            .toObject(SolicitudCuidado::class.java)
+                        if (currentScreen == Requests && solicitud?.estado == "cerrada" &&
+                            (solicitud.representanteUid == uid || solicitud.cuidadorUid == uid)) {
+                            currentScreen = ActiveTasks(solicitud)
+                        }
+                    } catch (_: com.google.firebase.firestore.FirebaseFirestoreException) {
+                        // La lista de solicitudes sigue disponible si falla la apertura directa.
+                    }
+                }
+            }
             var resaltarCalificaciones by remember { mutableStateOf(false) }
             val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
@@ -229,6 +247,7 @@ class MenuActivity : ComponentActivity() {
 
             LaunchedEffect(intentTrigger) {
                 val target = intent.getStringExtra("TARGET_SCREEN")
+                intent.getStringExtra("notifId")?.takeIf(String::isNotBlank)?.let(notificationsViewModel::markAsRead)
                 val uid = intent.getStringExtra("USER_UID") ?: intent.getStringExtra("emisor") ?: ""
                 val chatId = intent.getStringExtra("chatId") ?: ""
 
@@ -237,6 +256,7 @@ class MenuActivity : ComponentActivity() {
                     "CHATS" -> currentScreen = Chats
                     "NOTIFICATIONS" -> currentScreen = Notifications
                     "SOLICITUDES" -> currentScreen = Requests
+                    "TURNO_CONTRATO" -> abrirTurnoDesdeAviso(intent.getStringExtra("solicitudId"))
                     "BILLETERA" -> {
                         val pagoEstado = intent.getStringExtra("PAGO_ESTADO")
                         if (!pagoEstado.isNullOrBlank()) AppNavigationState.setPagoEstado(pagoEstado)
@@ -617,8 +637,14 @@ class MenuActivity : ComponentActivity() {
                                                         }
                                                         Notifications -> {
                                                             NotificationsScreen(
-                                                                userData = userData,
-                                                                isDark = isDark,
+                                                                notificationsViewModel = notificationsViewModel,
+                                                                menuButton = {
+                                                                    CuidaleCircularMenuButton(
+                                                                        onClick = { scope.launch { drawerState.open() } }
+                                                                    ) {
+                                                                        Icon(Icons.Default.Menu, "Abrir menú", tint = Color.White)
+                                                                    }
+                                                                },
                                                                 onNotificationClick = { notification ->
                                                                     when (notification.tipo) {
                                                                         "solicitud_vinculo", "nuevo_usuario", "nuevo_usuario_zona" -> {
@@ -636,20 +662,32 @@ class MenuActivity : ComponentActivity() {
                                                                         }
                                                                         "postulacion_recibida", "postulacion_aceptada", "servicio_finalizado",
                                                                         "solicitud_dirigida", "solicitud_dirigida_negociacion",
-                                                                        "recordatorio_tarea", "tarea_atrasada", "tarea_finalizada", "tarea_postergada", "turno_finalizado" -> {
+                                                                        "recordatorio_tarea", "tarea_atrasada", "tarea_finalizada", "tarea_postergada" -> {
                                                                             currentScreen = Requests
+                                                                        }
+                                                                        "horario_contrato", "turno_iniciado" ->
+                                                                            abrirTurnoDesdeAviso(notification.data["solicitudId"])
+                                                                        "turno_finalizado" -> {
+                                                                            val cobroId = notification.data["cobroId"]
+                                                                            if (cobroId.isNullOrBlank()) abrirTurnoDesdeAviso(notification.data["solicitudId"])
+                                                                            else currentScreen = CobroDetalle(cobroId, returnTo = Notifications)
                                                                         }
                                                                         "configuracion_cuenta" -> {
                                                                             val intent = Intent(this@MenuActivity, AccountHistoryActivity::class.java)
                                                                             startActivity(intent)
                                                                         }
                                                                         "cobro_recibido", "cobro_con_cambios", "cobro_cambios_aceptados",
-                                                                        "cobro_rechazado", "pago_realizado", "pago_saldo_insuficiente",
-                                                                        "pago_pendiente", "recarga_aprobada" -> {
+                                                                        "cobro_rechazado", "pago_realizado", "pago_enviado", "pago_recibido",
+                                                                        "pago_pendiente", "pago_error", "pago_rechazado", "disputa_abierta",
+                                                                        "disputa_aceptada", "disputa_rechazada", "disputa_retirada" -> {
                                                                             val cobroId = notification.data["cobroId"] ?: ""
-                                                                            if (cobroId.isNotEmpty()) currentScreen = CobroDetalle(cobroId, returnTo = Billetera)
+                                                                            if (cobroId.isNotEmpty()) currentScreen = CobroDetalle(cobroId, returnTo = Notifications)
                                                                             else currentScreen = Billetera
                                                                         }
+                                                                        "pago_saldo_insuficiente", "recarga_aprobada", "recarga_recibida",
+                                                                        "recarga_rechazada", "recarga_error", "retiro_aprobado",
+                                                                        "retiro_pendiente", "retiro_rechazado", "retiro_error" ->
+                                                                            currentScreen = Billetera
                                                                         "nueva_calificacion" -> {
                                                                             resaltarCalificaciones = true
                                                                             currentScreen = Profile
@@ -878,8 +916,8 @@ class MenuActivity : ComponentActivity() {
                                                 }
                                             }
 
-                                            val showMenuButton = currentScreen == Main || currentScreen == Chats || 
-                                                               currentScreen == Notifications || currentScreen == Requests
+                                            val showMenuButton = currentScreen == Main || currentScreen == Chats ||
+                                                               currentScreen == Requests
                                             
                                             if (showMenuButton) {
                                                 Box(
@@ -947,6 +985,7 @@ class MenuActivity : ComponentActivity() {
                                     "CHATS" -> currentScreen = Chats
                                     "NOTIFICATIONS" -> currentScreen = Notifications
                                     "SOLICITUDES" -> currentScreen = Requests
+                                    "TURNO_CONTRATO" -> abrirTurnoDesdeAviso(notification.payload["solicitudId"])
                                     "BILLETERA" -> {
                                         val cobroId = notification.payload["cobroId"] ?: ""
                                         if (cobroId.isNotBlank()) currentScreen = CobroDetalle(cobroId, returnTo = Billetera)

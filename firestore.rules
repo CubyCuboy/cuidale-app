@@ -54,6 +54,13 @@ service cloud.firestore {
       }
     }
 
+    match /{coleccion}/{id} {
+      allow read: if coleccion in ['cobros', 'turnos'] &&
+        isAuthenticated() &&
+        (resource.data.representanteUid == request.auth.uid ||
+         resource.data.cuidadorUid == request.auth.uid);
+    }
+
     // --- BILLETERA (id del documento = uid del dueño; solo lectura en cliente) ---
     match /billetera/{uid} {
       allow read: if isOwner(uid);
@@ -77,10 +84,24 @@ service cloud.firestore {
     }
 
     // --- SOLICITUDES DE CUIDADO ---
+    function calendarioSolicitudValido() {
+      let dias = request.resource.data.diasPlanificados;
+      return dias is list && dias.size() >= 1 && dias.size() <= 30 && dias.toSet().size() == dias.size();
+    }
+
+    match /horarios_contrato/{solicitudId} {
+      allow read: if esParteDeSolicitud(solicitudId);
+    }
+
     match /solicitudes/{solicitudId} {
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated() && request.resource.data.representanteUid == request.auth.uid;
-      allow update, delete: if isAuthenticated() && (
+      allow create: if isAuthenticated() && request.resource.data.representanteUid == request.auth.uid &&
+        calendarioSolicitudValido();
+      allow update: if isAuthenticated() &&
+        (resource.data.representanteUid == request.auth.uid || resource.data.cuidadorUid == request.auth.uid) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['diasPlanificados']) ||
+          (resource.data.representanteUid == request.auth.uid && calendarioSolicitudValido()));
+      allow delete: if isAuthenticated() && (
         resource.data.representanteUid == request.auth.uid ||
         resource.data.cuidadorUid == request.auth.uid
       );
@@ -91,8 +112,31 @@ service cloud.firestore {
       }
 
       match /registros_tareas/{regId} {
+        function solicitud() {
+          return get(/databases/$(database)/documents/solicitudes/$(solicitudId)).data;
+        }
+        function puedeRegistrar(fecha) {
+          let ruta = /databases/$(database)/documents/turnos_en_curso/$(solicitudId);
+          return solicitud().representanteUid == request.auth.uid ||
+            !('diasPlanificados' in solicitud()) ||
+            (exists(ruta) && get(ruta).data.cuidadorUid == request.auth.uid &&
+              get(ruta).data.cerradoMs == null && get(ruta).data.fecha == fecha);
+        }
         allow read: if esParteDeSolicitud(solicitudId);
-        allow write: if esParteDeSolicitud(solicitudId);
+        allow create: if esParteDeSolicitud(solicitudId) &&
+          (puedeRegistrar(request.resource.data.fecha) ||
+            (request.resource.data.get('completada', false) == false &&
+              request.resource.data.get('postergada', false) == false &&
+              request.resource.data.get('fotoUrl', '') == '' &&
+              request.resource.data.get('fotoStoragePath', '') == ''));
+        allow update: if esParteDeSolicitud(solicitudId) &&
+          (puedeRegistrar(resource.data.fecha) ||
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'fecha', 'tareaId', 'completada', 'completadaPor', 'fechaCompletado', 'postergada',
+              'fechaPostergacion', 'fotoUrl', 'fotoStoragePath', 'sinEvidenciaFotografica'
+            ]));
+        allow delete: if esParteDeSolicitud(solicitudId) &&
+          (puedeRegistrar(resource.data.fecha) || resource.data.get('completada', false) == false);
       }
     }
 

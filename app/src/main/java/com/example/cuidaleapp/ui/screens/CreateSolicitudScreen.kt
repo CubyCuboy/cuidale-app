@@ -38,6 +38,9 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
 import java.util.*
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -59,6 +62,9 @@ fun CreateSolicitudScreen(
     val scope = rememberCoroutineScope()
     
     var hoursStr by remember { mutableStateOf("") }
+    var diasPlanificados by remember { mutableStateOf(setOf<LocalDate>()) }
+    val hoy = LocalDate.now(ZoneId.of("America/Santiago"))
+    var mesPlanificado by remember { mutableStateOf(YearMonth.from(hoy)) }
     var selectedPeriods by remember { mutableStateOf(setOf<String>()) }
     var esIndefinido by remember { mutableStateOf(true) }
     var exigirFotoTareas by remember { mutableStateOf(false) }
@@ -73,8 +79,22 @@ fun CreateSolicitudScreen(
     var startDate by remember { mutableStateOf<Long?>(null) }
     var endDate by remember { mutableStateOf<Long?>(null) }
     
-    val startDateState = rememberDatePickerState()
-    val endDateState = rememberDatePickerState()
+    val minDateMillis = hoy.plusDays(1).atStartOfDay(ZoneId.of("America/Santiago")).toInstant().toEpochMilli()
+
+    val startDateState = rememberDatePickerState(
+        selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                return utcTimeMillis >= minDateMillis
+            }
+        }
+    )
+    val endDateState = rememberDatePickerState(
+        selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                return utcTimeMillis >= minDateMillis
+            }
+        }
+    )
     
     var showStartDatePicker by remember { mutableStateOf(false) }
     var showEndDatePicker by remember { mutableStateOf(false) }
@@ -106,6 +126,8 @@ fun CreateSolicitudScreen(
                 val sol = doc.toObject(SolicitudCuidado::class.java)
                 if (sol != null) {
                     hoursStr = sol.horarioStr
+                    diasPlanificados = sol.diasPlanificados.mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }.toSet()
+                    diasPlanificados.minOrNull()?.let { mesPlanificado = YearMonth.from(it) }
                     selectedPeriods = sol.periodos.toSet()
                     esIndefinido = sol.esIndefinido
                     exigirFotoTareas = sol.exigirFotoTareas
@@ -367,9 +389,25 @@ fun CreateSolicitudScreen(
 
                         Spacer(modifier = Modifier.height(32.dp))
 
+                        Text("Días de trabajo estimados", style = MaterialTheme.typography.titleMedium)
+                        Text("Selecciona de 1 a 30 días del mismo mes. Las horas de esta solicitud son referenciales.")
+                        CalendarioPlan(
+                            referencia = mesPlanificado.atDay(1),
+                            semanal = false,
+                            seleccion = diasPlanificados,
+                            onMover = { delta ->
+                                mesPlanificado = mesPlanificado.plusMonths(delta)
+                                diasPlanificados = emptySet()
+                            },
+                            onDia = { dia ->
+                                if (dia in diasPlanificados) diasPlanificados = diasPlanificados - dia
+                                else if (diasPlanificados.size < 30) diasPlanificados = diasPlanificados + dia
+                            },
+                            habilitado = { dia -> dia.isAfter(hoy) }
+                        )
+                        Text("${diasPlanificados.size} días seleccionados")
                         val missingFields = mutableListOf<String>()
-                        if (startHourStr.isEmpty() || endHourStr.isEmpty()) missingFields.add(stringResource(R.string.crear_solicitud_campo_horario))
-                        if (selectedPeriods.isEmpty()) missingFields.add(stringResource(R.string.crear_solicitud_campo_etiquetas))
+                        if (diasPlanificados.isEmpty()) missingFields.add("días de trabajo estimados")
                         if (!esIndefinido && (startDate == null || endDate == null)) missingFields.add(stringResource(R.string.crear_solicitud_campo_fechas))
                         val tarifa = MontoUtils.parseMonto(tarifaStr)
                         val tarifaValida = tarifa?.let { MontoUtils.validarTarifaHora(it) } == true
@@ -424,6 +462,7 @@ fun CreateSolicitudScreen(
                                         tarifaHoraReferencia = if (valorReferencial > 0L) valorReferencial else null,
                                         estadoAcuerdo = if (esNegociacion) "negociando" else "acordado",
                                         propuestaPrecio = if (esNegociacion) tarifa else null,
+                                        diasPlanificados = diasPlanificados.map(LocalDate::toString),
                                         onSuccess = {
                                             isSaving = false
                                             onNavigateBack()
@@ -443,6 +482,7 @@ fun CreateSolicitudScreen(
                                         fechaFin = endDate?.let { Timestamp(Date(it)) },
                                         exigirFotoTareas = exigirFotoTareas,
                                         tarifaHora = tarifa ?: 0L,
+                                        diasPlanificados = diasPlanificados.map(LocalDate::toString),
                                         onSuccess = {
                                             isSaving = false
                                             onNavigateBack()

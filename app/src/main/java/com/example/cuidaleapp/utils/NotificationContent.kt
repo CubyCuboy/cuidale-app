@@ -85,8 +85,10 @@ object NotificationTemplates {
             "turno_finalizado" -> Triple(
                 "Turno Finalizado",
                 "El cuidador ha completado el turno de hoy.",
-                "SOLICITUDES"
+                if (data["cobroId"].isNullOrBlank()) "TURNO_CONTRATO" else "COBRO_DETALLE"
             )
+            "turno_iniciado" -> Triple("Turno iniciado", "El cuidador registró su entrada.", "TURNO_CONTRATO")
+            "horario_contrato" -> Triple("Horario del contrato", "Revisa los turnos del contrato.", "TURNO_CONTRATO")
             "configuracion_cuenta" -> Triple(
                 "Gestión de Cuenta",
                 "Se realizó una actualización en la configuración de tu cuenta.",
@@ -97,13 +99,24 @@ object NotificationTemplates {
                 "Se ha registrado un nuevo usuario cerca de ti.",
                 "OTHER_FICHA"
             )
-            "cobro_recibido", "cobro_con_cambios", "cobro_cambios_aceptados",
-            "cobro_rechazado", "pago_realizado", "pago_saldo_insuficiente",
-            "pago_pendiente", "recarga_aprobada" -> Triple(
-                context.getString(R.string.notification_generic),
-                context.getString(R.string.notification_generic_body),
-                "BILLETERA"
-            )
+            "cobro_recibido" -> Triple("Cobro recibido", "Tienes un cobro para revisar.", "COBRO_DETALLE")
+            "cobro_con_cambios" -> Triple("Cambios en el cobro", "Hay cambios pendientes de revisión.", "COBRO_DETALLE")
+            "cobro_cambios_aceptados" -> Triple("Cambios aceptados", "El cobro está listo para pagar.", "COBRO_DETALLE")
+            "cobro_rechazado" -> Triple("Cobro rechazado", "Abre el cobro para revisar el estado.", "COBRO_DETALLE")
+            "pago_enviado" -> Triple("Pago enviado", "El pago salió de tu billetera.", "COBRO_DETALLE")
+            "pago_recibido", "pago_realizado" -> Triple("Pago realizado", "El pago se completó.", "COBRO_DETALLE")
+            "pago_pendiente" -> Triple("Pago pendiente", "El pago todavía no se ha completado.", "COBRO_DETALLE")
+            "pago_saldo_insuficiente" -> Triple("Saldo insuficiente", "Recarga tu billetera para pagar.", "BILLETERA")
+            "pago_error", "pago_rechazado" -> Triple("Error de pago", "Revisa el estado del pago.", "COBRO_DETALLE")
+            "recarga_aprobada", "recarga_recibida" -> Triple("Recarga aprobada", "El saldo se abonó a tu billetera.", "BILLETERA")
+            "recarga_rechazada", "recarga_error" -> Triple("Recarga rechazada", "No se abonó saldo a tu billetera.", "BILLETERA")
+            "retiro_aprobado" -> Triple("Retiro aprobado", "El retiro se acreditó en la cuenta de destino.", "BILLETERA")
+            "retiro_pendiente" -> Triple("Retiro pendiente", "Mercado Pago aún está procesando el retiro.", "BILLETERA")
+            "retiro_rechazado", "retiro_error" -> Triple("Retiro rechazado", "Revisa el movimiento en tu billetera.", "BILLETERA")
+            "disputa_abierta" -> Triple("Disputa abierta", "Hay una propuesta de rebaja para revisar.", "COBRO_DETALLE")
+            "disputa_aceptada" -> Triple("Rebaja aceptada", "El representante puede pagar el monto acordado.", "COBRO_DETALLE")
+            "disputa_rechazada" -> Triple("Rebaja rechazada", "El cobro sigue en revisión.", "COBRO_DETALLE")
+            "disputa_retirada" -> Triple("Disputa retirada", "El monto base del turno vuelve a estar disponible.", "COBRO_DETALLE")
             "nueva_calificacion" -> Triple(
                 "Nueva calificación",
                 "Te han dejado una nueva calificación.",

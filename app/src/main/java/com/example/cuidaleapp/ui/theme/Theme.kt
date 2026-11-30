@@ -1,6 +1,10 @@
 package com.example.cuidaleapp.ui.theme
 
+import android.app.Activity
+import android.content.ContextWrapper
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -8,8 +12,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+
+private val LocalBarraEstadoReservada = staticCompositionLocalOf { false }
 
 private val LightColors = lightColorScheme(
     primary = CuidalePrimaryLight,
@@ -125,6 +136,18 @@ object CuidaleThemeExtras {
 
     val customColors: CuidaleCustomColors
         @Composable get() = LocalCuidaleCustomColors.current
+
+    val notificationBackground: Color
+        @Composable get() = if (customColors.isDark) Color(0xFF10171F) else Color(0xFFF6F8FA)
+
+    val notificationSurface: Color
+        @Composable get() = if (customColors.isDark) Color(0xFF1A2530) else Color.White
+
+    val notificationSecondaryText: Color
+        @Composable get() = if (customColors.isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF465364)
+
+    val notificationDestructiveText: Color
+        @Composable get() = if (customColors.isDark) MaterialTheme.colorScheme.error else Color(0xFFB32231)
 }
 
 @Composable
@@ -210,8 +233,29 @@ fun CuidaleAppTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = CuidaleTypography,
-            shapes = CuidaleShapes,
-            content = content
-        )
+            shapes = CuidaleShapes
+        ) {
+            if (LocalBarraEstadoReservada.current) {
+                content()
+            } else {
+                val vista = LocalView.current
+                if (!vista.isInEditMode) {
+                    SideEffect {
+                        val actividad = generateSequence(vista.context) { (it as? ContextWrapper)?.baseContext }
+                            .filterIsInstance<Activity>().firstOrNull()
+                        actividad?.window?.let { ventana ->
+                            WindowCompat.getInsetsController(ventana, vista).isAppearanceLightStatusBars = !darkTheme
+                        }
+                    }
+                }
+                CompositionLocalProvider(LocalBarraEstadoReservada provides true) {
+                    Box(
+                        Modifier.fillMaxSize().background(colorScheme.surface)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                            .clipToBounds()
+                    ) { content() }
+                }
+            }
+        }
     }
 }

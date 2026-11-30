@@ -29,16 +29,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.TaskAlt
-import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -55,8 +49,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -119,7 +113,13 @@ fun InAppNotificationHost(
     ) {
         current?.let { notification ->
             val customColors = CuidaleThemeExtras.customColors
-            val accent = colorForType(notification.tipo)
+            val accent = estiloNotificacion(notification.tipo).color
+            val bgBrush = Brush.verticalGradient(
+                listOf(
+                    accent.copy(alpha = if (customColors.isDark) 0.20f else 0.12f),
+                    customColors.panelBackground
+                )
+            )
 
             AnimatedContent(
                 targetState = isScrolled,
@@ -139,10 +139,12 @@ fun InAppNotificationHost(
                             .clickable { dismissedId = notification.id; handleClick(notification) }
                     ) {
                         Surface(
-                            color = customColors.panelBackground,
+                            color = Color.Transparent,
                             shape = RoundedCornerShape(20.dp),
                             shadowElevation = 10.dp,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(bgBrush, RoundedCornerShape(20.dp))
                         ) {
                             NotificationCardContent(
                                 notification = notification,
@@ -164,9 +166,11 @@ fun InAppNotificationHost(
                             .clickable { dismissedId = notification.id; handleClick(notification) }
                     ) {
                         Surface(
-                            color = customColors.panelBackground,
+                            color = Color.Transparent,
                             shape = RoundedCornerShape(0.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(bgBrush)
                         ) {
                             NotificationCardContent(
                                 notification = notification,
@@ -227,7 +231,7 @@ private fun NotificationCardContent(
                     )
                 } else {
                     Icon(
-                        imageVector = if (isChat) Icons.AutoMirrored.Filled.Chat else iconForType(notification.tipo),
+                        imageVector = estiloNotificacion(notification.tipo).icono,
                         contentDescription = null,
                         tint = accent,
                         modifier = Modifier.size(22.dp)
@@ -389,28 +393,5 @@ private fun formatNotifTime(timestamp: Long): String {
         java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(timestamp))
     } catch (e: Exception) {
         ""
-    }
-}
-
-private fun iconForType(tipo: String): ImageVector {
-    return when (tipo) {
-        "nuevo_mensaje" -> Icons.AutoMirrored.Filled.Chat
-        "solicitud_vinculo", "vinculo_aceptado", "nuevo_usuario_zona" -> Icons.Default.PersonAdd
-        "postulacion_recibida", "postulacion_aceptada", "servicio_finalizado" -> Icons.Default.TaskAlt
-        "recordatorio_tarea", "tarea_atrasada", "tarea_finalizada", "tarea_postergada", "turno_finalizado" -> Icons.AutoMirrored.Filled.EventNote
-        "configuracion_cuenta" -> Icons.Default.VpnKey
-        "verificacion_cuenta" -> Icons.Default.CheckCircle
-        else -> Icons.Default.Notifications
-    }
-}
-
-private fun colorForType(tipo: String): Color {
-    return when (tipo) {
-        "nuevo_mensaje" -> Color(0xFF1E88E5)
-        "solicitud_vinculo", "vinculo_aceptado", "nuevo_usuario_zona" -> Color(0xFF43A047)
-        "postulacion_recibida", "postulacion_aceptada", "servicio_finalizado", "tarea_finalizada" -> Color(0xFF8E24AA)
-        "recordatorio_tarea", "tarea_atrasada", "tarea_postergada", "turno_finalizado" -> Color(0xFFF4511E)
-        "configuracion_cuenta", "verificacion_cuenta" -> Color(0xFFFB8C00)
-        else -> Color(0xFF1E88E5)
     }
 }

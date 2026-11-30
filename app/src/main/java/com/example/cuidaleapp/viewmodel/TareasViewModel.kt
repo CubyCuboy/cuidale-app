@@ -15,6 +15,7 @@ import com.example.cuidaleapp.utils.NotificationHelper
 import android.content.Context
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
+import java.util.TimeZone
 import java.util.*
 
 class TareasViewModel : ViewModel() {
@@ -413,7 +414,7 @@ class TareasViewModel : ViewModel() {
 
     fun generarInstanciasParaHoy(solicitudId: String, pacienteFichaId: String) {
         val today = getTodayDate()
-        val calendar = Calendar.getInstance()
+        val calendar = Calendar.getInstance(TimeZone.getTimeZone("America/Santiago"))
         val dayOfWeek = calendar.get(Calendar.DAY_OF_WEEK)
         val dayOfMonth = calendar.get(Calendar.DAY_OF_MONTH)
 
@@ -611,7 +612,7 @@ class TareasViewModel : ViewModel() {
 
     private fun debeEjecutarseHoy(tarea: Tarea): Boolean {
         val today = getTodayDate()
-        val calendar = Calendar.getInstance()
+        val calendar = Calendar.getInstance(TimeZone.getTimeZone("America/Santiago"))
         val dayOfWeek = calendar.get(Calendar.DAY_OF_WEEK)
         val dayOfMonth = calendar.get(Calendar.DAY_OF_MONTH)
         val monthOfYear = calendar.get(Calendar.MONTH) + 1
@@ -686,17 +687,20 @@ class TareasViewModel : ViewModel() {
         }
     }
 
-    fun generarInformeFinal(solicitudId: String, cuidadorUid: String, observaciones: String, otherUid: String = "", onComplete: (InformeTurno) -> Unit) {
+    fun generarInformeFinal(solicitudId: String, cuidadorUid: String, observaciones: String,
+        otherUid: String = "", fechaTurno: String = "", onComplete: (InformeTurno) -> Unit) {
         viewModelScope.launch {
             try {
+                val fecha = fechaTurno.ifBlank { getTodayDate() }
                 val snapshot = db.collection("solicitudes").document(solicitudId)
                     .collection("registros_tareas")
+                    .whereEqualTo("fecha", fecha)
                     .get().await()
                 
                 val registros = snapshot.toObjects(RegistroTarea::class.java)
                 val informe = InformeTurno(
                     solicitudId = solicitudId,
-                    fecha = getTodayDate(),
+                    fecha = fecha,
                     cuidadorUid = cuidadorUid,
                     resumenTareas = registros,
                     observacionesGenerales = observaciones
@@ -707,7 +711,6 @@ class TareasViewModel : ViewModel() {
                 if (otherUid.isNotEmpty()) {
                     val texto = "🏁 El cuidador ha finalizado su turno.\nObservaciones: ${if(observaciones.isNotBlank()) observaciones else "Sin observaciones."}"
                     enviarMensajeSistemaChat(cuidadorUid, otherUid, texto)
-                    enviarNotificacionAUsuario(otherUid, cuidadorUid, "turno_finalizado", "Turno Finalizado", "El cuidador ha completado el turno de hoy.", mapOf("solicitudId" to solicitudId, "informeId" to informe.id))
                 }
 
                 onComplete(informe)
@@ -716,7 +719,9 @@ class TareasViewModel : ViewModel() {
     }
 
     private fun getTodayDate(): String {
-        return SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+        return SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply {
+            timeZone = TimeZone.getTimeZone("America/Santiago")
+        }.format(Date())
     }
 
     override fun onCleared() {

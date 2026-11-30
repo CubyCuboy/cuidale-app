@@ -37,6 +37,9 @@ beforeEach(() => {
       llamadasToken.push(JSON.parse(opts.body));
       return { ok: true, json: async () => ({ access_token: "APP_USR-vendedor", refresh_token: "TG-refresh", user_id: 999111, public_key: "APP_USR-pk", email: "" }) };
     }
+    if (String(url).endsWith("/users/me")) {
+      return { ok: true, json: async () => ({ id: 999111, email: "vendedor@example.com" }) };
+    }
     throw new Error("fetch inesperado: " + url);
   };
 });

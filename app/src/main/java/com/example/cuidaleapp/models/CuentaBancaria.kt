@@ -19,13 +19,20 @@ data class CuentaDestino(
     val titular: String = "",
     val rut: String = "",
     val mpIdentificador: String = "",
-    val creadaAt: Timestamp? = null
+    val creadaAt: Timestamp? = null,
+    val mpEmail: String = "",
+    val mpNombre: String = ""
 ) {
     val mascara: String
         get() = if (tipoDestino == TIPO_BANCO) {
             "•••• ${numeroCuenta.takeLast(4)}"
         } else {
-            mpIdentificador
+            listOf(mpNombre, mpEmail.ifBlank { mpIdentificador.takeIf { '@' in it }.orEmpty() })
+                .map(String::trim)
+                .filter(String::isNotEmpty)
+                .distinct()
+                .joinToString(" • ")
+                .ifBlank { "Cuenta de Mercado Pago" }
         }
 
     companion object {

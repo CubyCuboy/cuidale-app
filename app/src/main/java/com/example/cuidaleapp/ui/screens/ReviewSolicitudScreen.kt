@@ -440,7 +440,18 @@ fun ReviewSolicitudScreen(
                             Spacer(modifier = Modifier.height(12.dp))
                         }
                         
-                        CuidaleDetailRow(Icons.Default.Schedule, stringResource(R.string.crear_solicitud_campo_horario), solicitud.horarioStr)
+                        if (solicitud.horarioStr.isNotBlank()) {
+                            CuidaleDetailRow(Icons.Default.Schedule, "Horario referencial", solicitud.horarioStr)
+                        }
+                        if (solicitud.diasPlanificados.isNotEmpty()) {
+                            CuidaleDetailRow(
+                                Icons.Default.DateRange,
+                                "Días estimados",
+                                solicitud.diasPlanificados.sorted().joinToString(", ") { fecha ->
+                                    fecha.split("-").let { if (it.size == 3) "${it[2]}/${it[1]}" else fecha }
+                                }
+                            )
+                        }
                         CuidaleDetailRow(Icons.Default.DateRange, stringResource(R.string.review_solicitud_duracion), if (solicitud.esIndefinido) stringResource(R.string.review_solicitud_contrato_indefinido) else stringResource(R.string.review_solicitud_servicio_temporal))
                         if (solicitud.tarifaHora > 0L) {
                             CuidaleDetailRow(Icons.Default.AttachMoney, stringResource(R.string.crear_solicitud_valor_hora), com.example.cuidaleapp.utils.MontoUtils.formatClp(solicitud.tarifaHora))

@@ -18,7 +18,7 @@
     <string name="login_no_account"> ¿No tienes cuenta?  </string>
     <string name="login_register_here"> Regístrate aquí </string>
     <string name="login_welcome_back">¡Bienvenido!</string>
-    <string name="app_version">1.3.5</string>
+    <string name="app_version">1.5</string>
     <string name="google_client_id">397845476517-4uhbn38sqf9lhu5b8r075r3ns3glfful.apps.googleusercontent.com</string>
     <string name="common_loading">Cargando…</string>
 

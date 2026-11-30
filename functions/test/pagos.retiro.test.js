@@ -1,7 +1,8 @@
+process.env.MP_PAYOUT_TEST_TOKEN = "APP_USR-payout-test";
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
-const { store, firmar } = require("./harness");
+const { store } = require("./harness");
 
 process.env.MP_ACCESS_TOKEN = "TEST-token-de-prueba";
 process.env.MP_WEBHOOK_SECRET = "secreto-webhook";
@@ -16,17 +17,15 @@ const saldo = (uid) => (store.get(`billetera/${uid}`) || {}).saldo || 0;
 const movimientos = (uid) => (store.get(`billetera/${uid}`) || {}).movimientos || [];
 const notifs = (docId) => [...store.keys()].filter((k) => k.startsWith(`usuarios/${docId}/notificaciones/`)).map((k) => store.get(k).tipo);
 
-function seedCuentaBanco() {
-  store.set(`cuentas_bancarias/${CUENTA}`, {
-    uid: UID,
-    tipoDestino: "banco",
-    banco: "049",
-    bancoNombre: "Banco Estado",
-    tipoCuenta: "corriente",
-    numeroCuenta: "12345678",
-    titular: "Ana Perez",
-    rut: "11111111-1"
-  });
+function seedCuentaMp(uid, id) {
+  store.set("cuentas_bancarias/" + id, { uid, tipoDestino: "mercado_pago", mpUserId: "123" });
+  store.set("mp_conexiones/" + uid, { user_id: "123", access_token: "oauth-token" });
+}
+
+function mockPayout(respond) {
+  global.fetch = async (url, options) => url.endsWith("/users/me")
+    ? { ok: true, json: async () => ({ id: 123, email: "usuario@example.com" }) }
+    : respond(url, options);
 }
 
 function seedBilletera(saldoInicial = 50000, movs = []) {
@@ -48,24 +47,11 @@ const resMock = () => {
   return r;
 };
 
-function webhookReq(body, dataId, requestId, ts) {
-  return {
-    method: "POST",
-    query: {},
-    body,
-    get: (h) => {
-      if (h === "x-signature") return firmar(process.env.MP_WEBHOOK_SECRET, dataId, requestId, ts);
-      if (h === "x-request-id") return requestId;
-      return "";
-    }
-  };
-}
-
 beforeEach(() => {
   store.clear();
   store.set("usuarios/hashUser", { uid: UID, rol: "representante", nombre: "Ana" });
   seedBilletera();
-  global.fetch = fetchOk({ id: "payout1" });
+  mockPayout(fetchOk({ id: "POP123" }));
 });
 
 test("validarRutChileno acepta/rechaza correctamente", () => {
@@ -123,9 +109,9 @@ test("registrarCuentaDestino acepta cuenta de Mercado Pago", async () => {
 
 test("retirarSaldo descuenta monto + comisión y crea payout", async () => {
   store.set("usuarios/hashUser", { uid: UID, rol: "cuidador", nombre: "Ana" });
-  seedCuentaBanco();
+  seedCuentaMp(UID, CUENTA);
   const r = await call(P.retirarSaldo, UID, { monto: 10000, cuentaId: CUENTA });
-  assert.equal(r.estado, "procesando");
+    assert.equal(r.estado, "procesando");
   assert.equal(r.comision, 200);
   assert.ok(r.payoutId);
   assert.equal(saldo(UID), 39800);
@@ -133,12 +119,12 @@ test("retirarSaldo descuenta monto + comisión y crea payout", async () => {
   assert.equal(mov.tipoMovimiento, "retiro");
   assert.equal(mov.estado, "procesando");
   assert.equal(mov.montoNeto, 10000);
-  assert.equal(mov.payoutId, "payout1");
+  assert.equal(mov.payoutId, "POP123");
 });
 
 test("retirarSaldo revierte saldo si el payout falla", async () => {
-  seedCuentaBanco();
-  global.fetch = fetchFail();
+  seedCuentaMp(UID, CUENTA);
+  mockPayout(fetchFail());
   await assert.rejects(
     call(P.retirarSaldo, UID, { monto: 10000, cuentaId: CUENTA }),
     (e) => e.code === "failed-precondition"
@@ -156,7 +142,7 @@ test("retirarSaldo rechaza sin cuenta registrada", async () => {
 });
 
 test("retirarSaldo valida tope por retiro $200.000", async () => {
-  seedCuentaBanco();
+  seedCuentaMp(UID, CUENTA);
   await assert.rejects(
     call(P.retirarSaldo, UID, { monto: 200001, cuentaId: CUENTA }),
     (e) => e.code === "invalid-argument"
@@ -164,8 +150,8 @@ test("retirarSaldo valida tope por retiro $200.000", async () => {
 });
 
 test("retirarSaldo limita a 5 retiros por día", async () => {
-  seedCuentaBanco();
-  const hoy = new Date().toISOString().slice(0, 10);
+  seedCuentaMp(UID, CUENTA);
+  const hoy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const movs = Array.from({ length: 5 }, () => ({
     id: "x",
     tipoMovimiento: "retiro",
@@ -180,82 +166,126 @@ test("retirarSaldo limita a 5 retiros por día", async () => {
   );
 });
 
-test("webhook payout procesado marca retiro aprobada", async () => {
-  seedCuentaBanco();
-  const iniciado = await call(P.retirarSaldo, UID, { monto: 10000, cuentaId: CUENTA });
-  global.fetch = fetchOk({ id: "payout1", status: "processed", external_reference: `${UID}#${iniciado.movimientoId}` });
-  const req = webhookReq({ type: "payout", data: { id: "payout1" } }, "payout1", "rid-1", Date.now());
-  await P.webhookMercadoPagoPayout(req, resMock());
-  assert.equal(movimientos(UID)[0].estado, "aprobada");
-  assert.ok(notifs("hashUser").includes("retiro_aprobado"));
-});
-
-test("webhook payout rechazado revierte saldo", async () => {
-  seedCuentaBanco();
-  const iniciado = await call(P.retirarSaldo, UID, { monto: 10000, cuentaId: CUENTA });
-  global.fetch = fetchOk({ id: "payout1", status: "rejected", status_detail: "account_invalid", external_reference: `${UID}#${iniciado.movimientoId}` });
-  const req = webhookReq({ type: "payout", data: { id: "payout1" } }, "payout1", "rid-1", Date.now());
-  await P.webhookMercadoPagoPayout(req, resMock());
-  assert.equal(movimientos(UID)[0].estado, "rechazada");
-  assert.equal(saldo(UID), 50000);
-  assert.ok(notifs("hashUser").includes("retiro_rechazado"));
-});
-
-test("MP: retirarSaldo a cuenta de Mercado Pago usa el user_id como account_id sin identificación vacía", async () => {
-  store.set(`cuentas_bancarias/${CUENTA}`, {
-    uid: UID,
-    tipoDestino: "mercado_pago",
-    mpIdentificador: "3877352752"
+for (const [status, detail, estado, saldoFinal] of [
+  ["success", "accredited", "aprobada", 40000],
+  ["rejected", "by_bank", "rechazada", 50000],
+  ["error", "failed", "procesando", 40000]
+]) {
+  test("Payout confirma " + status + " sin duplicar saldo ni avisos", async () => {
+    seedCuentaMp(UID, CUENTA);
+    const iniciado = await call(P.retirarSaldo, UID, { monto: 10000, cuentaId: CUENTA });
+    const id = iniciado.movimientoId;
+    global.fetch = async (url, options) => {
+      assert.equal(options.headers.Authorization, "Bearer APP_USR-payout-test");
+      assert.equal(options.headers["X-test-token"], "true");
+      return fetchOk(url.endsWith("/POP123") ? { external_reference: id } : {
+        id: "TOP123", external_reference: id, amount: { currency: "CLP", value: 10000 },
+        status, status_detail: detail
+      })();
+    };
+    const req = { method: "POST", body: { id: "TOP123", payout: { id: "POP123" } } };
+    for (let i = 0; i < 2; i++) {
+      const res = resMock();
+      await P.webhookMercadoPagoPayout(req, res);
+      assert.equal(res.code, 200);
+    }
+    assert.equal(movimientos(UID)[0].estado, estado);
+    const retiro = store.get("mp_retiros/" + id);
+    assert.equal(retiro.estado, estado);
+    assert.equal(retiro.estadoProveedor, status);
+    assert.ok(retiro.webhookAt);
+    assert.equal(saldo(UID), saldoFinal);
+    const avisos = estado === "procesando" ? []
+      : [estado === "aprobada" ? "retiro_aprobado" : "retiro_rechazado"];
+    assert.deepEqual(notifs("hashUser"), avisos);
   });
-  store.set("usuarios/hashUser", { uid: UID, rol: "cuidador", nombre: "Ana" });
-  let enviado = null;
-  global.fetch = async (url, opts) => {
-    enviado = { url, body: JSON.parse(opts.body) };
-    return { ok: true, status: 200, json: async () => ({ id: "payout-mp-1", status: "processed" }) };
-  };
-  const r = await call(P.retirarSaldo, UID, { monto: 5000, cuentaId: CUENTA });
-  assert.equal(r.estado, "aprobada");
-  assert.equal(enviado.url, "https://api.mercadopago.com/v1/payouts");
-  assert.equal(enviado.body.type, "mercado_pago_account");
-  assert.equal(enviado.body.receiver.mercado_pago_account.account_id, "3877352752");
-  assert.equal(enviado.body.receiver.first_name, undefined);
-  assert.equal(enviado.body.receiver.identification, undefined);
-  assert.equal(saldo(UID), 44900);
-  const mov = movimientos(UID)[0];
-  assert.equal(mov.montoNeto, 5000);
-  assert.equal(mov.estado, "aprobada");
-});
+}
 
-test("MP: retirarSaldo de $5.000 acepta (comisión 2%) y queda procesando hasta webhook", async () => {
-  store.set(`cuentas_bancarias/${CUENTA}`, {
-    uid: UID,
-    tipoDestino: "mercado_pago",
-    mpIdentificador: "3877352752"
+test("Payout usa correo OAuth, token de prueba y referencia del movimiento", async () => {
+  seedCuentaMp(UID, CUENTA);
+  let enviado;
+  mockPayout(async (url, options) => {
+    enviado = { url, headers: options.headers, body: JSON.parse(options.body) };
+    return fetchOk({ id: "POP123", transactions: [{ id: "TOP123" }] })();
   });
-  store.set("usuarios/hashUser", { uid: UID, rol: "cuidador", nombre: "Ana" });
-  global.fetch = fetchOk({ id: "payout1", status: "processing" });
   const r = await call(P.retirarSaldo, UID, { monto: 5000, cuentaId: CUENTA });
   assert.equal(r.estado, "procesando");
-  assert.equal(r.comision, 100);
-  assert.equal(saldo(UID), 44900);
+  assert.equal(enviado.url, "https://api.mercadopago.com/v1/payouts");
+  assert.equal(enviado.headers.Authorization, "Bearer APP_USR-payout-test");
+  assert.equal(enviado.headers["X-test-token"], "true");
+  assert.equal(enviado.headers["X-Idempotency-Key"], r.movimientoId);
+  assert.equal(store.get("cuentas_bancarias/" + CUENTA).mpEmail, "usuario@example.com");
+  assert.deepEqual(enviado.body.transactions, [{
+    type: "account", account: { email: "usuario@example.com" },
+    amount: { currency: "CLP", value: 5000 }, external_reference: r.movimientoId
+  }]);
 });
 
-test("MP: retirarSaldo rechaza identificador no numérico con mensaje claro", async () => {
-  store.set(`cuentas_bancarias/${CUENTA}`, {
-    uid: UID,
-    tipoDestino: "mercado_pago",
-    mpIdentificador: "TESTUSER7127016745970402067"
-  });
-  await assert.rejects(
-    call(P.retirarSaldo, UID, { monto: 5000, cuentaId: CUENTA }),
-    (e) => e.code === "failed-precondition" && /numérico/.test(e.message)
-  );
+test("Payout rechaza un destino Mercado Pago sin OAuth antes del debito", async () => {
+  store.set("cuentas_bancarias/" + CUENTA, { uid: UID, tipoDestino: "mercado_pago" });
+  await assert.rejects(call(P.retirarSaldo, UID, { monto: 5000, cuentaId: CUENTA }),
+    { code: "failed-precondition" });
   assert.equal(saldo(UID), 50000);
+});
+
+test("Payout conserva el retiro pendiente si el proveedor no responde", async () => {
+  seedCuentaMp(UID, CUENTA);
+  mockPayout(async () => { throw new Error("timeout"); });
+  const r = await call(P.retirarSaldo, UID, { monto: 5000, cuentaId: CUENTA });
+  assert.equal(r.estado, "procesando");
+  assert.equal(saldo(UID), 45000);
 });
 
 test("MP: amigableDetalleRetiro traduce el 403 de políticas de desembolsos", () => {
   const m = P._test.amigableDetalleRetiro("PA_UNAUTHORIZED_RESULT_FROM_POLICIES");
   assert.ok(m.includes("Payouts"), "menciona Payouts/Connect");
-  assert.ok(m.includes("no habilita"), "avisa que no está habilitado");
+  assert.ok(m.includes("permisos"), "indica que deben revisarse los permisos");
   assert.equal(P._test.amigableDetalleRetiro("not_found"), "Mercado Pago no encontró la cuenta de destino. Verifica que la cuenta vinculada por OAuth pertenezca a la misma aplicación y al mismo entorno (pruebas/producción) que el Access Token de la app, y que esté habilitada para recibir desembolsos.");
+});
+
+test("Payout bancario usa los campos de Chile y registra un rechazo HTTP 403", async () => {
+  store.set("cuentas_bancarias/" + CUENTA, {
+    uid: UID, tipoDestino: "banco", banco: "049", numeroCuenta: "12345678",
+    tipoCuenta: "vista", rut: "11.111.111-1", titular: "Ana Pérez"
+  });
+  global.fetch = async (url, options) => {
+    assert.equal(url, "https://api.mercadopago.com/v1/payouts");
+    assert.deepEqual(JSON.parse(options.body).transactions[0].account, {
+      number: "12345678", owner_type: "RUT", owner_value: "11111111-1",
+      bank_id: "049", account_type: "view_account", holder: "Ana Pérez"
+    });
+    return { ok: false, status: 403, json: async () => ({ error: "forbidden" }) };
+  };
+  await assert.rejects(call(P.retirarSaldo, UID, { monto: 5000, cuentaId: CUENTA }), /permisos/);
+  const [mov] = movimientos(UID);
+  const retiro = store.get("mp_retiros/" + mov.id);
+  assert.equal(retiro.httpPayout, 403);
+  assert.equal(retiro.envio, "rechazado");
+  assert.equal(retiro.estado, "rechazada");
+  assert.equal(saldo(UID), 50000);
+});
+
+test("La clave de demostración de Payouts nunca envía dinero ni modifica el saldo", async () => {
+  const token = process.env.MP_PAYOUT_TEST_TOKEN;
+  const emulador = process.env.FUNCTIONS_EMULATOR;
+  store.set("cuentas_bancarias/" + CUENTA, {
+    uid: UID, tipoDestino: "banco", banco: "049", numeroCuenta: "12345678",
+    tipoCuenta: "vista", rut: "11.111.111-1", titular: "Ana Pérez"
+  });
+  let llamadas = 0;
+  global.fetch = async () => { llamadas++; throw new Error("No debe consultar a Mercado Pago"); };
+  try {
+    process.env.MP_PAYOUT_TEST_TOKEN = "PAYOUTS_DESACTIVADO";
+    delete process.env.FUNCTIONS_EMULATOR;
+    await assert.rejects(call(P.retirarSaldo, UID, { monto: 5000, cuentaId: CUENTA }), /habilite Payouts/);
+    process.env.FUNCTIONS_EMULATOR = "true";
+    const retiro = await call(P.retirarSaldo, UID, { monto: 5000, cuentaId: CUENTA });
+    assert.equal(retiro.estado, "simulado");
+    assert.equal(saldo(UID), 50000);
+    assert.equal(llamadas, 0);
+  } finally {
+    process.env.MP_PAYOUT_TEST_TOKEN = token;
+    if (emulador === undefined) delete process.env.FUNCTIONS_EMULATOR;
+    else process.env.FUNCTIONS_EMULATOR = emulador;
+  }
 });

@@ -35,7 +35,8 @@ data class SolicitudCuidado(
     val acuerdoAceptadoCuidador: Boolean = false,
     val horarioAcuerdo: Map<String, Boolean> = emptyMap(),
     val cobroEstado: String? = null,
-    val createdAt: Timestamp? = null
+    val createdAt: Timestamp? = null,
+    val diasPlanificados: List<String> = emptyList()
 )
 
 @Immutable

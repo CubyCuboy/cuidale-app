@@ -1,3 +1,4 @@
+process.env.MP_PAYOUT_TEST_TOKEN = "APP_USR-payout-test";
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("path");
@@ -245,6 +246,20 @@ test("Webhook: rechaza firmas inválidas y no acredita montos alterados", async 
   assert.equal(saldo(REP), 50000);
 });
 
+test("Webhook: una recarga rechazada repetida genera un solo aviso", async () => {
+  store.set(`billetera/${REP}`, {
+    uid: REP, saldo: 50000,
+    movimientos: [{ id: "rcRechazada", tipoMovimiento: "recarga", monto: 10000, estado: "pendiente" }]
+  });
+  global.fetch = async () => ({ ok: true, json: async () => ({
+    status: "rejected", external_reference: `${REP}#rcRechazada`
+  }) });
+  await P.webhookMercadoPago(webhookReq("1234", "secreto-webhook"), fakeRes());
+  await P.webhookMercadoPago(webhookReq("1234", "secreto-webhook"), fakeRes());
+  assert.equal(saldo(REP), 50000);
+  assert.equal(notifs("hashRep").filter((tipo) => tipo === "recarga_rechazada").length, 1);
+});
+
 test("Webhook: acredita y migra una recarga legacy (external_reference sin uid)", async () => {
   store.set("recargas/rcLegacy", { id: "rcLegacy", uid: REP, monto: 15000, estado: "pendiente" });
   global.fetch = async () => ({ ok: true, json: async () => ({ status: "approved", transaction_amount: 15000, currency_id: "CLP", external_reference: "rcLegacy" }) });
@@ -255,19 +270,158 @@ test("Webhook: acredita y migra una recarga legacy (external_reference sin uid)"
   assert.equal(store.get("recargas/rcLegacy").estado, "aprobada");
 });
 
+async function cerrarTurnoRegistrado({ atraso = 0, incluirFaltas = false, minutosPrevistos = 1200 } = {}) {
+  store.set(`solicitudes/${SOL}`, {
+    ...store.get(`solicitudes/${SOL}`), horarioStr: "de 00:00 a 20:00", tarifaHora: 6000
+  });
+  const hoy = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Santiago", year: "numeric", month: "2-digit", day: "2-digit"
+  }).format(new Date());
+  const programar = {
+    solicitudId: SOL, accion: "proponer_horario", fecha: hoy, alcance: "semana", frecuencia: "turno",
+    turnos: [{ dia: hoy, entrada: "00:00", salida: "20:00" }]
+  };
+  await assert.rejects(call(P.iniciarCobroTurno, CUI, { solicitudId: SOL, accion: "iniciar" }), /turno aceptado/);
+  await assert.rejects(call(P.iniciarCobroTurno, CUI, programar), { code: "permission-denied" });
+  await call(P.iniciarCobroTurno, REP, programar);
+  await assert.rejects(call(P.iniciarCobroTurno, CUI, { solicitudId: SOL, accion: "iniciar" }), /turno aceptado/);
+  const propuestaId = store.get(`horarios_contrato/${SOL}`).propuesta.id;
+  await call(P.iniciarCobroTurno, CUI, { solicitudId: SOL, accion: "responder_horario", propuestaId, acepta: true });
+  await call(P.iniciarCobroTurno, CUI, { solicitudId: SOL, accion: "iniciar" });
+  await call(P.iniciarCobroTurno, CUI, { solicitudId: SOL, accion: "iniciar" });
+  assert.equal(notifs("hashRep").filter((tipo) => tipo === "turno_iniciado").length, 1);
+  const ruta = `turnos_en_curso/${SOL}`;
+  const turno = store.get(ruta);
+  const inicioMs = Date.now() - 60 * 60000;
+  store.set(ruta, { ...turno, inicioMs, inicioFacturableMs: inicioMs, atrasoMinutos: atraso, minutosPrevistos });
+  const tareas = `solicitudes/${SOL}/tareas_servicio/`;
+  const registros = `solicitudes/${SOL}/registros_tareas/`;
+  store.set(tareas + "opcional", { titulo: "Paseo", exigirFoto: false });
+  store.set(registros + "a", { tareaId: "opcional", fecha: turno.fecha, completada: true, completadaPor: CUI });
+  if (incluirFaltas) {
+    store.set(tareas + "obligatoria", { titulo: "Higiene", exigirFoto: true });
+    store.set(registros + "b", { tareaId: "obligatoria", fecha: turno.fecha, completada: true, completadaPor: CUI });
+  }
+  const cerrar = { solicitudId: SOL, accion: "cerrar", horas: 15 };
+  const cobro = await call(P.iniciarCobroTurno, CUI, cerrar);
+  assert.equal((await call(P.iniciarCobroTurno, CUI, cerrar)).cobroId, cobro.cobroId);
+  assert.equal(notifs("hashRep").filter((tipo) => tipo === "turno_finalizado").length, 1);
+  return cobro.cobroId;
+}
+
+test("Turno registrado: cobra minutos reales y conserva el contrato al pagar", async () => {
+  const cobroId = await cerrarTurnoRegistrado();
+  const cobro = store.get(`cobros/${cobroId}`);
+  assert.equal(cobro.monto, 6000);
+  assert.deepEqual(cobro.revisionTurno.faltas, []);
+  await assert.rejects(call(P.pagarCobro, REP, { cobroId, accion: "proponer", rebaja: 0, motivo: "Sin falta" }));
+  const saldoRep = saldo(REP);
+  const saldoCui = saldo(CUI);
+  await call(P.pagarCobro, REP, { cobroId, montoEsperado: 6000 });
+  assert.equal(saldo(REP), saldoRep - 6000);
+  assert.equal(saldo(CUI), saldoCui + 6000);
+  assert.ok(notifs("hashRep").includes("pago_enviado"));
+  assert.ok(notifs("hashCui").includes("pago_recibido"));
+  assert.equal(store.get(`turnos/${cobroId}`).estado, "pagado");
+  assert.ok(store.has(`solicitudes/${SOL}`));
+});
+
+test("Turno registrado: limita la rebaja por atraso a minutos que no redujeron el monto base", async () => {
+  const cobroId = await cerrarTurnoRegistrado({ atraso: 10, minutosPrevistos: 60 });
+  const revision = store.get(`cobros/${cobroId}`).revisionTurno;
+  assert.equal(revision.montoBase, 6000);
+  assert.equal(revision.rebajaAtraso, 1000);
+  assert.equal(revision.rebajaMaxima, 1000);
+});
+
+test("Turno registrado: solo permite la rebaja proporcional tras aceptación del cuidador", async () => {
+  const cobroId = await cerrarTurnoRegistrado({ atraso: 10, incluirFaltas: true });
+  const revision = store.get(`cobros/${cobroId}`).revisionTurno;
+  assert.deepEqual(revision.faltas, ["Inicio con 10 min de atraso", "Higiene: falta la foto requerida"]);
+  assert.equal(revision.rebajaMaxima, 3000);
+  const proponer = { cobroId, accion: "proponer", rebaja: 3000, motivo: "Falta la foto de higiene" };
+  await assert.rejects(call(P.pagarCobro, REP, { ...proponer, rebaja: 3001 }));
+  await call(P.pagarCobro, REP, proponer);
+  assert.ok(notifs("hashCui").includes("disputa_abierta"));
+  const propuesta = store.get(`cobros/${cobroId}`).disputa;
+  await assert.rejects(call(P.pagarCobro, REP, { cobroId, montoEsperado: 6000 }));
+  await assert.rejects(call(P.pagarCobro, CUI, { cobroId, accion: "responder", acepta: true, disputaId: "otra" }));
+  await call(P.pagarCobro, CUI, { cobroId, accion: "responder", acepta: false, disputaId: propuesta.id });
+  assert.ok(notifs("hashRep").includes("disputa_rechazada"));
+  assert.equal(store.get(`cobros/${cobroId}`).monto, 6000);
+  await call(P.pagarCobro, REP, { cobroId, accion: "retirar", disputaId: propuesta.id });
+  await call(P.pagarCobro, REP, proponer);
+  const vigente = store.get(`cobros/${cobroId}`).disputa.id;
+  await call(P.pagarCobro, CUI, { cobroId, accion: "responder", acepta: true, disputaId: vigente });
+  await assert.rejects(call(P.pagarCobro, REP, { cobroId, montoEsperado: 6000 }));
+  await call(P.pagarCobro, REP, { cobroId, montoEsperado: 3000 });
+  assert.equal(saldo(CUI), 3000);
+});
+
+test("Horario: exige descanso semanal incluso cuando el período cruza de mes", async () => {
+  store.set(`solicitudes/${SOL}`, { ...store.get(`solicitudes/${SOL}`), tarifaHora: 6000 });
+  const referencia = new Date();
+  referencia.setUTCDate(1);
+  do {
+    referencia.setUTCMonth(referencia.getUTCMonth() + 1);
+  } while ([0, 1].includes(referencia.getUTCDay()));
+  const dia = (delta) => new Date(referencia.getTime() + delta * 86400000).toISOString().slice(0, 10);
+  const previos = (referencia.getUTCDay() + 6) % 7;
+  const turno = (fecha) => ({ dia: fecha, entrada: "08:00", salida: "16:00", frecuencia: "turno" });
+  const existentes = Array.from({ length: previos }, (_, i) => turno(dia(i - previos)));
+  store.set(`horarios_contrato/${SOL}`, {
+    turnos: Object.fromEntries(existentes.map((t) => [t.dia, t]))
+  });
+  const datos = { solicitudId: SOL, accion: "proponer_horario", fecha: dia(0), alcance: "mes", frecuencia: "turno" };
+  const nuevos = Array.from({ length: 7 - previos }, (_, i) => turno(dia(i)));
+  await assert.rejects(call(P.iniciarCobroTurno, REP, { ...datos, turnos: nuevos }), /día libre/);
+  const resultado = await call(P.iniciarCobroTurno, REP, { ...datos, turnos: nuevos.slice(0, -1) });
+  assert.equal(resultado.estado, "pendiente");
+  const propuestaId = store.get(`horarios_contrato/${SOL}`).propuesta.id;
+  await call(P.iniciarCobroTurno, CUI, { solicitudId: SOL, accion: "responder_horario", propuestaId, acepta: true });
+  assert.equal(Object.keys(store.get(`horarios_contrato/${SOL}`).turnos).length, 6);
+});
+
+test("Pago semanal: cotiza y liquida una sola vez el grupo completo", async () => {
+  const frecuencia = { grupoPago: "semana-prueba", periodoDesde: "2020-02-03", periodoHasta: "2020-02-10" };
+  const base = { solicitudId: SOL, representanteUid: REP, cuidadorUid: CUI, revisionTurno: {}, ...frecuencia };
+  for (const [id, monto, estado] of [["a", 3000, "pendiente_confirmacion_rep"], ["b", 4000, "en_disputa"]]) {
+    store.set(`cobros/${id}`, { ...base, id, turnoId: id, monto, estado });
+    store.set(`turnos/${id}`, { id, estado });
+  }
+  await assert.rejects(call(P.pagarCobro, REP, { cobroId: "a", accion: "cotizar_periodo" }), /disputas/);
+  store.set("cobros/b", { ...store.get("cobros/b"), estado: "acordado" });
+  assert.deepEqual(await call(P.pagarCobro, REP, { cobroId: "a", accion: "cotizar_periodo" }), { monto: 7000, turnos: 2 });
+  await assert.rejects(call(P.pagarCobro, REP, { cobroId: "a", montoEsperado: 3000 }), /monto actualizado/);
+  const resultados = await Promise.allSettled(["a", "b"].map((cobroId) =>
+    call(P.pagarCobro, REP, { cobroId, montoEsperado: 7000 })));
+  assert.equal(resultados.filter(({ status }) => status === "fulfilled").length, 1);
+  assert.equal(saldo(CUI), 7000);
+  assert.equal(store.get("turnos/a").estado, "pagado");
+  assert.equal(store.get("turnos/b").estado, "pagado");
+});
+
 test("Retiro: valida el mínimo y rechaza saldo insuficiente", async () => {
   await assert.rejects(call(P.retirarSaldo, REP, { monto: 500 }), (e) => e.code === "invalid-argument");
   store.set(`billetera/${REP}`, { uid: REP, saldo: 10000, movimientos: [] });
   await assert.rejects(call(P.retirarSaldo, REP, { monto: 20000 }), (e) => e.code === "failed-precondition");
 });
 
+function seedCuentaMp(uid, id) {
+  store.set("cuentas_bancarias/" + id, { uid, tipoDestino: "mercado_pago", mpUserId: "123" });
+  store.set("mp_conexiones/" + uid, { user_id: "123", access_token: "oauth-token" });
+}
+
+function mockPayout(respond) {
+  global.fetch = async (url, options) => url.endsWith("/users/me")
+    ? { ok: true, json: async () => ({ id: 123, email: "usuario@example.com" }) }
+    : respond(url, options);
+}
+
 test("Retiro: el representante retira sin comisión", async () => {
-  store.set(`cuentas_bancarias/c1`, {
-    uid: REP, tipoDestino: "banco", banco: "049", tipoCuenta: "corriente",
-    numeroCuenta: "12345678", titular: "Ana Perez", rut: "11111111-1"
-  });
+  seedCuentaMp(REP, "c1");
   store.set(`billetera/${REP}`, { uid: REP, saldo: 10000, movimientos: [] });
-  global.fetch = async () => ({ ok: true, status: 200, json: async () => ({ id: "payout1", status: "pending" }) });
+  mockPayout(async () => ({ ok: true, status: 202, json: async () => ({ id: "payout1" }) }));
   const r = await call(P.retirarSaldo, REP, { monto: 3000, cuentaId: "c1" });
   assert.equal(r.estado, "procesando");
   assert.equal(r.comision, 0);
@@ -279,12 +433,9 @@ test("Retiro: el representante retira sin comisión", async () => {
 });
 
 test("Retiro: el cuidador paga comisión de 2%", async () => {
-  store.set(`cuentas_bancarias/c2`, {
-    uid: CUI, tipoDestino: "banco", banco: "049", tipoCuenta: "corriente",
-    numeroCuenta: "12345678", titular: "Bruno Gutierrez", rut: "22222222-2"
-  });
+  seedCuentaMp(CUI, "c2");
   store.set(`billetera/${CUI}`, { uid: CUI, saldo: 10000, movimientos: [] });
-  global.fetch = async () => ({ ok: true, status: 200, json: async () => ({ id: "payout2", status: "pending" }) });
+  mockPayout(async () => ({ ok: true, status: 202, json: async () => ({ id: "payout2" }) }));
   const r = await call(P.retirarSaldo, CUI, { monto: 3000, cuentaId: "c2" });
   assert.equal(r.estado, "procesando");
   assert.equal(r.comision, 60);
@@ -295,23 +446,12 @@ test("Retiro: el cuidador paga comisión de 2%", async () => {
 });
 
 test("Retiro: si Mercado Pago rechaza el payout, se revierte el saldo al instante", async () => {
-  store.set(`cuentas_bancarias/c3`, {
-    uid: REP, tipoDestino: "mercado_pago",
-    mpIdentificador: "3877352752"
-  });
+  seedCuentaMp(REP, "c3");
   store.set(`billetera/${REP}`, { uid: REP, saldo: 10000, movimientos: [] });
-  global.fetch = async () => ({
-    ok: true, status: 200,
-    json: async () => ({
-      id: "payout3",
-      status: "rejected",
-      status_detail: "account_not_verified"
-    })
-  });
-  const r = await call(P.retirarSaldo, REP, { monto: 3000, cuentaId: "c3" });
-  assert.equal(r.estado, "rechazada");
+  mockPayout(async () => ({ ok: false, status: 400, json: async () => ({ message: "account_not_verified" }) }));
+  await assert.rejects(call(P.retirarSaldo, REP, { monto: 3000, cuentaId: "c3" }), { code: "failed-precondition" });
   assert.equal(saldo(REP), 10000, "el saldo se revierte por completo");
-  const m = movimientos(REP).find((x) => x.id === r.movimientoId);
+  const m = movimientos(REP)[0];
   assert.equal(m.estado, "rechazada");
   assert.ok(m.detalle.includes("verificada"), "detalle amigable para cuenta no verificada");
 });

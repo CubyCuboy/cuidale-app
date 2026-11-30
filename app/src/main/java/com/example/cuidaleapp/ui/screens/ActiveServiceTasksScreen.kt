@@ -2,12 +2,15 @@ package com.example.cuidaleapp.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,12 +31,10 @@ import com.example.cuidaleapp.models.*
 import com.example.cuidaleapp.ui.components.*
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 import com.example.cuidaleapp.viewmodel.TareasViewModel
-import com.example.cuidaleapp.viewmodel.BilleteraViewModel
-import com.example.cuidaleapp.viewmodel.OperacionEstado
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.cuidaleapp.utils.ConnectivityObserver
 import com.example.cuidaleapp.utils.ErrorCodes
 import com.example.cuidaleapp.utils.ErrorMessages
+import com.example.cuidaleapp.utils.FirebaseFunctionsApi
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -61,6 +62,13 @@ fun ActiveServiceTasksScreen(
     var taskToPostpone by remember { mutableStateOf<RegistroTarea?>(null) }
     var postponeReason by remember { mutableStateOf("") }
     var showCobroDialog by remember { mutableStateOf(false) }
+    var mostrarHorario by remember(solicitud.id) { mutableStateOf(false) }
+    val horarioContrato by observarHorarioContrato(solicitud.id)
+    var estadoTurno by remember(solicitud.id) { mutableStateOf("") }
+    var fechaTurno by remember(solicitud.id) { mutableStateOf("") }
+    val turnoIniciado = estadoTurno == "en_curso"
+    var registrandoTurno by remember(solicitud.id) { mutableStateOf(false) }
+    var comentarioCierre by remember(solicitud.id) { mutableStateOf("") }
     
     var isSelectionMode by remember { mutableStateOf(false) }
     val selectedIds = remember { mutableStateListOf<String>() }
@@ -72,24 +80,17 @@ fun ActiveServiceTasksScreen(
     val scope = rememberCoroutineScope()
 
     val context = androidx.compose.ui.platform.LocalContext.current
-    val billeteraViewModel: BilleteraViewModel = viewModel()
-    val cobroEnviado = stringResource(R.string.cobro_enviado)
-    val operacion by billeteraViewModel.operacion.collectAsState()
-
-    LaunchedEffect(operacion) {
-        when (val op = operacion) {
-            is OperacionEstado.Error -> {
-                snackbarHostState.showSnackbar(op.message)
-                billeteraViewModel.limpiarOperacion()
+    LaunchedEffect(solicitud.id, isRepresentative, isOnline, horarioContrato.turnos) {
+        if (!isRepresentative && isOnline) {
+            try {
+                val turno = FirebaseFunctionsApi.registrarTurno(solicitud.id, "consultar")
+                estadoTurno = turno.estado
+                fechaTurno = turno.fecha
+            } catch (e: com.google.firebase.functions.FirebaseFunctionsException) {
+                snackbarHostState.showSnackbar(e.message ?: "No se pudo consultar el turno.")
             }
-            OperacionEstado.Exito -> {
-                snackbarHostState.showSnackbar(cobroEnviado)
-                billeteraViewModel.limpiarOperacion()
-            }
-            else -> Unit
         }
     }
-    val msgCompletarTodas = stringResource(R.string.tareas_error_completar_todas)
     val estadoCompletada = stringResource(R.string.tareas_estado_completada)
     val estadoPospuesta = stringResource(R.string.tareas_estado_pospuesta)
     val estadoPendiente = stringResource(R.string.tareas_estado_pendiente)
@@ -125,6 +126,9 @@ fun ActiveServiceTasksScreen(
         tareasViewModel.iniciarMonitoreoTareas(context)
         tareasViewModel.limpiarEvidenciasViejas(solicitud.id)
         tareasViewModel.cargarTareasAtrasadas(solicitud.id)
+    }
+    LaunchedEffect(solicitud.id, turnoIniciado, fechaTurno) {
+        if (turnoIniciado && fechaTurno.isNotBlank()) tareasViewModel.cargarTareasDelDia(solicitud.id, fechaTurno)
     }
 
     LaunchedEffect(error) {
@@ -204,22 +208,52 @@ fun ActiveServiceTasksScreen(
             }
         },
         floatingActionButton = {
-            val allProcessed = tareasHoy.all { it.completada || it.postergada }
             Column(horizontalAlignment = Alignment.End) {
-                if (!isRepresentative && !isSelectionMode && isOnline && !isCreatingTask) {
+                if (!isSelectionMode && !isCreatingTask) {
                     ExtendedFloatingActionButton(
-                        onClick = { 
-                            if (allProcessed) showCobroDialog = true 
-                            else {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(msgCompletarTodas)
+                        onClick = { mostrarHorario = true },
+                        icon = { Icon(Icons.Default.DateRange, contentDescription = null) },
+                        text = { Text("Horario del contrato") }
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
+                if (!isRepresentative && !isSelectionMode && isOnline && !isCreatingTask && estadoTurno != "cerrado") {
+                    val todasTareasListas = tareasHoy.isNotEmpty() && tareasHoy.all { it.completada }
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            if (!registrandoTurno) {
+                                when {
+                                    !turnoIniciado -> {
+                                        scope.launch {
+                                            registrandoTurno = true
+                                            try {
+                                                val turno = FirebaseFunctionsApi.registrarTurno(solicitud.id, "iniciar")
+                                                estadoTurno = turno.estado
+                                                fechaTurno = turno.fecha
+                                            } catch (e: com.google.firebase.functions.FirebaseFunctionsException) {
+                                                snackbarHostState.showSnackbar(e.message ?: "No se pudo iniciar el turno.")
+                                            } finally {
+                                                registrandoTurno = false
+                                            }
+                                        }
+                                    }
+                                    todasTareasListas -> {
+                                        showCobroDialog = true
+                                    }
+                                    else -> {
+                                        mostrarHorario = true
+                                    }
                                 }
                             }
                         },
-                        containerColor = if (allProcessed) Color(0xFF4CAF50) else Color.Gray,
+                        containerColor = if (turnoIniciado && todasTareasListas) Color(0xFFE91E63) else Color(0xFF4CAF50),
                         contentColor = Color.White,
                         icon = { Icon(Icons.Default.AssignmentTurnedIn, null) },
-                        text = { Text(stringResource(R.string.tareas_finalizar_turno)) }
+                        text = { Text(when {
+                            !turnoIniciado -> "Iniciar turno"
+                            turnoIniciado && todasTareasListas -> "Finalizar y cobrar turno"
+                            else -> "Ver turno"
+                        }) }
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                 }
@@ -247,7 +281,7 @@ fun ActiveServiceTasksScreen(
 
             if (isCreatingTask) {
                 val initialTarea = editingRegistro?.let {
-                    Tarea(id = it.tareaId, titulo = it.titulo, tipo = it.tipo, horarioInicio = it.horarioPrevisto, descripcion = it.descripcion, frecuencia = it.frecuencia)
+                    Tarea(id = it.tareaId, titulo = it.titulo, tipo = it.tipo, horarioInicio = it.horarioPrevisto, descripcion = it.descripcion, frecuencia = it.frecuencia, exigirFoto = it.exigirFoto)
                 }
                 val plantillas by tareasViewModel.tareasPlantilla.collectAsState()
                 TaskCreationScreen(
@@ -286,6 +320,27 @@ fun ActiveServiceTasksScreen(
                 EmptyPlaceholder(stringResource(R.string.tareas_vacio_hoy))
             } else {
                 Column {
+                    if (!isRepresentative && !turnoIniciado) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                        ) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Info, null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    when (estadoTurno) {
+                                        "cerrado" -> "Salida registrada para hoy."
+                                        "programado" -> "Tu turno de hoy está confirmado."
+                                        else -> "Esperando turno aceptado para hoy."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
                     if (!isOnline) {
                         Surface(
                             color = Color.Black.copy(alpha = 0.2f),
@@ -304,6 +359,10 @@ fun ActiveServiceTasksScreen(
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 80.dp)
                     ) {
+                        item {
+                            SeguimientoDiarioTurnoCard(solicitud = solicitud, tareasHoy = tareasHoy)
+                        }
+
                         val completadas = tareasHoy.filter { it.completada }
                         val pospuestas = tareasHoy.filter { it.postergada && !it.completada }
                         val pendientes = tareasHoy.filter { !it.completada && !it.postergada }
@@ -641,17 +700,44 @@ fun ActiveServiceTasksScreen(
             )
         }
 
+        if (mostrarHorario) {
+            HorarioContratoDialog(solicitud, horarioContrato, isRepresentative) { mostrarHorario = false }
+        }
         if (showCobroDialog) {
-            IniciarCobroTurnoDialog(
-                solicitud = solicitud,
-                onConfirm = { horas, comentario ->
-                    tareasViewModel.generarInformeFinal(solicitud.id, currentUserId, comentario, otherUid) {
-                        billeteraViewModel.iniciarCobroTurno(solicitud, horas, comentario)
-                        showCobroDialog = false
-                        onNavigateBack()
+            AlertDialog(
+                onDismissRequest = { if (!registrandoTurno) showCobroDialog = false },
+                title = { Text("Finalizar turno") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("El cobro se calculará con el tiempo registrado. Las tareas y fotos requeridas se incluirán en la revisión.")
+                        OutlinedTextField(
+                            value = comentarioCierre,
+                            onValueChange = { comentarioCierre = it.take(300) },
+                            label = { Text("Observaciones opcionales") }
+                        )
                     }
                 },
-                onDismiss = { showCobroDialog = false }
+                confirmButton = {
+                    Button(enabled = !registrandoTurno, onClick = {
+                        registrandoTurno = true
+                        scope.launch {
+                            try {
+                                val turno = FirebaseFunctionsApi.registrarTurno(solicitud.id, "cerrar", comentarioCierre)
+                                showCobroDialog = false
+                                estadoTurno = "cerrado"
+                                tareasViewModel.generarInformeFinal(solicitud.id, currentUserId, comentarioCierre, otherUid, turno.fecha) {}
+                                snackbarHostState.showSnackbar("Turno cerrado. El representante puede revisar el cobro.")
+                            } catch (e: com.google.firebase.functions.FirebaseFunctionsException) {
+                                snackbarHostState.showSnackbar(e.message ?: "No se pudo cerrar el turno.")
+                            } finally {
+                                registrandoTurno = false
+                            }
+                        }
+                    }) { Text("Cerrar y enviar cobro") }
+                },
+                dismissButton = {
+                    TextButton(enabled = !registrandoTurno, onClick = { showCobroDialog = false }) { Text("Cancelar") }
+                }
             )
         }
 
@@ -1018,6 +1104,118 @@ fun DailyTaskCard(
                                 modifier = Modifier.background(statusColor.copy(alpha = 0.1f), CircleShape).size(36.dp)
                             ) {
                                 Icon(Icons.Default.Share, null, tint = statusColor, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SeguimientoDiarioTurnoCard(
+    solicitud: SolicitudCuidado,
+    tareasHoy: List<RegistroTarea>
+) {
+    val hoyStr = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", java.util.Locale("es", "ES")))
+    val totalTareas = tareasHoy.size
+    val completadasCount = tareasHoy.count { it.completada }
+    val progreso = if (totalTareas > 0) completadasCount.toFloat() / totalTareas else 0f
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.School, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("Seguimiento Diario de Turno", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(hoyStr.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Progreso: $completadasCount de $totalTareas tareas", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text("${(progreso * 100).toInt()}% completado", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(6.dp))
+            LinearProgressIndicator(
+                progress = { progreso },
+                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+            )
+            
+            if (tareasHoy.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                Text("Bloques del día (Materias / Tareas)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(8.dp))
+                
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp)
+                ) {
+                    items(tareasHoy.sortedBy { it.horarioPrevisto }) { tarea ->
+                        val estadoColor = when {
+                            tarea.completada -> Color(0xFF4CAF50)
+                            tarea.postergada -> Color(0xFFFF9800)
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.5.dp, estadoColor.copy(alpha = 0.4f)),
+                            modifier = Modifier.width(160.dp)
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = estadoColor.copy(alpha = 0.15f)
+                                    ) {
+                                        Text(
+                                            text = tarea.horarioPrevisto.ifEmpty { "09:00" },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = estadoColor,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = getIconForTaskType(tarea.tipo),
+                                        contentDescription = null,
+                                        tint = estadoColor,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = tarea.titulo,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = when {
+                                        tarea.completada -> "Completada"
+                                        tarea.postergada -> "Pospuesta"
+                                        else -> "Pendiente"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = estadoColor
+                                )
                             }
                         }
                     }

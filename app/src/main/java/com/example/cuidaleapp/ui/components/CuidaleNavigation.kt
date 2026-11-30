@@ -307,15 +307,19 @@ fun CuidaleBottomBar(
     onTabSelected: (String) -> Unit
 ) {
     val customColors = CuidaleThemeExtras.customColors
+    val esBandeja = selectedTab == "notifications"
     Surface(
-        color = customColors.panelBackground, 
+        color = if (esBandeja) CuidaleThemeExtras.notificationBackground else customColors.panelBackground,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer {
-                shadowElevation = 15f
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-                clip = true
+                if (!esBandeja) {
+                    shadowElevation = 15f
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+                    clip = true
+                }
             }
     ) {
         Row(

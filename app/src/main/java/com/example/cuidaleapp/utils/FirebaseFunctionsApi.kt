@@ -32,6 +32,8 @@ data class RetiroIniciado(
     val comision: Long = 0L
 )
 
+data class MarcacionTurno(val estado: String, val fecha: String)
+
 /**
  * Envoltorio de las Cloud Functions usadas por la app.
  * Las functions viven en la región southamerica-west1.
@@ -39,6 +41,51 @@ data class RetiroIniciado(
 object FirebaseFunctionsApi {
 
     private val functions = FirebaseFunctions.getInstance("southamerica-west1")
+
+    suspend fun proponerHorario(
+        solicitudId: String, fecha: String, alcance: String, frecuencia: String, turnos: List<Map<String, String>>
+    ) {
+        functions.getHttpsCallable("iniciarCobroTurno").call(mapOf(
+            "solicitudId" to solicitudId, "accion" to "proponer_horario", "fecha" to fecha,
+            "alcance" to alcance, "frecuencia" to frecuencia, "turnos" to turnos
+        )).await()
+    }
+
+    suspend fun responderHorario(solicitudId: String, propuestaId: String, acepta: Boolean) {
+        functions.getHttpsCallable("iniciarCobroTurno").call(mapOf(
+            "solicitudId" to solicitudId, "accion" to "responder_horario",
+            "propuestaId" to propuestaId, "acepta" to acepta
+        )).await()
+    }
+
+    suspend fun cotizarPeriodo(cobroId: String): Pair<Long, Int> {
+        val resultado = functions.getHttpsCallable("pagarCobro")
+            .call(mapOf("cobroId" to cobroId, "accion" to "cotizar_periodo")).await()
+        val datos = resultado.data as? Map<*, *> ?: error("Respuesta de cobro inválida")
+        return (datos["monto"] as Number).toLong() to (datos["turnos"] as Number).toInt()
+    }
+
+    suspend fun registrarTurno(solicitudId: String, accion: String, comentario: String = ""): MarcacionTurno {
+        val resultado = functions.getHttpsCallable("iniciarCobroTurno")
+            .call(mapOf("solicitudId" to solicitudId, "accion" to accion, "comentario" to comentario))
+            .await()
+        val datos = resultado.data as? Map<*, *>
+        return MarcacionTurno(datos?.get("estado") as? String ?: "", datos?.get("fecha") as? String ?: "")
+    }
+
+    suspend fun gestionarDisputa(
+        cobroId: String,
+        accion: String,
+        motivo: String = "",
+        rebaja: Long = 0,
+        acepta: Boolean = false,
+        disputaId: String = ""
+    ) {
+        functions.getHttpsCallable("pagarCobro").call(
+            mapOf("cobroId" to cobroId, "accion" to accion, "motivo" to motivo, "rebaja" to rebaja,
+                "acepta" to acepta, "disputaId" to disputaId)
+        ).await()
+    }
 
     /**
      * Resuelve la cuenta asociada a un RUT usando una Cloud Function.
@@ -168,10 +215,10 @@ object FirebaseFunctionsApi {
      * Paga un cobro pendiente desde la billetera (Cloud Function `pagarCobro`).
      * Devuelve el estado resultante del cobro (p. ej. "pagado").
      */
-    suspend fun pagarCobro(cobroId: String): Result<String> {
+    suspend fun pagarCobro(cobroId: String, montoEsperado: Long? = null): Result<String> {
         return try {
             val result = functions.getHttpsCallable("pagarCobro")
-                .call(mapOf("cobroId" to cobroId))
+                .call(mapOf("cobroId" to cobroId, "montoEsperado" to montoEsperado))
                 .await()
             val data = result.data as? Map<*, *>
             val estado = data?.get("estado") as? String ?: ""

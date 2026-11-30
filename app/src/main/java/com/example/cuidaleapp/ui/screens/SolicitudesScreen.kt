@@ -37,8 +37,6 @@ import com.example.cuidaleapp.ui.components.*
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 import com.example.cuidaleapp.R
 import com.example.cuidaleapp.viewmodel.SolicitudViewModel
-import com.example.cuidaleapp.viewmodel.BilleteraViewModel
-import com.example.cuidaleapp.viewmodel.OperacionEstado
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.cuidaleapp.utils.ConnectivityObserver
 import androidx.compose.ui.res.stringResource
@@ -63,35 +61,6 @@ fun SolicitudesScreen(
     val postulacionesRecibidas by viewModel.postulacionesRecibidas.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val representantesFotos by viewModel.representantesFotos.collectAsState()
-    val billeteraViewModel: BilleteraViewModel = viewModel()
-    var solicitudCobro by remember { mutableStateOf<SolicitudCuidado?>(null) }
-    val context = LocalContext.current
-    val operacion by billeteraViewModel.operacion.collectAsState()
-
-    LaunchedEffect(operacion) {
-        when (val op = operacion) {
-            is OperacionEstado.Error -> {
-                android.widget.Toast.makeText(context, op.message, android.widget.Toast.LENGTH_SHORT).show()
-                billeteraViewModel.limpiarOperacion()
-            }
-            OperacionEstado.Exito -> {
-                android.widget.Toast.makeText(context, context.getString(R.string.cobro_enviado), android.widget.Toast.LENGTH_SHORT).show()
-                billeteraViewModel.limpiarOperacion()
-            }
-            else -> Unit
-        }
-    }
-
-    solicitudCobro?.let { sol ->
-        IniciarCobroTurnoDialog(
-            solicitud = sol,
-            onConfirm = { horas, comentario ->
-                billeteraViewModel.iniciarCobroTurno(sol, horas, comentario)
-                solicitudCobro = null
-            },
-            onDismiss = { solicitudCobro = null }
-        )
-    }
     
     val pullToRefreshState = rememberPullToRefreshState()
 
@@ -156,7 +125,7 @@ fun SolicitudesScreen(
                         isOnline = isOnline,
                         onViewDetails = onViewPatientDetails,
                         onViewTasks = onViewTasks,
-                        onFinalizarYCobrar = { solicitudCobro = it },
+                        onFinalizarYCobrar = onViewTasks,
                         onCancelPostulacion = { if (isOnline) viewModel.eliminarPostulacionPorId(it) }
                     )
                 }
