@@ -2,9 +2,8 @@ package com.example.cuidaleapp.ui.screens
 
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
@@ -216,13 +215,13 @@ fun NotificationsScreen(
                             )
                         }
                         items(filas, key = { it.clave }) { fila ->
-                            val visibilidad = remember { androidx.compose.animation.core.MutableTransitionState(false) }
                             val visible = fila.ultimo.id !in salientes
+                            val visibilidad = remember { androidx.compose.animation.core.MutableTransitionState(visible) }
                             LaunchedEffect(visible) { visibilidad.targetState = visible }
                             AnimatedVisibility(
                                 visibleState = visibilidad,
                                 modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = tween(230)),
-                                enter = fadeIn(tween(300)) + slideInVertically(tween(300)) { it / 5 },
+                                enter = EnterTransition.None,
                                 exit = fadeOut(tween(260)) + slideOutHorizontally(tween(260)) { it / 3 } +
                                     shrinkVertically(tween(300))
                             ) {
