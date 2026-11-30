@@ -116,7 +116,7 @@ fun ProfileScreen(
                         .fillMaxSize()
                         .verticalScroll(scrollState)
                 ) {
-                    Box(
+                    if (!LocalMainTabHeader.current) Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(MaterialTheme.colorScheme.surface)
@@ -631,56 +631,15 @@ fun FichaPlaceholder(
     secondaryTextColor: Color,
     onCreateClick: () -> Unit
 ) {
-    val shadowPalette = CuidaleThemeExtras.shadows
-    val customColors = CuidaleThemeExtras.customColors
-    
-    HardShadowPanel(
-        backgroundColor = panelBg,
-        shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = 0.15f),
-        cornerRadius = 24.dp
-    ) {
-        Column(
-            modifier = Modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(
-                imageVector = if (role == "cuidador") Icons.Default.Description else Icons.Default.FamilyRestroom,
-                contentDescription = null,
-                modifier = Modifier.size(48.dp),
-                tint = accentColor.copy(alpha = 0.6f)
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = if (role == "cuidador") 
-                    stringResource(R.string.profile_ficha_placeholder_title_caregiver) 
-                else 
-                    stringResource(R.string.profile_ficha_placeholder_title_rep),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                textAlign = TextAlign.Center,
-                color = textColor
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = if (role == "cuidador")
-                    stringResource(R.string.profile_ficha_placeholder_desc_caregiver)
-                else
-                    stringResource(R.string.profile_ficha_placeholder_desc_rep),
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center,
-                color = secondaryTextColor
-            )
-            Spacer(modifier = Modifier.height(24.dp))
-            HardShadowButton(
-                text = stringResource(R.string.profile_create_ficha),
-                onClick = onCreateClick,
-                containerColor = accentColor,
-                contentColor = Color.White,
-                shadowColor = shadowPalette.hardShadowPrimary,
-                isDark = customColors.isDark,
-                icon = Icons.Default.Add
-            )
-        }
-    }
+    val isCaregiver = role == "cuidador"
+    com.example.cuidaleapp.ui.components.CuidaleEmptyState(
+        title = stringResource(if (isCaregiver) R.string.profile_ficha_placeholder_title_caregiver else R.string.profile_ficha_placeholder_title_rep),
+        subtitle = stringResource(if (isCaregiver) R.string.profile_ficha_placeholder_desc_caregiver else R.string.profile_ficha_placeholder_desc_rep),
+        icon = if (isCaregiver) Icons.Default.Description else Icons.Default.FamilyRestroom,
+        tint = accentColor,
+        actionText = stringResource(R.string.profile_create_ficha),
+        onActionClick = onCreateClick
+    )
 }
 
 @Composable

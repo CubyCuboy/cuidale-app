@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.cuidaleapp.ui.components.LocalMainTabHeader
 import com.example.cuidaleapp.R
 import com.example.cuidaleapp.models.Notification
 import com.example.cuidaleapp.models.UserData
@@ -122,13 +123,13 @@ fun NotificationsScreen(
             Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         ) {
-            Row(
+            if (!LocalMainTabHeader.current || sinLeer > 0) Row(
                 Modifier.fillMaxWidth().padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(
+                    if (!LocalMainTabHeader.current) Text(
                         text = stringResource(R.string.notif_tray_title),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold

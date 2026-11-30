@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.cuidaleapp.ui.components.LocalMainTabHeader
 import com.example.cuidaleapp.ui.components.ConnectivityBanner
 import com.example.cuidaleapp.ui.components.CuidaleBottomBar
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
@@ -98,7 +99,7 @@ fun ChatsScreen(
 
 
 
-        TopAppBar(
+        if (!LocalMainTabHeader.current) TopAppBar(
             title = {
                 Column {
                     Text(
@@ -700,28 +701,7 @@ fun BlockedListSection(bloqueados: List<String>, managedUsers: List<UserData>, i
 
 @Composable
 fun EmptyState(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                modifier = Modifier
-                    .size(96.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
-            }
-            Spacer(Modifier.height(20.dp))
-            Text(
-                text,
-                color = MaterialTheme.colorScheme.onBackground,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 24.dp)
-            )
-        }
-    }
+    com.example.cuidaleapp.ui.components.CuidalePlaceholder(text, "", icon)
 }
 
 private fun formatMessageDate(context: android.content.Context, timestamp: Long): String {

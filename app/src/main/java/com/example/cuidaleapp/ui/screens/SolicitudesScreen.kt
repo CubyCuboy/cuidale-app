@@ -75,12 +75,12 @@ fun SolicitudesScreen(
             modifier = Modifier.weight(1f)
         ) {
             Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                Row(
+                if (!LocalMainTabHeader.current || userData.rol == "representante") Row(
                     Modifier.fillMaxWidth().padding(top = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
+                    if (LocalMainTabHeader.current) Spacer(Modifier.weight(1f)) else Text(
                         text = stringResource(R.string.solicitudes_titulo),
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onBackground,
@@ -658,13 +658,7 @@ fun PostulacionStatusCard(solicitud: SolicitudCuidado, estado: String, represent
 
 @Composable
 fun EmptyPlaceholder(message: String) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Icons.Default.AssignmentLate, null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(message, color = MaterialTheme.colorScheme.onBackground)
-        }
-    }
+    com.example.cuidaleapp.ui.components.CuidalePlaceholder(message, "", Icons.Default.AssignmentLate)
 }
 
 @Composable

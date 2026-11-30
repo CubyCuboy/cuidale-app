@@ -820,11 +820,8 @@ fun TaskExpandableSection(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (tasks.isEmpty()) {
-                    Text(
-                        stringResource(R.string.tareas_seccion_vacia),
-                        modifier = Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.5f)
+                    com.example.cuidaleapp.ui.components.CuidaleEmptyState(
+                        stringResource(R.string.tareas_seccion_vacia), "", Icons.Default.ListAlt, compact = true
                     )
                 } else {
                     tasks.forEach { registro ->

@@ -333,7 +333,9 @@ fun HorariosScreen(
                 }
                 if (turnosAceptados.isEmpty()) {
                     item {
-                        Text("No hay turnos aceptados en este período.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        com.example.cuidaleapp.ui.components.CuidaleEmptyState(
+                            "No hay turnos aceptados en este período.", "", Icons.Default.DateRange
+                        )
                     }
                 } else {
                     items(turnosAceptados) { turno ->

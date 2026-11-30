@@ -118,7 +118,7 @@ fun MenuScreen(
 
             val listTitle = if (userData.rol == "cuidador") stringResource(R.string.menu_title_patients) else stringResource(R.string.menu_title_caregivers)
 
-            Row(
+            if (!LocalMainTabHeader.current) Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp),
                 horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically
@@ -517,47 +517,11 @@ fun EmptySearchResults(
     onClearFilters: () -> Unit,
     showClearButton: Boolean
 ) {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(horizontal = 32.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Default.SearchOff,
-                contentDescription = null,
-                modifier = Modifier.size(80.dp),
-                tint = MaterialTheme.colorScheme.primary
-            )
-            Spacer(modifier = Modifier.height(24.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onBackground,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            
-            if (showClearButton) {
-                Spacer(modifier = Modifier.height(32.dp))
-                HardShadowButton(
-                    text = stringResource(R.string.menu_clear_filters),
-                    onClick = onClearFilters,
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    shadowColor = Color.Transparent
-                )
-            }
-        }
-    }
+    com.example.cuidaleapp.ui.components.CuidalePlaceholder(
+        title, subtitle, Icons.Default.SearchOff,
+        actionText = if (showClearButton) stringResource(R.string.menu_clear_filters) else null,
+        onActionClick = onClearFilters
+    )
 }
 
 @Composable
@@ -565,51 +529,12 @@ fun FichaPlaceholder(
     rol: String,
     onClick: () -> Unit
 ) {
-    val accentColor = if (rol == "cuidador") MaterialTheme.colorScheme.primary else CuidaleThemeExtras.customColors.successStrong
-    
-    HardShadowPanel(
-        backgroundColor = MaterialTheme.colorScheme.surface,
-        shadowColor = Color.Black.copy(alpha = 0.15f),
-        cornerRadius = 24.dp
-    ) {
-        Column(
-            modifier = Modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(
-                imageVector = if (rol == "cuidador") Icons.Default.Description else Icons.Default.FamilyRestroom,
-                contentDescription = null,
-                modifier = Modifier.size(64.dp),
-                tint = accentColor.copy(alpha = 0.6f)
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = if (rol == "cuidador") 
-                    stringResource(R.string.menu_ficha_placeholder_title_caregiver)
-                else 
-                    stringResource(R.string.menu_ficha_placeholder_title_rep),
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = if (rol == "cuidador")
-                    stringResource(R.string.menu_ficha_placeholder_desc_caregiver)
-                else
-                    stringResource(R.string.menu_ficha_placeholder_desc_rep),
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(32.dp))
-            HardShadowButton(
-                text = stringResource(if (rol == "cuidador") R.string.menu_create_ficha_technical else R.string.menu_create_ficha_familiar),
-                onClick = onClick,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shadowColor = accentColor.copy(alpha = 0.3f),
-                icon = Icons.Default.Add
-            )
-        }
-    }
+    val isCaregiver = rol == "cuidador"
+    com.example.cuidaleapp.ui.components.CuidaleEmptyState(
+        title = stringResource(if (isCaregiver) R.string.menu_ficha_placeholder_title_caregiver else R.string.menu_ficha_placeholder_title_rep),
+        subtitle = stringResource(if (isCaregiver) R.string.menu_ficha_placeholder_desc_caregiver else R.string.menu_ficha_placeholder_desc_rep),
+        icon = if (isCaregiver) Icons.Default.Description else Icons.Default.FamilyRestroom,
+        actionText = stringResource(if (isCaregiver) R.string.menu_create_ficha_technical else R.string.menu_create_ficha_familiar),
+        onActionClick = onClick
+    )
 }

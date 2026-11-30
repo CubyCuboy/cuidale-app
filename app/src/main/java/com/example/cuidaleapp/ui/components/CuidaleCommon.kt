@@ -152,62 +152,57 @@ fun CuidalePlaceholder(
     actionText: String? = null,
     onActionClick: (() -> Unit)? = null
 ) {
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { visible = true }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CuidaleEmptyState(title, subtitle, icon, tint = iconColor, actionText = actionText, onActionClick = onActionClick)
+    }
+}
 
-    AnimatedVisibility(
-        visible = visible,
-        enter = scaleIn(initialScale = 0.9f) + fadeIn(),
-        modifier = Modifier.fillMaxSize()
+@Composable
+internal fun CuidaleEmptyState(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    tint: Color = MaterialTheme.colorScheme.primary,
+    containerColor: Color = tint.copy(alpha = 0.12f),
+    actionText: String? = null,
+    onActionClick: (() -> Unit)? = null,
+    compact: Boolean = false
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(if (compact) 16.dp else 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(32.dp).fillMaxWidth()
-            ) {
-                Surface(
-                    color = iconColor.copy(alpha = 0.1f),
-                    shape = CircleShape,
-                    modifier = Modifier.size(100.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            modifier = Modifier.size(48.dp),
-                            tint = iconColor
-                        )
-                    }
-                }
-                
-                Spacer(modifier = Modifier.height(24.dp))
-                
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Black,
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                
-                Spacer(modifier = Modifier.height(12.dp))
-                
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    lineHeight = 20.sp
-                )
-                
-                if (actionText != null && onActionClick != null) {
-                    Spacer(modifier = Modifier.height(32.dp))
-                    HardShadowButton(
-                        text = actionText,
-                        onClick = onActionClick,
-                        modifier = Modifier.widthIn(min = 200.dp).height(50.dp)
-                    )
-                }
+        Box(
+            modifier = Modifier.size(if (compact) 48.dp else 96.dp).background(
+                Brush.verticalGradient(listOf(containerColor, containerColor.copy(alpha = 0.4f))),
+                CircleShape
+            ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(if (compact) 28.dp else 64.dp), tint = tint)
+        }
+        Spacer(Modifier.height(if (compact) 8.dp else 20.dp))
+        Text(
+            title,
+            style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center
+        )
+        if (subtitle.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+        if (actionText != null && onActionClick != null) {
+            Spacer(Modifier.height(20.dp))
+            androidx.compose.material3.Button(onClick = onActionClick) {
+                Text(actionText)
             }
         }
     }
