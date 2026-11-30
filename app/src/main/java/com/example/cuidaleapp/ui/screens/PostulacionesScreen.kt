@@ -1,10 +1,13 @@
 package com.example.cuidaleapp.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Person
@@ -23,6 +26,8 @@ import coil3.compose.AsyncImage
 import com.example.cuidaleapp.R
 import com.example.cuidaleapp.models.PostulacionCuidado
 import com.example.cuidaleapp.ui.components.HardShadowPanel
+import com.example.cuidaleapp.ui.components.CuidaleStatusBadge
+import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 import com.example.cuidaleapp.viewmodel.SolicitudViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -39,6 +44,7 @@ fun PostulacionesScreen(
     val solicitud = misSolicitudes.find { it.id == solicitudId }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.postulaciones_title), fontWeight = FontWeight.Bold) },
@@ -50,13 +56,13 @@ fun PostulacionesScreen(
             )
         }
     ) { innerPadding ->
-        Column(modifier = Modifier.padding(innerPadding).padding(horizontal = 24.dp)) {
+        Column(modifier = Modifier.padding(innerPadding).padding(horizontal = 16.dp)) {
             if (list.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(stringResource(R.string.postulaciones_empty))
                 }
             } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(list) { p ->
                         PostulacionItem(
                             postulacion = p,
@@ -86,39 +92,53 @@ fun PostulacionItem(
         backgroundColor = MaterialTheme.colorScheme.surface,
         shadowColor = Color.Black.copy(alpha = 0.05f)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(modifier = Modifier.size(50.dp).clip(CircleShape).background(Color.Gray.copy(alpha = 0.1f))) {
+                Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).border(1.5.dp, CuidaleThemeExtras.brand, CircleShape)) {
                     if (postulacion.cuidadorFoto.isNotEmpty()) {
                         AsyncImage(model = postulacion.cuidadorFoto, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     } else {
-                        Icon(Icons.Default.Person, stringResource(R.string.postulaciones_avatar_cuidador), modifier = Modifier.align(Alignment.Center), tint = Color.Gray)
+                        Icon(Icons.Default.Person, stringResource(R.string.postulaciones_avatar_cuidador), modifier = Modifier.align(Alignment.Center), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Spacer(modifier = Modifier.width(12.dp))
-                Text(postulacion.cuidadorNombre, fontWeight = FontWeight.Bold)
+                Text(postulacion.cuidadorNombre, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (postulacion.estado == "pendiente") {
+                    CuidaleStatusBadge(
+                        stringResource(R.string.solicitudes_estado_pendiente),
+                        CuidaleThemeExtras.customColors.warning,
+                        CuidaleThemeExtras.customColors.warningContainer
+                    )
+                }
             }
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = onViewInfo,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
                 ) {
-                    Text(stringResource(R.string.postulaciones_ver_info), fontSize = 11.sp)
+                    Text(stringResource(R.string.solicitudes_ver_perfil), style = MaterialTheme.typography.labelLarge)
                 }
-                Button(
+                OutlinedButton(
                     onClick = onAccept,
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
                 ) {
-                    Text(stringResource(R.string.action_accept), fontSize = 11.sp)
+                    Text(stringResource(R.string.action_accept), style = MaterialTheme.typography.labelLarge)
                 }
                 OutlinedButton(
                     onClick = onReject,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                 ) {
-                    Text(stringResource(R.string.solicitudes_rechazar), fontSize = 11.sp)
+                    Text(stringResource(R.string.solicitudes_rechazar), style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
