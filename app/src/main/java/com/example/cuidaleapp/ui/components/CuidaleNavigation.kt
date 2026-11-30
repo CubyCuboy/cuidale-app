@@ -5,6 +5,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -27,6 +28,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -226,16 +228,18 @@ fun CuidaleDrawerContent(
         
         Spacer(modifier = Modifier.weight(1f))
         
-        HardShadowButton(
-            text = stringResource(R.string.nav_logout), 
-            containerColor = colors.error, 
-            contentColor = Color.White, 
-            shadowColor = colors.error.copy(alpha = 0.2f), 
-            isDark = customColors.isDark, 
-            onClick = onLogoutClick, 
-            icon = Icons.AutoMirrored.Filled.Logout
-        )
-        
+        OutlinedButton(
+            onClick = onLogoutClick,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+            shape = RoundedCornerShape(10.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, colors.error),
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.surface, contentColor = colors.error)
+        ) {
+            Icon(Icons.AutoMirrored.Filled.Logout, null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.nav_logout), style = MaterialTheme.typography.labelLarge)
+        }
+
         Spacer(modifier = Modifier.height(16.dp))
         
         Text(
@@ -306,123 +310,57 @@ fun CuidaleBottomBar(
     fotoUrl: String = "",
     onTabSelected: (String) -> Unit
 ) {
-    val customColors = CuidaleThemeExtras.customColors
-    val esBandeja = selectedTab == "notifications"
+    val colors = MaterialTheme.colorScheme
     Surface(
-        color = if (esBandeja) CuidaleThemeExtras.notificationBackground else customColors.panelBackground,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        color = colors.surface,
+        contentColor = colors.onSurface,
         tonalElevation = 0.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                if (!esBandeja) {
-                    shadowElevation = 15f
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-                    clip = true
-                }
-            }
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .height(80.dp)
-                .padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.SpaceAround, 
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            BottomNavItem(icon = Icons.Default.Notifications, isSelected = selectedTab == "notifications", badgeCount = pendingNotifs, onClick = { onTabSelected("notifications") })
-            BottomNavItem(icon = Icons.AutoMirrored.Filled.Assignment, isSelected = selectedTab == "requests", badgeCount = pendingRequests, onClick = { onTabSelected("requests") })
-            BottomNavItem(icon = Icons.Default.Home, isSelected = selectedTab == "home", onClick = { onTabSelected("home") })
-            BottomNavItem(icon = Icons.AutoMirrored.Filled.Chat, isSelected = selectedTab == "chats", badgeCount = unreadCount, onClick = { onTabSelected("chats") })
-            BottomNavItem(icon = Icons.Default.Person, isSelected = selectedTab == "profile", onClick = { onTabSelected("profile") })
+        Column {
+            HorizontalDivider(color = colors.outline)
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .heightIn(min = 56.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BottomNavItem(Icons.Default.Notifications, "Avisos", selectedTab == "notifications", pendingNotifs) { onTabSelected("notifications") }
+                BottomNavItem(Icons.AutoMirrored.Filled.Assignment, "Solicitudes", selectedTab == "requests", pendingRequests) { onTabSelected("requests") }
+                BottomNavItem(Icons.Default.Home, "Inicio", selectedTab == "home") { onTabSelected("home") }
+                BottomNavItem(Icons.AutoMirrored.Filled.Chat, "Mensajes", selectedTab == "chats", unreadCount) { onTabSelected("chats") }
+                BottomNavItem(Icons.Default.Person, "Perfil", selectedTab == "profile") { onTabSelected("profile") }
+            }
         }
     }
 }
 
 @Composable
-private fun BottomNavItem(
-    icon: ImageVector, 
-    isSelected: Boolean, 
-    onClick: () -> Unit, 
-    modifier: Modifier = Modifier,
-    isCenter: Boolean = false,
-    badgeCount: Int = 0
+private fun RowScope.BottomNavItem(
+    icon: ImageVector,
+    label: String,
+    isSelected: Boolean,
+    badgeCount: Int = 0,
+    onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val backgroundColor by animateColorAsState(
-        targetValue = when {
-            isCenter && isSelected -> colors.primary
-            isCenter -> colors.primary.copy(alpha = 0.9f)
-            isSelected -> colors.primary.copy(alpha = 0.25f)
-            else -> Color.Transparent
-        },
-        animationSpec = tween(400),
-        label = "tabBg"
-    )
-    val iconColor by animateColorAsState(
-        targetValue = when {
-            isCenter -> Color.White
-            isSelected -> colors.primary
-            else -> colors.onSurface.copy(alpha = 0.4f)
-        },
-        animationSpec = tween(400),
-        label = "tabIcon"
-    )
-    
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    
-    val scale by animateFloatAsState(
-        targetValue = when {
-            isPressed -> 0.9f
-            isSelected -> 1.25f
-            else -> 1.0f
-        },
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy), 
-        label = "tabScale"
-    )
-
-    Box(
-        modifier = modifier
-            .size(if (isCenter) 60.dp else 52.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(RoundedCornerShape(if (isCenter) 22.dp else 18.dp))
-            .background(backgroundColor)
-            .then(
-                if (isSelected && !isCenter) {
-                    Modifier.border(2.dp, colors.primary, RoundedCornerShape(18.dp))
-                } else Modifier
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            ), 
-        contentAlignment = Alignment.Center
+    val tint = if (isSelected) colors.primary else colors.onSurfaceVariant
+    Column(
+        modifier = Modifier.weight(1f).heightIn(min = 56.dp)
+            .selectable(isSelected, onClick = onClick, role = Role.Tab),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        BadgedBox(
-            badge = { 
-                if (badgeCount > 0) {
-                    Badge(
-                        containerColor = Color.Red, 
-                        contentColor = Color.White,
-                        modifier = Modifier.offset(x = 4.dp, y = (-4).dp)
-                    ) { 
-                        Text(if (badgeCount > 9) "+" else badgeCount.toString(), style = MaterialTheme.typography.labelSmall)
-                    }
+        Box(Modifier.width(32.dp).height(3.dp).background(if (isSelected) colors.primary else Color.Transparent))
+        Spacer(Modifier.height(5.dp))
+        BadgedBox(badge = {
+            if (badgeCount > 0) {
+                Badge(containerColor = colors.error, contentColor = colors.onError) {
+                    Text(if (badgeCount > 9) "+" else badgeCount.toString())
                 }
             }
-        ) {
-            Icon(
-                imageVector = icon, 
-                contentDescription = null, 
-                tint = iconColor, 
-                modifier = Modifier.size(if (isCenter) 30.dp else 24.dp)
-            )
+        }) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
         }
+        Text(label, color = tint, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
     }
 }
