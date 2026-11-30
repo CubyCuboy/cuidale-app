@@ -458,41 +458,18 @@ class MenuActivity : ComponentActivity() {
                                             },
                                         topBar = {
                                             val showMenuButton = currentScreen == Main || currentScreen == Chats ||
-                                                               currentScreen == Requests || currentScreen == Profile || currentScreen == Notifications
-
+                                                currentScreen == Requests || currentScreen == Notifications
                                             if (showMenuButton) {
                                                 Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
+                                                    modifier = Modifier.fillMaxWidth()
                                                         .background(MaterialTheme.colorScheme.surface)
-                                                        .padding(horizontal = 16.dp, vertical = 2.dp)
+                                                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                                                    contentAlignment = Alignment.CenterEnd
                                                 ) {
-                                                    Row(
-                                                        modifier = Modifier.align(Alignment.CenterEnd),
-                                                        verticalAlignment = Alignment.CenterVertically
+                                                    CuidaleCircularMenuButton(
+                                                        onClick = { scope.launch { drawerState.open() } }
                                                     ) {
-                                                        if (currentScreen == Main) {
-                                                            IconButton(
-                                                                onClick = { searchViewModel.refresh() },
-                                                                modifier = Modifier
-                                                                    .size(44.dp)
-                                                                    .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
-                                                            ) {
-                                                                Icon(
-                                                                    Icons.Default.Refresh,
-                                                                    "Recargar",
-                                                                    tint = MaterialTheme.colorScheme.primary,
-                                                                    modifier = Modifier.size(20.dp)
-                                                                )
-                                                            }
-                                                            Spacer(modifier = Modifier.width(12.dp))
-                                                        }
-
-                                                        CuidaleCircularMenuButton(
-                                                            onClick = { scope.launch { drawerState.open() } }
-                                                        ) {
-                                                            Icon(Icons.Default.Menu, "Abrir menú", tint = MaterialTheme.colorScheme.onPrimary)
-                                                        }
+                                                        Icon(Icons.Default.Menu, "Abrir menú", tint = MaterialTheme.colorScheme.onPrimary)
                                                     }
                                                 }
                                             }
