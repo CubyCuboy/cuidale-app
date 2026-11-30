@@ -111,8 +111,9 @@ fun MenuScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
                 .statusBarsPadding()
-                .padding(horizontal = 24.dp)
+                .padding(horizontal = 16.dp)
         ) {
 
             val listTitle = if (userData.rol == "cuidador") stringResource(R.string.menu_title_patients) else stringResource(R.string.menu_title_caregivers)
@@ -124,8 +125,8 @@ fun MenuScreen(
             ) {
                 Text(
                     text = listTitle,
-                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
             }
 
@@ -141,27 +142,27 @@ fun MenuScreen(
                             imageVector = Icons.Default.WifiOff,
                             contentDescription = null,
                             modifier = Modifier.size(80.dp),
-                            tint = Color.White.copy(alpha = 0.2f)
+                            tint = MaterialTheme.colorScheme.primary
                         )
                         Spacer(modifier = Modifier.height(24.dp))
                         Text(
                             text = stringResource(R.string.connectivity_offline),
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
+                            color = MaterialTheme.colorScheme.onBackground
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = stringResource(R.string.menu_connect_discover, listTitle.lowercase()),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.7f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(32.dp))
                         HardShadowButton(
                             text = stringResource(R.string.action_retry),
                             onClick = { searchViewModel.refresh() },
-                            containerColor = Color.White.copy(alpha = 0.1f),
-                            contentColor = Color.White,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
                             shadowColor = Color.Transparent
                         )
                     }
@@ -288,8 +289,8 @@ fun MenuScreen(
                                                             HardShadowButton(
                                                                 text = stringResource(R.string.menu_load_more, listTitle.uppercase()),
                                                                 onClick = { searchViewModel.loadMore() },
-                                                                containerColor = Color.White.copy(alpha = 0.15f),
-                                                                contentColor = Color.White,
+                                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                                contentColor = MaterialTheme.colorScheme.onPrimary,
                                                                 shadowColor = Color.Transparent,
                                                                 icon = Icons.Default.Add
                                                             )
@@ -308,19 +309,19 @@ fun MenuScreen(
                                                             Icon(
                                                                 Icons.Default.CheckCircle,
                                                                 null,
-                                                                tint = Color.White.copy(alpha = 0.3f),
+                                                                tint = MaterialTheme.colorScheme.primary,
                                                                 modifier = Modifier.size(40.dp)
                                                             )
                                                             Spacer(modifier = Modifier.height(16.dp))
                                                             Text(
                                                                 stringResource(R.string.menu_no_more, listTitle.lowercase()),
-                                                                color = Color.White.copy(alpha = 0.6f),
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                                 textAlign = TextAlign.Center,
                                                                 style = MaterialTheme.typography.bodyMedium
                                                             )
                                                             Text(
                                                                 stringResource(R.string.menu_try_other_config),
-                                                                color = Color.White.copy(alpha = 0.4f),
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                                 textAlign = TextAlign.Center,
                                                                 style = MaterialTheme.typography.bodySmall
                                                             )
@@ -374,7 +375,7 @@ fun MenuScreen(
                         CuidaleCircularMenuButton(
                             onClick = { scope.launch { listState.animateScrollToItem(0) } },
                             icon = {
-                                Icon(Icons.Default.KeyboardArrowUp, null, tint = Color.White)
+                                Icon(Icons.Default.KeyboardArrowUp, null, tint = MaterialTheme.colorScheme.onPrimary)
                             }
                         )
                     }
@@ -391,7 +392,7 @@ fun MenuScreen(
                                 Icon(
                                     imageVector = Icons.Default.Map,
                                     contentDescription = stringResource(R.string.cd_map_caregivers),
-                                    tint = Color.White
+                                    tint = MaterialTheme.colorScheme.onPrimary
                                 )
                             }
                         )
@@ -403,7 +404,7 @@ fun MenuScreen(
                             Icon(
                                 imageVector = Icons.Default.Search,
                                 contentDescription = stringResource(R.string.cd_filters),
-                                tint = Color.White
+                                tint = MaterialTheme.colorScheme.onPrimary
                             )
                         }
                     )
@@ -528,20 +529,20 @@ fun EmptySearchResults(
                 imageVector = Icons.Default.SearchOff,
                 contentDescription = null,
                 modifier = Modifier.size(80.dp),
-                tint = Color.White.copy(alpha = 0.2f)
+                tint = MaterialTheme.colorScheme.primary
             )
             Spacer(modifier = Modifier.height(24.dp))
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.7f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
             
@@ -550,8 +551,8 @@ fun EmptySearchResults(
                 HardShadowButton(
                     text = stringResource(R.string.menu_clear_filters),
                     onClick = onClearFilters,
-                    containerColor = Color.White.copy(alpha = 0.1f),
-                    contentColor = Color.White,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                     shadowColor = Color.Transparent
                 )
             }
@@ -567,7 +568,7 @@ fun FichaPlaceholder(
     val accentColor = if (rol == "cuidador") MaterialTheme.colorScheme.primary else CuidaleThemeExtras.customColors.successStrong
     
     HardShadowPanel(
-        backgroundColor = CuidaleThemeExtras.customColors.panelBackground,
+        backgroundColor = MaterialTheme.colorScheme.surface,
         shadowColor = Color.Black.copy(alpha = 0.15f),
         cornerRadius = 24.dp
     ) {
@@ -604,8 +605,8 @@ fun FichaPlaceholder(
             HardShadowButton(
                 text = stringResource(if (rol == "cuidador") R.string.menu_create_ficha_technical else R.string.menu_create_ficha_familiar),
                 onClick = onClick,
-                containerColor = accentColor,
-                contentColor = Color.White,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
                 shadowColor = accentColor.copy(alpha = 0.3f),
                 icon = Icons.Default.Add
             )
