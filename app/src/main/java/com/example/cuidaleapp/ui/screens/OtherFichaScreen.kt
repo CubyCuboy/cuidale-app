@@ -19,6 +19,7 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.example.cuidaleapp.ui.components.fadingEdge
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -261,13 +262,14 @@ fun OtherFichaScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
                         .verticalScroll(scrollState)
                 ) {
 
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(if (isOnline) accentColor else Color.Gray)
+                            .background(MaterialTheme.colorScheme.surface)
                             .statusBarsPadding()
                     ) {
                         Row(
@@ -278,29 +280,29 @@ fun OtherFichaScreen(
                         ) {
                             IconButton(
                                 onClick = onNavigateBack,
-                                modifier = Modifier.background(Color.Black.copy(alpha = 0.3f), CircleShape)
+                                modifier = Modifier
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back), tint = Color.White)
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back), tint = MaterialTheme.colorScheme.onSurface)
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(
                                     text = if (displayRole == "cuidador") stringResource(R.string.ficha_title_caregiver) else stringResource(R.string.ficha_title_patient),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Box(
                                         modifier = Modifier
                                             .size(8.dp)
                                             .clip(CircleShape)
-                                            .background(if (otherUserStatus == "en línea" && isOnline) Color(0xFF4CAF50) else Color.Gray)
+                                            .background(if (otherUserStatus == "en línea" && isOnline) customColors.success else MaterialTheme.colorScheme.onSurfaceVariant)
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
                                         text = (if (isOnline) otherUserStatus else stringResource(R.string.caregiver_profile_offline)).uppercase(),
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
-                                        color = Color.White.copy(alpha = 0.9f)
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -309,19 +311,15 @@ fun OtherFichaScreen(
 
                     Column(
                         modifier = Modifier
-                            .padding(horizontal = 16.dp)
-                            .padding(top = 16.dp),
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Surface(
-                            modifier = Modifier
-                                .size(110.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.25f))
-                                .padding(4.dp),
+                            modifier = Modifier.size(96.dp),
                             shape = CircleShape,
-                            color = Color.White,
-                            tonalElevation = 8.dp
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.5.dp, CuidaleThemeExtras.brand)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -372,7 +370,7 @@ fun OtherFichaScreen(
                         } else {
                             otherUserData?.let { user ->
                                 HardShadowPanel(
-                                    backgroundColor = customColors.panelBackground,
+                                    backgroundColor = MaterialTheme.colorScheme.surface,
                                     shadowColor = CuidaleThemeExtras.shadows.hardShadowPrimary.copy(alpha = 0.1f)
                                 ) {
                                     Column(modifier = Modifier.padding(16.dp)) {
@@ -428,29 +426,29 @@ fun OtherFichaScreen(
                                 .padding(vertical = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            HardShadowButton(
-                                text = if (isFavorito) stringResource(R.string.caregiver_profile_guardado) else stringResource(R.string.caregiver_profile_guardar),
-                                modifier = Modifier.weight(1f).height(56.dp),
-                                containerColor = if (!isOnline) Color.Gray else if (isFavorito) accentColor else Color.White,
-                                contentColor = if (isFavorito) Color.White else MaterialTheme.colorScheme.onSurface,
-                                shadowColor = (if (isOnline) accentColor else Color.Gray).copy(alpha = 0.3f),
-                                icon = if (isFavorito) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            OutlinedButton(
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                                 enabled = favoritosUiState !is FavoritosUiState.Loading && isOnline,
                                 onClick = {
                                     otherUserData?.let { favoritosViewModel.toggleFavorito(it.uid) }
                                 }
-                            )
+                            ) {
+                                Text(if (isFavorito) stringResource(R.string.caregiver_profile_guardado) else stringResource(R.string.caregiver_profile_guardar))
+                            }
 
-                            HardShadowButton(
-                                text = if (isNoDeseado) stringResource(R.string.caregiver_profile_mostrar) else stringResource(R.string.caregiver_profile_no_deseado),
-                                modifier = Modifier.weight(1f).height(56.dp),
-                                containerColor = if (!isOnline) Color.Gray else if (isNoDeseado) customColors.warning else Color.White,
-                                contentColor = if (isNoDeseado) Color.White else customColors.warning,
-                                shadowColor = (if (isNoDeseado) customColors.warning else Color.Gray).copy(alpha = 0.3f),
-                                icon = if (isNoDeseado) Icons.Default.Visibility else Icons.Default.Block,
+                            val unwantedColor = if (isNoDeseado) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                            OutlinedButton(
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, unwantedColor),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = unwantedColor),
                                 enabled = isOnline,
                                 onClick = { showUnwantedDialog = true }
-                            )
+                            ) {
+                                Text(if (isNoDeseado) stringResource(R.string.caregiver_profile_mostrar) else stringResource(R.string.caregiver_profile_no_deseado))
+                            }
                         }
 
                         if (myRole == "representante" && displayRole == "cuidador" && otherUserData != null) {
@@ -487,11 +485,15 @@ fun OtherFichaScreen(
                                 modifier = Modifier.fillMaxWidth().height(60.dp).padding(vertical = 8.dp),
                                 containerColor = when {
                                     !isOnline && vinculoExistente?.estado != "aceptado" -> Color.Gray
-                                    iHaveBlocked -> Color.Red
+                                    iHaveBlocked -> MaterialTheme.colorScheme.error
                                     isSolicitante && isPendiente -> Color.LightGray
-                                    else -> accentColor
+                                    else -> MaterialTheme.colorScheme.primary
                                 },
-                                contentColor = if (isSolicitante && isPendiente) Color.DarkGray else Color.White,
+                                contentColor = when {
+                                    isSolicitante && isPendiente -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    iHaveBlocked -> MaterialTheme.colorScheme.onError
+                                    else -> MaterialTheme.colorScheme.onPrimary
+                                },
                                 shadowColor = (if (iHaveBlocked) Color.Red else (if (isOnline) accentColor else Color.Gray)).copy(alpha = 0.4f),
                                 icon = if (iHaveBlocked) Icons.Default.LockOpen else Icons.AutoMirrored.Filled.Chat,
                                 enabled = vinculosUiState !is VinculosUiState.Loading && (isOnline || vinculoExistente?.estado == "aceptado"),
@@ -763,7 +765,7 @@ private fun CaregiverPublicProfile(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         HardShadowPanel(
-            backgroundColor = customColors.panelBackground,
+            backgroundColor = MaterialTheme.colorScheme.surface,
             shadowColor = shadows.hardShadowPrimary.copy(alpha = 0.12f),
             cornerRadius = 24.dp
         ) {
@@ -884,7 +886,7 @@ private fun CaregiverPublicProfile(
             )
         }
 
-        HardShadowPanel(backgroundColor = customColors.panelBackground, shadowColor = shadows.hardShadowPrimary.copy(alpha = 0.1f)) {
+        HardShadowPanel(backgroundColor = MaterialTheme.colorScheme.surface, shadowColor = shadows.hardShadowPrimary.copy(alpha = 0.1f)) {
             Column(Modifier.padding(16.dp)) {
                 SectionTitle(stringResource(R.string.caregiver_profile_contacto_titulo), accentColor)
                 Spacer(Modifier.height(10.dp))
@@ -899,7 +901,7 @@ private fun CaregiverPublicProfile(
         com.example.cuidaleapp.ui.components.ReferenciasLaboralesSection(referencias)
 
         if (tareasPlantilla.isNotEmpty()) {
-            HardShadowPanel(backgroundColor = customColors.panelBackground, shadowColor = shadows.hardShadowPrimary.copy(alpha = 0.1f)) {
+            HardShadowPanel(backgroundColor = MaterialTheme.colorScheme.surface, shadowColor = shadows.hardShadowPrimary.copy(alpha = 0.1f)) {
                 Column(Modifier.padding(16.dp)) {
                     SectionTitle(stringResource(R.string.caregiver_view_regimen_tareas), accentColor)
                     Spacer(Modifier.height(10.dp))
@@ -1098,7 +1100,7 @@ private fun SectionTitle(text: String, accent: Color) {
 @Composable
 private fun InfoSection(title: String, content: @Composable () -> Unit) {
     val customColors = CuidaleThemeExtras.customColors
-    HardShadowPanel(backgroundColor = customColors.panelBackground, shadowColor = CuidaleThemeExtras.shadows.hardShadowPrimary.copy(alpha = 0.1f)) {
+    HardShadowPanel(backgroundColor = MaterialTheme.colorScheme.surface, shadowColor = CuidaleThemeExtras.shadows.hardShadowPrimary.copy(alpha = 0.1f)) {
         Column(Modifier.padding(16.dp)) {
             SectionTitle(title, MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(10.dp))

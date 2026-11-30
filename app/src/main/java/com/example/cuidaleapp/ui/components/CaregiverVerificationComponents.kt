@@ -18,6 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.cuidaleapp.R
+import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 import com.example.cuidaleapp.models.*
 
 val CERTIFICADO_FORMATOS_VALIDOS = setOf("pdf", "doc", "docx", "png", "jpg", "jpeg")
@@ -73,29 +74,12 @@ fun calcularEdad(fechaNacimiento: String): String {
 @Composable
 fun VerificationBadge(verificacionOficial: String) {
     val verified = verificacionOficial.equals("verificado", ignoreCase = true)
-    Surface(
-        color = if (verified) Color(0xFFE8F5E9) else Color(0xFFFFF3E0),
-        shape = RoundedCornerShape(50)
-    ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                if (verified) Icons.Default.VerifiedUser else Icons.Default.Warning,
-                null,
-                tint = if (verified) Color(0xFF2E7D32) else Color(0xFFE65100),
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = if (verified) stringResource(R.string.caregiver_profile_verificado) else stringResource(R.string.caregiver_profile_sin_verificacion),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = if (verified) Color(0xFF2E7D32) else Color(0xFFE65100)
-            )
-        }
-    }
+    val colors = CuidaleThemeExtras.customColors
+    CuidaleStatusBadge(
+        text = stringResource(if (verified) R.string.caregiver_profile_verificado else R.string.caregiver_profile_sin_verificacion),
+        indicator = if (verified) colors.success else colors.warning,
+        container = if (verified) CuidaleThemeExtras.successContainer else colors.warningContainer
+    )
 }
 
 @Composable
