@@ -6,7 +6,6 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -29,9 +28,9 @@ fun HardShadowPanel(
     modifier: Modifier = Modifier,
     shadowColor: Color = CuidaleThemeExtras.shadows.hardShadowPrimary.copy(alpha = 0.2f),
     isError: Boolean = false,
-    cornerRadius: Dp = 16.dp,
+    cornerRadius: Dp = 14.dp,
     shadowOffset: Dp = 6.dp,
-    contentPadding: PaddingValues = PaddingValues(20.dp),
+    contentPadding: PaddingValues = PaddingValues(14.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -51,30 +50,18 @@ fun HardShadowPanel(
 
     val targetBgColor = if (isError) colors.errorContainer.copy(alpha = 0.98f) else backgroundColor
     val animatedBg by animateColorAsState(targetValue = targetBgColor, animationSpec = tween(500), label = "panelBg")
-    val targetShadowColor = if (isError) colors.error.copy(alpha = 0.3f) else shadowColor
-    val animatedShadow by animateColorAsState(targetValue = targetShadowColor, animationSpec = tween(500), label = "panelShadow")
-
     Box(
         modifier = modifier
             .offset { IntOffset(shakeOffset.value.roundToInt(), 0) }
-            .padding(bottom = shadowOffset, end = shadowOffset)
     ) {
-        Surface(
-            modifier = Modifier
-                .matchParentSize()
-                .offset(x = shadowOffset, y = shadowOffset),
-            shape = RoundedCornerShape(cornerRadius),
-            color = animatedShadow
-        ) {}
-
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(cornerRadius))
                 .background(animatedBg)
                 .border(
-                    width = if (isError) 2.dp else 0.dp,
-                    color = if (isError) colors.error.copy(alpha = 0.5f) else Color.Transparent,
+                    width = if (isError) 2.dp else 1.dp,
+                    color = if (isError) colors.error.copy(alpha = 0.5f) else colors.outline,
                     shape = RoundedCornerShape(cornerRadius)
                 )
                 .padding(contentPadding),

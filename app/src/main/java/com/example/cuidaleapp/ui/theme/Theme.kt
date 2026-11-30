@@ -27,13 +27,17 @@ private val LightColors = lightColorScheme(
     onPrimary = CuidaleOnPrimaryLight,
     secondary = CuidalePrimaryVariantLight,
     onSecondary = CuidaleOnPrimaryLight,
-    background = CuidaleSurfaceLight,
+    background = CuidaleBackgroundLight,
     onBackground = CuidaleOnSurfaceLight,
     surface = CuidaleSurfaceLight,
     onSurface = CuidaleOnSurfaceLight,
     surfaceVariant = CuidaleSurfaceSoftLight,
     onSurfaceVariant = CuidaleOnSurfaceSoftLight,
     outline = CuidaleBorderLight,
+    outlineVariant = CuidaleBorderLight,
+    surfaceContainer = CuidaleSurfaceSoftLight,
+    surfaceContainerLow = CuidaleSurfaceLight,
+    surfaceContainerHigh = CuidaleSurfaceSoftLight,
     error = CuidaleErrorLight,
     errorContainer = CuidaleErrorContainerLight,
     onErrorContainer = CuidaleOnSurfaceLight
@@ -137,17 +141,23 @@ object CuidaleThemeExtras {
     val customColors: CuidaleCustomColors
         @Composable get() = LocalCuidaleCustomColors.current
 
+    val brand: Color
+        @Composable get() = MaterialTheme.colorScheme.secondary
+
+    val successContainer: Color
+        @Composable get() = if (customColors.isDark) MaterialTheme.colorScheme.surfaceVariant else CuidaleSuccessContainerLight
+
     val notificationBackground: Color
-        @Composable get() = if (customColors.isDark) Color(0xFF10171F) else Color(0xFFF6F8FA)
+        @Composable get() = MaterialTheme.colorScheme.background
 
     val notificationSurface: Color
-        @Composable get() = if (customColors.isDark) Color(0xFF1A2530) else Color.White
+        @Composable get() = MaterialTheme.colorScheme.surface
 
     val notificationSecondaryText: Color
-        @Composable get() = if (customColors.isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF465364)
+        @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
 
     val notificationDestructiveText: Color
-        @Composable get() = if (customColors.isDark) MaterialTheme.colorScheme.error else Color(0xFFB32231)
+        @Composable get() = MaterialTheme.colorScheme.error
 }
 
 @Composable
@@ -176,11 +186,11 @@ fun CuidaleAppTheme(
         )
     }
 
-    val panelBackground = if (darkTheme) colorScheme.surfaceVariant else Color(0xFFE3F2FD)
+    val panelBackground = if (darkTheme) colorScheme.surfaceVariant else CuidaleSurfaceSoftLight
     val panelGradient = if (darkTheme) {
         Brush.verticalGradient(listOf(colorScheme.surfaceVariant, colorScheme.surface.copy(alpha = 0.95f)))
     } else {
-        Brush.verticalGradient(listOf(Color(0xFFBBDEFB), Color(0xFF90CAF9)))
+        Brush.verticalGradient(listOf(panelBackground, panelBackground))
     }
 
     val customColors = if (darkTheme) {
@@ -209,11 +219,11 @@ fun CuidaleAppTheme(
             warningContainer = CuidaleWarningContainerLight,
             success = CuidaleSuccessLight,
             successStrong = CuidaleSuccessStrongLight,
-            onGradient = Color(0xFF1A233A),
+            onGradient = CuidaleOnSurfaceLight,
             panelBackground = panelBackground,
             panelGradient = panelGradient,
-            avatarBackground = Color(0xFFBBDEFB),
-            inputBackground = Color(0xFFE3F2FD),
+            avatarBackground = CuidaleSurfaceSoftLight,
+            inputBackground = CuidaleSurfaceSoftLight,
             linkColor = CuidaleLinkLight,
             aqua = CuidaleAqua,
             lime = CuidaleLime,
