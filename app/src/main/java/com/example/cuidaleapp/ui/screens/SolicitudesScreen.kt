@@ -66,7 +66,7 @@ fun SolicitudesScreen(
     
     val pullToRefreshState = rememberPullToRefreshState()
 
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(modifier = Modifier.fillMaxSize().background(CuidaleThemeExtras.screenBackground).statusBarsPadding()) {
 
         PullToRefreshBox(
             state = pullToRefreshState,
@@ -74,7 +74,7 @@ fun SolicitudesScreen(
             onRefresh = { if (isOnline) viewModel.refreshData() },
             modifier = Modifier.weight(1f)
         ) {
-            Column(modifier = Modifier.fillMaxSize().background(CuidaleThemeExtras.screenBackground).padding(horizontal = 16.dp)) {
+            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                 Row(
                     Modifier.fillMaxWidth().padding(top = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -412,6 +412,19 @@ fun CuidadorRequestsContent(
 }
 
 @Composable
+private fun RequestCard(content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = CuidaleThemeExtras.requestSurface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, CuidaleThemeExtras.requestBorder)
+    ) {
+        Column(Modifier.padding(14.dp), content = content)
+    }
+}
+
+@Composable
 fun BaseSolicitudCard(
     title: String,
     subtitle: String,
@@ -422,10 +435,7 @@ fun BaseSolicitudCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val context = LocalContext.current
-    HardShadowPanel(
-        backgroundColor = MaterialTheme.colorScheme.surface,
-        shadowColor = Color.Black.copy(alpha = 0.1f)
-    ) {
+    RequestCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).border(1.5.dp, CuidaleThemeExtras.brand, CircleShape)) {
@@ -523,9 +533,9 @@ fun RowScope.ActionOutlinedButton(text: String, icon: ImageVector, color: Color,
 fun ApplicantMiniCard(applicant: PostulacionCuidado, isOnline: Boolean = true, onAccept: () -> Unit, onReject: () -> Unit, onViewProfile: () -> Unit) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.outlinedCardColors(containerColor = CuidaleThemeExtras.requestSurface),
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(1.dp, CuidaleThemeExtras.requestBorder)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -566,7 +576,7 @@ fun ApplicantMiniCard(applicant: PostulacionCuidado, isOnline: Boolean = true, o
 @Composable
 fun PostulacionStatusCard(solicitud: SolicitudCuidado, estado: String, representanteFoto: String = "", isOnline: Boolean = true, onCancel: () -> Unit, onViewDetails: () -> Unit) {
     val context = LocalContext.current
-    HardShadowPanel(backgroundColor = MaterialTheme.colorScheme.surface, shadowColor = Color.Black.copy(alpha = 0.05f)) {
+    RequestCard {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f))) {
