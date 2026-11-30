@@ -94,7 +94,7 @@ fun ChatsScreen(
         vinculosViewModel.loadVinculos()
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
 
 
 
@@ -103,15 +103,15 @@ fun ChatsScreen(
                 Column {
                     Text(
                         text = stringResource(R.string.chats_title),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Black,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = stringResource(R.string.chats_subtitle),
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF90E0EF)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             },
@@ -122,14 +122,13 @@ fun ChatsScreen(
             selectedTabIndex = selectedTab,
             containerColor = Color.Transparent,
             edgePadding = 16.dp,
-            divider = {},
+            divider = { HorizontalDivider(color = MaterialTheme.colorScheme.outline) },
             indicator = { tabPositions ->
                 Box(
                     Modifier
                         .tabIndicatorOffset(tabPositions[selectedTab])
                         .height(3.dp)
-                        .padding(horizontal = 24.dp)
-                        .background(Color.White, CircleShape)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape)
                 )
             }
         ) {
@@ -148,7 +147,7 @@ fun ChatsScreen(
                                 text = title, 
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Normal,
-                                color = if (selectedTab == index) Color.White else Color.White.copy(alpha = 0.7f)
+                                color = if (selectedTab == index) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             if (badgeCount > 0) {
                                 Spacer(Modifier.width(6.dp))
@@ -165,19 +164,11 @@ fun ChatsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp)
-                    .padding(end = 4.dp, bottom = 4.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .offset(x = 4.dp, y = 4.dp)
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(CuidaleThemeExtras.shadows.hardShadowPrimary.copy(alpha = 0.28f))
-                )
                 OutlinedTextField(
                     value = chatSearchQuery,
                     onValueChange = { chatSearchQuery = it },
-                    placeholder = { Text(stringResource(R.string.chats_search_placeholder), color = Color(0xFF546E7A)) },
+                    placeholder = { Text(stringResource(R.string.chats_search_placeholder), color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(28.dp),
                     leadingIcon = {
@@ -191,15 +182,15 @@ fun ChatsScreen(
                         }
                     },
                     colors = OutlinedTextFieldDefaults.colors(
-                        unfocusedContainerColor = Color.White.copy(alpha = 0.92f),
-                        focusedContainerColor = Color.White.copy(alpha = 0.96f),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                         cursorColor = MaterialTheme.colorScheme.primary,
-                        focusedTextColor = Color(0xFF0D1B2A),
-                        unfocusedTextColor = Color(0xFF0D1B2A),
-                        unfocusedBorderColor = Color(0xFF90E0EF),
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                         focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                        unfocusedPlaceholderColor = Color(0xFF546E7A),
-                        focusedPlaceholderColor = Color(0xFF546E7A)
+                        unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant
                     ),
                     singleLine = true
                 )
@@ -354,10 +345,9 @@ fun ChatCard(
     val customColors = CuidaleThemeExtras.customColors
     HardShadowPanel(
         modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        backgroundColor = if (isDark) (if (chat.unreadCount > 0) Color(0xFF2B2D31) else Color(0xFF1B263B))
-                else (if (chat.unreadCount > 0) Color(0xFFE3E5E8) else Color.White),
+        backgroundColor = if (chat.unreadCount > 0) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
         shadowColor = CuidaleThemeExtras.shadows.hardShadowPrimary.copy(alpha = 0.28f),
-        cornerRadius = 20.dp,
+        cornerRadius = 14.dp,
         shadowOffset = 4.dp,
         contentPadding = PaddingValues(0.dp)
     ) {
@@ -370,7 +360,7 @@ fun ChatCard(
             val statusColor = when {
                 isBlocked -> MaterialTheme.colorScheme.error
                 chat.unreadCount > 0 -> MaterialTheme.colorScheme.primary
-                isFavorite -> Color(0xFFF9A825)
+                isFavorite -> CuidaleThemeExtras.customColors.warning
                 else -> Color.Transparent
             }
             Box(
@@ -387,12 +377,12 @@ fun ChatCard(
                     shape = CircleShape,
                     color = when {
                         isBlocked -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
-                        isFavorite -> Color(0xFFF9A825).copy(alpha = 0.22f)
+                        isFavorite -> CuidaleThemeExtras.customColors.warning.copy(alpha = 0.22f)
                         chat.unreadCount > 0 -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                        else -> if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFECEFF1)
+                        else -> if (isDark) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant
                     },
                     border = if (isFavorite && !isBlocked) {
-                        BorderStroke(2.dp, Brush.linearGradient(listOf(Color(0xFFF9A825), Color(0xFFE53935))))
+                        BorderStroke(2.dp, Brush.linearGradient(listOf(CuidaleThemeExtras.customColors.warning, MaterialTheme.colorScheme.error)))
                     } else null
                 ) {
                     if (chat.otherUser.fotoUrl.isNotBlank() && chat.otherUser.fotoUrl != "n/a") {
@@ -414,19 +404,19 @@ fun ChatCard(
                             modifier = Modifier.align(Alignment.Center),
                             tint = when {
                                 isBlocked -> MaterialTheme.colorScheme.error
-                                isFavorite -> Color(0xFFB8860B)
-                                else -> if (isDark) Color.White.copy(alpha = 0.7f) else Color(0xFF546E7A)
+                                isFavorite -> CuidaleThemeExtras.customColors.favorite
+                                else -> if (isDark) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant
                             }
                         )
                     }
                 }
                 if (isFavorite && !isBlocked) {
                     Icon(
-                        Icons.Default.Favorite, null, tint = Color(0xFFE53935),
+                        Icons.Default.Favorite, null, tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier
                             .size(18.dp)
                             .align(Alignment.BottomEnd)
-                            .background(if (isDark) Color(0xFF1B263B) else Color.White, CircleShape)
+                            .background(MaterialTheme.colorScheme.surface, CircleShape)
                             .padding(2.dp)
                     )
                 }
@@ -448,7 +438,7 @@ fun ChatCard(
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = if (isDark) Color.White else Color.Black
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     if (chat.lastMessage != null && !isBlocked) {
                         Text(
@@ -505,7 +495,7 @@ fun ChatCard(
                     Text(
                         text = lastMsgText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (chat.unreadCount > 0 && !isBlocked) (if (isDark) Color.White else Color.Black) else textColor,
+                        color = if (chat.unreadCount > 0 && !isBlocked) (MaterialTheme.colorScheme.onSurface) else textColor,
                         maxLines = 1,
                         modifier = Modifier.weight(1f),
                         fontWeight = if (chat.unreadCount > 0 && !isBlocked) FontWeight.Bold else FontWeight.Normal
@@ -572,15 +562,15 @@ fun RequestListSection(
 fun ChatCardLikeRequest(user: UserData?, isDark: Boolean, onAccept: () -> Unit, onDecline: () -> Unit, context: android.content.Context) {
     val customColors = CuidaleThemeExtras.customColors
     HardShadowPanel(
-        backgroundColor = if (isDark) Color(0xFF1B263B) else Color.White,
+        backgroundColor = MaterialTheme.colorScheme.surface,
         shadowColor = CuidaleThemeExtras.shadows.hardShadowPrimary.copy(alpha = 0.28f),
-        cornerRadius = 20.dp,
+        cornerRadius = 14.dp,
         shadowOffset = 4.dp,
         contentPadding = PaddingValues(0.dp)
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(modifier = Modifier.size(48.dp)) {
-                Surface(modifier = Modifier.fillMaxSize(), shape = CircleShape, color = Color.White.copy(alpha = 0.2f)) {
+                Surface(modifier = Modifier.fillMaxSize(), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
                     if (user?.fotoUrl?.isNotEmpty() == true) {
                         AsyncImage(
                             model = ImageRequest.Builder(context)
@@ -594,7 +584,7 @@ fun ChatCardLikeRequest(user: UserData?, isDark: Boolean, onAccept: () -> Unit, 
                             placeholder = androidx.compose.ui.graphics.painter.ColorPainter(customColors.avatarBackground)
                         )
                     } else {
-                        Icon(Icons.Default.Person, null, modifier = Modifier.align(Alignment.Center), tint = Color.White)
+                        Icon(Icons.Default.Person, null, modifier = Modifier.align(Alignment.Center), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -608,7 +598,7 @@ fun ChatCardLikeRequest(user: UserData?, isDark: Boolean, onAccept: () -> Unit, 
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fadingEdge(Brush.horizontalGradient(0.85f to Color.Black, 1f to Color.Transparent))
                 )
-                Text(stringResource(R.string.chats_wants_connect), style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                Text(stringResource(R.string.chats_wants_connect), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.width(6.dp))
             FilledIconButton(
@@ -645,9 +635,9 @@ fun BlockedListSection(bloqueados: List<String>, managedUsers: List<UserData>, i
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(users) { user ->
                 HardShadowPanel(
-                    backgroundColor = if (isDark) Color(0xFF1B263B) else Color.White,
+                    backgroundColor = MaterialTheme.colorScheme.surface,
                     shadowColor = CuidaleThemeExtras.shadows.hardShadowPrimary.copy(alpha = 0.28f),
-                    cornerRadius = 20.dp,
+                    cornerRadius = 14.dp,
                     shadowOffset = 4.dp,
                     contentPadding = PaddingValues(0.dp)
                 ) {
@@ -716,22 +706,15 @@ fun EmptyState(text: String, icon: androidx.compose.ui.graphics.vector.ImageVect
                 modifier = Modifier
                     .size(96.dp)
                     .clip(CircleShape)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color(0xFF48CAE4).copy(alpha = 0.30f),
-                                Color(0xFF0077B6).copy(alpha = 0.10f)
-                            )
-                        )
-                    ),
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, null, modifier = Modifier.size(48.dp), tint = Color.White)
+                Icon(icon, null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
             }
             Spacer(Modifier.height(20.dp))
             Text(
                 text,
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onBackground,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
