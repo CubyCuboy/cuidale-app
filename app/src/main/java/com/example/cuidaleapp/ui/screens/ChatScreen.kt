@@ -684,7 +684,7 @@ fun ChatScreen(
 
         Surface(
             shadowElevation = 4.dp,
-            color = if (isDark) Color(0xFF1B263B) else Color.White
+            color = MaterialTheme.colorScheme.surface
         ) {
             Box(modifier = Modifier.statusBarsPadding()) {
                 TopAppBar(
@@ -753,8 +753,8 @@ fun ChatScreen(
                                     val statusDotColor = when {
                                         !isOnline -> Color.Gray
                                         isBlocked -> Color.Red
-                                        otherStatus == "en línea" -> Color(0xFF4CAF50)
-                                        otherStatus == "inactivo" -> Color(0xFFF1C40F)
+                                        otherStatus == "en línea" -> CuidaleThemeExtras.customColors.success
+                                        otherStatus == "inactivo" -> CuidaleThemeExtras.customColors.warning
                                         else -> Color.Gray
                                     }
                                     Box(
@@ -763,7 +763,7 @@ fun ChatScreen(
                                             .clip(CircleShape)
                                             .background(statusDotColor)
                                             .align(Alignment.BottomEnd)
-                                            .border(2.dp, if (isDark) Color(0xFF1B263B) else Color.White, CircleShape)
+                                            .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -779,14 +779,14 @@ fun ChatScreen(
                                         )
                                         if (isFavorite) {
                                             Spacer(Modifier.width(4.dp))
-                                            Icon(Icons.Default.Favorite, null, tint = Color(0xFFE53935), modifier = Modifier.size(14.dp))
+                                            Icon(Icons.Default.Favorite, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
                                         }
                                     }
                                     val statusTextColor = when {
                                         !isOnline -> Color.Gray
                                         isBlocked -> Color.Red
-                                        otherStatus == "en línea" -> Color(0xFF4CAF50)
-                                        otherStatus == "inactivo" -> Color(0xFFF1C40F)
+                                        otherStatus == "en línea" -> CuidaleThemeExtras.customColors.success
+                                        otherStatus == "inactivo" -> CuidaleThemeExtras.customColors.warning
                                         else -> Color.Gray
                                     }
                                     Text(
@@ -864,8 +864,8 @@ fun ChatScreen(
                             IconButton(onClick = { showTopMenu = true }) { Icon(Icons.Default.MoreVert, null) }
                             DropdownMenu(expanded = showTopMenu, onDismissRequest = { showTopMenu = false }) {
                                 DropdownMenuItem(text = { Text(stringResource(R.string.chat_menu_view_profile)) }, onClick = { showTopMenu = false; onViewOtherProfile(otherUser.uid) }, leadingIcon = { Icon(Icons.Default.Person, null) })
-                                DropdownMenuItem(text = { Text(if (isFavorite) stringResource(R.string.chat_menu_remove_fav) else stringResource(R.string.chat_menu_add_fav)) }, onClick = { showTopMenu = false; favoritosViewModel?.toggleFavorito(otherUser.uid) }, enabled = isOnline, leadingIcon = { Icon(if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (isFavorite) Color(0xFFE53935) else Color.Gray) })
-                                DropdownMenuItem(text = { Text(if (iHaveBlocked) stringResource(R.string.chat_unblock) else stringResource(R.string.chat_block), color = if (iHaveBlocked) Color.Unspecified else Color.Red) }, onClick = { showTopMenu = false; favoritosViewModel?.toggleBloqueo(otherUser.uid) }, enabled = isOnline, leadingIcon = { Icon(if (iHaveBlocked) Icons.Default.CheckCircle else Icons.Default.Block, null, tint = if (iHaveBlocked) Color(0xFF4CAF50) else Color.Red) })
+                                DropdownMenuItem(text = { Text(if (isFavorite) stringResource(R.string.chat_menu_remove_fav) else stringResource(R.string.chat_menu_add_fav)) }, onClick = { showTopMenu = false; favoritosViewModel?.toggleFavorito(otherUser.uid) }, enabled = isOnline, leadingIcon = { Icon(if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (isFavorite) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) })
+                                DropdownMenuItem(text = { Text(if (iHaveBlocked) stringResource(R.string.chat_unblock) else stringResource(R.string.chat_block), color = if (iHaveBlocked) Color.Unspecified else MaterialTheme.colorScheme.error) }, onClick = { showTopMenu = false; favoritosViewModel?.toggleBloqueo(otherUser.uid) }, enabled = isOnline, leadingIcon = { Icon(if (iHaveBlocked) Icons.Default.CheckCircle else Icons.Default.Block, null, tint = if (iHaveBlocked) CuidaleThemeExtras.customColors.success else MaterialTheme.colorScheme.error) })
                                 DropdownMenuItem(text = { Text(if (iHaveUnwanted) stringResource(R.string.chat_menu_show_in_search) else stringResource(R.string.chat_menu_hide_from_search)) }, onClick = { showTopMenu = false; favoritosViewModel?.toggleNoDeseado(otherUser.uid) }, enabled = isOnline, leadingIcon = { Icon(if (iHaveUnwanted) Icons.Default.Visibility else Icons.Default.VisibilityOff, null) })
                             }
                         }
@@ -878,7 +878,7 @@ fun ChatScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(if (isDark) Color(0xFF0D1B2A) else Color(0xFFF1F4F9))
+                    .background(MaterialTheme.colorScheme.background)
             ) {
                 if (!isSearchActive && pinnedMessages.isNotEmpty()) {
                     Surface(
@@ -897,7 +897,7 @@ fun ChatScreen(
 
                 if (isSearchActive) {
                     Surface(
-                        color = if (isDark) Color(0xFF141F2E) else Color(0xFFE8EDF4),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -1147,7 +1147,7 @@ fun ChatScreen(
                 if (!isSearchActive) {
                 Surface(
                     tonalElevation = 8.dp,
-                    color = if (isDark) Color(0xFF1B263B) else Color.White,
+                    color = MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(24.dp, 24.dp, 0.dp, 0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1158,7 +1158,7 @@ fun ChatScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(if (isDark) Color(0xFF2B2D31) else Color(0xFFF2F3F5))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .padding(top = 20.dp, bottom = 40.dp, start = 20.dp, end = 20.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1185,7 +1185,7 @@ fun ChatScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(if (isDark) Color(0xFF2B2D31) else Color(0xFFF2F3F5))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .padding(20.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1202,7 +1202,7 @@ fun ChatScreen(
                                           else stringResource(R.string.chat_blocked_cannot_send),
                                     style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = if (isDark) Color.White else Color.Black
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 Text(
@@ -1218,7 +1218,7 @@ fun ChatScreen(
                                     Spacer(Modifier.height(16.dp))
                                     Button(
                                         onClick = { favoritosViewModel?.toggleBloqueo(otherUser.uid) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5865F2)),
+                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                                         shape = RoundedCornerShape(4.dp)
                                     ) {
                                         Text(stringResource(R.string.chat_unblock))
@@ -1285,7 +1285,7 @@ fun ChatScreen(
                                 exit = shrinkVertically() + fadeOut()
                             ) {
                                 Surface(
-                                    color = if (isDark) Color(0xFF1B263B) else Color.White,
+                                    color = MaterialTheme.colorScheme.surface,
                                     shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
                                 ) {
@@ -1333,7 +1333,7 @@ fun ChatScreen(
                                 exit = shrinkVertically() + fadeOut()
                             ) {
                                 Surface(
-                                    color = if (isDark) Color(0xFF1B263B) else Color.White,
+                                    color = MaterialTheme.colorScheme.surface,
                                     shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
                                 ) {
@@ -1424,11 +1424,13 @@ fun ChatScreen(
                                     value = inputText,
                                     onValueChange = { inputText = it; viewModel.setTyping(chatId, it.isNotEmpty()) },
                                     placeholder = { Text(if (messageToEdit != null) stringResource(R.string.chat_editing) else stringResource(R.string.chat_input_placeholder)) },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+                                    shape = CircleShape,
                                     maxLines = 4,
                                     colors = TextFieldDefaults.colors(
-                                        unfocusedContainerColor = Color.Transparent,
-                                        focusedContainerColor = Color.Transparent,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                                         focusedIndicatorColor = Color.Transparent,
                                         unfocusedIndicatorColor = Color.Transparent
                                     ),
@@ -1463,10 +1465,10 @@ fun ChatScreen(
                                             inputText = ""
                                         }
                                     },
-                                    modifier = Modifier.size(48.dp),
+                                    modifier = Modifier.size(44.dp),
                                     shape = CircleShape,
                                     containerColor = primaryColor,
-                                    contentColor = Color.White,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
                                     elevation = FloatingActionButtonDefaults.elevation(0.dp)
                                 ) {
                                     Icon(if (messageToEdit != null) Icons.Default.Check else Icons.AutoMirrored.Filled.Send, null, modifier = Modifier.size(20.dp))
@@ -1524,7 +1526,7 @@ fun ChatScreen(
                         pendingReturnToSearch = false
                         scope.launch { listState.animateScrollToItem(0) }
                     },
-                    color = if (hasNewMessageBelow) MaterialTheme.colorScheme.secondary else primaryColor,
+                    color = primaryColor,
                     shape = CircleShape,
                     shadowElevation = 6.dp,
                     modifier = Modifier.padding(horizontal = 16.dp)
@@ -1555,7 +1557,7 @@ fun ChatScreen(
     if (showDeleteConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirmDialog = false },
-            containerColor = if (isDark) Color(0xFF1B263B) else Color.White,
+            containerColor = MaterialTheme.colorScheme.surface,
             title = {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1617,7 +1619,7 @@ fun ChatScreen(
         val allPinned = selectedMessages.all { it.pinned }
         AlertDialog(
             onDismissRequest = { showPinConfirmDialog = false },
-            containerColor = if (isDark) Color(0xFF1B263B) else Color.White,
+            containerColor = MaterialTheme.colorScheme.surface,
             title = {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1741,7 +1743,7 @@ fun ChatScreen(
                             TaskShareSection(
                                 title = stringResource(R.string.chat_task_completed),
                                 tasks = completadas,
-                                color = Color(0xFF4CAF50),
+                                color = CuidaleThemeExtras.customColors.success,
                                 onTaskClick = { reg: com.example.cuidaleapp.models.RegistroTarea ->
                                     viewModel.sendMessage(chatId, context.getString(R.string.chat_task_share_completed, reg.titulo, reg.horarioPrevisto), type = "tarea_compartida", metadata = mapOf("tareaId" to reg.id, "solicitudId" to reg.solicitudId))
                                     showShareTasks = false
@@ -1905,7 +1907,7 @@ fun ChatScreen(
     if (showMediaWarning) {
         AlertDialog(
             onDismissRequest = { showMediaWarning = false; pendingMediaAction = null },
-            containerColor = if (isDark) Color(0xFF1B263B) else Color.White,
+            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(stringResource(R.string.chat_media_warning_title), fontWeight = FontWeight.Bold) },
             text = {
                 Text(
@@ -2238,13 +2240,13 @@ fun ChatBubble(
         animationSpec = androidx.compose.animation.core.tween(250),
         label = "bubbleScale"
     )
-    val highlightColor = if (isDark) Color(0xFFF1C40F).copy(alpha = 0.3f) else Color(0xFFF1C40F).copy(alpha = 0.15f)
+    val highlightColor = CuidaleThemeExtras.customColors.warningContainer
     
     val bubbleColor = when {
-        isSelected -> if (isDark) Color(0xFF32353B) else Color(0xFFD3E3FD)
-        msg.deleted -> Color(0xFFD32F2F)
+        isSelected -> MaterialTheme.colorScheme.surfaceVariant
+        msg.deleted -> MaterialTheme.colorScheme.error
         isMe -> MaterialTheme.colorScheme.primary 
-        else -> if (isDark) Color(0xFF1B263B) else Color.White
+        else -> MaterialTheme.colorScheme.surface
     }
     
     val finalBubbleColor by androidx.compose.animation.animateColorAsState(
@@ -2256,7 +2258,12 @@ fun ChatBubble(
         label = "highlightAnimation"
     )
     
-    val textColor = if (isMe || msg.deleted) Color.White else (if (isDark) Color.White else Color.Black)
+    val textColor = when {
+        isSelected || isHighlighted -> MaterialTheme.colorScheme.onSurface
+        msg.deleted -> MaterialTheme.colorScheme.onError
+        isMe -> MaterialTheme.colorScheme.onPrimary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
     
     Box(
         modifier = Modifier
@@ -2296,8 +2303,7 @@ fun ChatBubble(
                     bottomStart = if (hasMedia) 12.dp else (if (isMe) 16.dp else 4.dp),
                     bottomEnd = if (hasMedia) 12.dp else (if (isMe) 4.dp else 16.dp)
                 ),
-                tonalElevation = if (hasMedia) 0.dp else (if (isMe) 2.dp else 1.dp),
-                shadowElevation = if (isSelected) 4.dp else 0.dp
+                border = if (!isMe && !msg.deleted) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null
             ) {
                 Column(
                     modifier = Modifier
@@ -2315,9 +2321,9 @@ fun ChatBubble(
                     
                     if (msg.deleted) {
                          Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Block, null, modifier = Modifier.size(14.dp), tint = Color.White.copy(alpha = 0.7f))
+                            Icon(Icons.Default.Block, null, modifier = Modifier.size(14.dp), tint = textColor)
                             Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.chat_message_deleted), style = MaterialTheme.typography.bodyMedium.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic), color = Color.White.copy(alpha = 0.9f))
+                            Text(stringResource(R.string.chat_message_deleted), style = MaterialTheme.typography.bodyMedium.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic), color = textColor)
                         }
                     } else {
                         if (msg.imageUrl != null) {
@@ -2413,7 +2419,7 @@ fun ChatBubble(
                 } else if (isMe) {
                     Spacer(Modifier.width(4.dp))
                     val isRead = msg.readBy.size > 1
-                    Icon(imageVector = if (isRead) Icons.Default.Visibility else Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(12.dp), tint = if (isRead) Color(0xFF00B4D8) else Color.Gray)
+                    Icon(imageVector = if (isRead) Icons.Default.Visibility else Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(12.dp), tint = if (isRead) CuidaleThemeExtras.brand else Color.Gray)
                 }
             }
         }
@@ -2998,7 +3004,7 @@ private fun SearchResultsList(
             val videoUrl = msg.videoUrl ?: batchVideo
             val imageUrl = msg.imageUrl ?: batchImage
             val isVideo = videoUrl != null
-            val containerColor = if (isDark) Color(0xFF1B263B) else Color.White
+            val containerColor = MaterialTheme.colorScheme.surface
             Surface(
                 onClick = {
                     when {
@@ -3074,7 +3080,7 @@ private fun SearchResultsList(
                         Text(
                             text = snippet,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (isDark) Color.White else Color.Black,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -3161,13 +3167,13 @@ fun PriceNegotiationBubble(
     val acuerdoOk = estadoAcuerdo == "acordado"
 
     Surface(
-        color = if (acuerdoOk) Color(0xFF4CAF50).copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.05f),
+        color = if (acuerdoOk) CuidaleThemeExtras.customColors.success.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.05f),
         shape = RoundedCornerShape(8.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.AttachMoney, null, tint = if (acuerdoOk) Color(0xFF4CAF50) else MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.AttachMoney, null, tint = if (acuerdoOk) CuidaleThemeExtras.customColors.success else MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = stringResource(R.string.chat_negotiation_title),
@@ -3244,7 +3250,7 @@ fun PriceNegotiationBubble(
 
 @Composable
 fun TaskSharedBubble(text: String, isMe: Boolean) {
-    val accentColor = if (isMe) Color.White else MaterialTheme.colorScheme.primary
+    val accentColor = if (isMe) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
     val isDark = CuidaleThemeExtras.customColors.isDark
     
     Surface(
@@ -3277,7 +3283,7 @@ fun TaskSharedBubble(text: String, isMe: Boolean) {
                 text = text,
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Medium,
-                color = if (isMe) Color.White else (if (isDark) Color.LightGray else Color.DarkGray)
+                color = if (isMe) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -3300,9 +3306,18 @@ fun FileBubble(fileName: String, fileUrl: String) {
 
 @Composable
 fun SystemMessage(text: String) {
-    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-        Surface(color = Color.Gray.copy(alpha = 0.1f), shape = CircleShape) {
-            Text(text, modifier = Modifier.padding(12.dp, 4.dp), style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+    Box(Modifier.fillMaxWidth().padding(vertical = 3.dp), contentAlignment = Alignment.Center) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Text(
+                text,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
