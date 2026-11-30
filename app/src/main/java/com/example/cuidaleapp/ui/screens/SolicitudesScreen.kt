@@ -52,7 +52,8 @@ fun SolicitudesScreen(
     onViewPatientDetails: (String) -> Unit,
     onViewCaregiverProfile: (String) -> Unit,
     onViewTasks: (SolicitudCuidado) -> Unit,
-    onNavigateToHistory: () -> Unit
+    onNavigateToHistory: () -> Unit,
+    onNavigateToHorarios: (SolicitudCuidado) -> Unit
 ) {
     val isOnline by ConnectivityObserver.isOnline.collectAsState()
     val misSolicitudes by viewModel.misSolicitudes.collectAsState()
@@ -73,7 +74,7 @@ fun SolicitudesScreen(
             onRefresh = { if (isOnline) viewModel.refreshData() },
             modifier = Modifier.weight(1f)
         ) {
-            Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(horizontal = 16.dp)) {
+            Column(modifier = Modifier.fillMaxSize().background(CuidaleThemeExtras.screenBackground).padding(horizontal = 16.dp)) {
                 Row(
                     Modifier.fillMaxWidth().padding(top = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -124,7 +125,8 @@ fun SolicitudesScreen(
                         onReject = { if (isOnline) viewModel.rechazarPostulacion(it) },
                         onViewCaregiverProfile = onViewCaregiverProfile,
                         onViewPatientDetails = onViewPatientDetails,
-                        onViewTasks = onViewTasks
+                        onViewTasks = onViewTasks,
+                        onNavigateToHorarios = onNavigateToHorarios
                     )
                 } else {
                     CuidadorRequestsContent(
@@ -136,7 +138,8 @@ fun SolicitudesScreen(
                         onViewDetails = onViewPatientDetails,
                         onViewTasks = onViewTasks,
                         onFinalizarYCobrar = onViewTasks,
-                        onCancelPostulacion = { if (isOnline) viewModel.eliminarPostulacionPorId(it) }
+                        onCancelPostulacion = { if (isOnline) viewModel.eliminarPostulacionPorId(it) },
+                        onNavigateToHorarios = onNavigateToHorarios
                     )
                 }
             }
@@ -171,11 +174,12 @@ fun RepresentanteRequestsContent(
     onReject: (PostulacionCuidado) -> Unit,
     onViewCaregiverProfile: (String) -> Unit,
     onViewPatientDetails: (String) -> Unit,
-    onViewTasks: (SolicitudCuidado) -> Unit
+    onViewTasks: (SolicitudCuidado) -> Unit,
+    onNavigateToHorarios: (SolicitudCuidado) -> Unit
 ) {
     RepresentanteRequestsLayout(
         solicitudes, postulacionesMap, isOnline, onCreateRequest, onEdit, onDelete,
-        onAccept, onReject, onViewCaregiverProfile, onViewPatientDetails, onViewTasks
+        onAccept, onReject, onViewCaregiverProfile, onViewPatientDetails, onViewTasks, onNavigateToHorarios
     )
 }
 
@@ -191,7 +195,8 @@ private fun RepresentanteRequestsLayout(
     onReject: (PostulacionCuidado) -> Unit,
     onViewCaregiverProfile: (String) -> Unit,
     onViewPatientDetails: (String) -> Unit,
-    onViewTasks: (SolicitudCuidado) -> Unit
+    onViewTasks: (SolicitudCuidado) -> Unit,
+    onNavigateToHorarios: (SolicitudCuidado) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (onCreateRequest != null) CreateRequestButton(isOnline, onCreateRequest)
@@ -230,6 +235,9 @@ private fun RepresentanteRequestsLayout(
                                     CompactRequestAction(stringResource(R.string.solicitudes_tareas), Modifier.weight(1f), true, isOnline && acuerdoOk) { onViewTasks(sol) }
                                     CompactRequestAction(stringResource(R.string.solicitudes_detalles), Modifier.weight(1f)) { onViewPatientDetails(sol.pacienteFichaId) }
                                     CompactRequestAction(stringResource(R.string.solicitudes_editar), Modifier.weight(1f), enabled = isOnline) { onEdit(sol.id) }
+                                }
+                                CompactRequestAction("Horarios y turnos", Modifier.fillMaxWidth()) {
+                                    onNavigateToHorarios(sol)
                                 }
                                 if (!acuerdoOk) {
                                     Text(
@@ -271,7 +279,8 @@ fun CuidadorRequestsContent(
     onViewDetails: (String) -> Unit,
     onViewTasks: (SolicitudCuidado) -> Unit,
     onFinalizarYCobrar: (SolicitudCuidado) -> Unit,
-    onCancelPostulacion: (String) -> Unit
+    onCancelPostulacion: (String) -> Unit,
+    onNavigateToHorarios: (SolicitudCuidado) -> Unit
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 100.dp)) {
         if (solicitudesAceptadas.isNotEmpty()) {
@@ -299,9 +308,12 @@ fun CuidadorRequestsContent(
                             )
                         }
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionButton(text = stringResource(R.string.solicitudes_tareas), icon = Icons.Default.ListAlt, color = MaterialTheme.colorScheme.primary, enabled = isOnline && acuerdoOk) { onViewTasks(sol) }
-                        ActionButton(text = stringResource(R.string.solicitudes_detalles), icon = Icons.Default.Info, color = MaterialTheme.colorScheme.primary) { onViewDetails(sol.pacienteFichaId) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CompactRequestAction(stringResource(R.string.solicitudes_tareas), Modifier.weight(1f), true, isOnline && acuerdoOk) { onViewTasks(sol) }
+                        CompactRequestAction(stringResource(R.string.solicitudes_detalles), Modifier.weight(1f)) { onViewDetails(sol.pacienteFichaId) }
+                    }
+                    CompactRequestAction("Horarios y turnos", Modifier.fillMaxWidth()) {
+                        onNavigateToHorarios(sol)
                     }
                     if (!acuerdoOk) {
                         Text(

@@ -576,7 +576,7 @@ private fun CuidalePacienteCard(
     }
 
     HardShadowPanel(
-        backgroundColor = colors.surface,
+        backgroundColor = customColors.panelBackground,
         shadowColor = shadows.hardShadowPrimary.copy(alpha = 0.3f),
         contentPadding = PaddingValues(0.dp),
         modifier = modifier
@@ -593,18 +593,140 @@ private fun CuidalePacienteCard(
             if (isExpanded) {
                 // ===== EXPANDED: full big card =====
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Box(Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(190.dp)
+                    ) {
                         Row(
-                            Modifier.fillMaxWidth().padding(14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally)
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(colors.primaryContainer, colors.surfaceVariant.copy(alpha = 0.6f))
+                                    )
+                                )
                         ) {
-                            FamilyPhotoThumbnail(representanteFotoUrl, stringResource(R.string.historial_representante))
-                            FamilyPhotoThumbnail(fotoUrl, stringResource(R.string.historial_paciente))
+                            // Mitad izquierda: foto del representante
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(colors.primaryContainer, colors.surfaceVariant.copy(alpha = 0.6f))
+                                        )
+                                    )
+                            ) {
+                                if (representanteFotoUrl.isNotEmpty() && !representanteFotoUrl.startsWith("res:")) {
+                                    SubcomposeAsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(representanteFotoUrl)
+                                            .crossfade(true)
+                                            .diskCachePolicy(CachePolicy.ENABLED)
+                                            .memoryCachePolicy(CachePolicy.ENABLED)
+                                            .build(),
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop,
+                                        loading = {
+                                            Box(Modifier.fillMaxSize().background(shimmerBrush()), contentAlignment = Alignment.Center) {
+                                                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                            }
+                                        }
+                                    )
+                                } else {
+                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Person,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(64.dp),
+                                            tint = colors.onSurfaceVariant.copy(alpha = 0.5f)
+                                        )
+                                    }
+                                }
+
+                                // Overlay label: representante
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(4.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(6.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.historial_representante),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Medium),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            // Mitad derecha: foto del paciente
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(colors.primaryContainer, colors.surfaceVariant.copy(alpha = 0.6f))
+                                        )
+                                    )
+                            ) {
+                                if (fotoUrl.isNotEmpty() && !fotoUrl.startsWith("res:")) {
+                                    SubcomposeAsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(fotoUrl)
+                                            .crossfade(true)
+                                            .diskCachePolicy(CachePolicy.ENABLED)
+                                            .memoryCachePolicy(CachePolicy.ENABLED)
+                                            .build(),
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop,
+                                        loading = {
+                                            Box(Modifier.fillMaxSize().background(shimmerBrush()), contentAlignment = Alignment.Center) {
+                                                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                            }
+                                        }
+                                    )
+                                } else {
+                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Person,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(64.dp),
+                                            tint = colors.onSurfaceVariant.copy(alpha = 0.5f)
+                                        )
+                                    }
+                                }
+
+                                // Overlay label: paciente
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(4.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(6.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.historial_paciente),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Medium),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
 
                         if (isNew) {
                             Surface(
-                                color = colors.error,
+                                color = Color.Red,
                                 shape = RoundedCornerShape(4.dp),
                                 modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
                             ) {
@@ -612,7 +734,7 @@ private fun CuidalePacienteCard(
                                     stringResource(R.string.badge_new),
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
-                                    color = colors.onError,
+                                    color = Color.White,
                                     fontWeight = FontWeight.Black
                                 )
                             }
@@ -660,12 +782,12 @@ private fun CuidalePacienteCard(
 
                         if (verificado) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Verified, null, modifier = Modifier.size(18.dp), tint = customColors.success)
+                                Icon(Icons.Default.Verified, null, modifier = Modifier.size(18.dp), tint = Color(0xFF2E7D32))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = stringResource(R.string.mapa_verificado),
                                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = customColors.success
+                                    color = Color(0xFF2E7D32)
                                 )
                             }
                         }
@@ -733,7 +855,7 @@ private fun CuidalePacienteCard(
 
                         if (isNew) {
                             Surface(
-                                color = colors.error,
+                                color = Color.Red,
                                 shape = RoundedCornerShape(4.dp),
                                 modifier = Modifier.align(Alignment.TopStart).offset(x = (-4).dp, y = (-4).dp)
                             ) {
@@ -933,40 +1055,5 @@ fun CuidaleDetailRow(icon: ImageVector, label: String, value: String, modifier: 
             fontWeight = FontWeight.Medium,
             modifier = Modifier.weight(1f)
         )
-    }
-}
-
-
-@Composable
-private fun FamilyPhotoThumbnail(url: String, label: String) {
-    val colors = MaterialTheme.colorScheme
-    val context = LocalContext.current
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Surface(
-            modifier = Modifier.size(72.dp),
-            color = colors.surfaceVariant,
-            shape = RoundedCornerShape(10.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, colors.outline)
-        ) {
-            if (url.isNotEmpty() && !url.startsWith("res:")) {
-                SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(context).data(url).crossfade(true)
-                        .diskCachePolicy(CachePolicy.ENABLED).memoryCachePolicy(CachePolicy.ENABLED).build(),
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                    loading = {
-                        Box(Modifier.fillMaxSize().background(shimmerBrush()), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        }
-                    }
-                )
-            } else {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Person, null, Modifier.size(32.dp), tint = colors.onSurfaceVariant)
-                }
-            }
-        }
-        Text(label, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
 }

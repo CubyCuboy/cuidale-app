@@ -111,7 +111,7 @@ fun MenuScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
+                .background(CuidaleThemeExtras.screenBackground)
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp)
         ) {

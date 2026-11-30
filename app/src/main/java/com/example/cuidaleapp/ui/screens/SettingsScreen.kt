@@ -58,6 +58,7 @@ import com.example.cuidaleapp.viewmodel.ChatViewModel
 import com.example.cuidaleapp.viewmodel.ProfileViewModel
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: ProfileViewModel,
@@ -69,25 +70,16 @@ fun SettingsScreen(
     chatViewModel: ChatViewModel? = null
 ) {
     val context = LocalContext.current
-    val customColors = CuidaleThemeExtras.customColors
-    val shadowPalette = CuidaleThemeExtras.shadows
     val userData by viewModel.userData.collectAsState()
     val darkTheme by viewModel.isDarkMode.collectAsState()
     var showCacheMenu by remember { mutableStateOf(false) }
     var showAccountMenu by remember { mutableStateOf(false) }
     var showDeviceMenu by remember { mutableStateOf(false) }
 
-
-    val gradient = CuidaleThemeExtras.gradient
-
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(gradient.top, gradient.bottom)
-                )
-            )
+            .background(CuidaleThemeExtras.screenBackground)
     ) {
         if (showCacheMenu) {
             CacheSettingsScreen(
@@ -116,7 +108,7 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 16.dp)
         ) {
 
             Row(
@@ -127,45 +119,35 @@ fun SettingsScreen(
             ) {
                 IconButton(
                     onClick = onBack,
-                    modifier = Modifier.background(Color.Black.copy(alpha = 0.15f), CircleShape)
+                    modifier = Modifier
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.cd_back),
-                        tint = Color.White
+                        tint = MaterialTheme.colorScheme.primary
                     )
                 }
                 Text(
                     text = stringResource(R.string.nav_settings),
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(start = 16.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val currentUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+                val isPasswordLinked = (currentUser?.providerData ?: emptyList()).any { it.providerId == "password" }
+                val emailVerified = userData.verificado ||
+                    userData.linkedAccounts.any { it.verificado } ||
+                    (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.isEmailVerified ?: false)
+                val pendingAccountActions =
+                    (if (userData.telefono.isNotEmpty() && !userData.telefonoVerificado) 1 else 0) +
+                    (if (userData.correo.isNotEmpty() && !emailVerified) 1 else 0)
 
-
-            HardShadowPanel(
-                backgroundColor = customColors.panelBackground,
-                shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = 0.15f),
-                cornerRadius = 24.dp
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    val currentUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
-                    val isPasswordLinked = (currentUser?.providerData ?: emptyList()).any { it.providerId == "password" }
-                    val emailVerified = userData.verificado ||
-                        userData.linkedAccounts.any { it.verificado } ||
-                        (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.isEmailVerified ?: false)
-                    val pendingAccountActions =
-                        (if (userData.telefono.isNotEmpty() && !userData.telefonoVerificado) 1 else 0) +
-                        (if (userData.correo.isNotEmpty() && !emailVerified) 1 else 0)
-
-                    // ── Cuenta y Seguridad ──
+                SettingsSection {
                     SettingsGroupLabel(stringResource(R.string.settings_account_security), MaterialTheme.colorScheme.primary)
 
                     SettingsRow(
@@ -210,11 +192,9 @@ fun SettingsScreen(
                             onClick = onResetPass
                         )
                     }
+                }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-
+                SettingsSection {
                     SettingsGroupLabel(stringResource(R.string.settings_device_options), MaterialTheme.colorScheme.primary)
 
                     SettingsRow(
@@ -224,15 +204,15 @@ fun SettingsScreen(
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = { showDeviceMenu = true }
                     )
+                }
 
-                    if (chatViewModel != null) {
-                        val manualStatus by chatViewModel.myManualStatus.collectAsState()
+                if (chatViewModel != null) {
+                    val manualStatus by chatViewModel.myManualStatus.collectAsState()
 
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-
+                    SettingsSection {
                         SettingsGroupLabel(stringResource(R.string.settings_connection_status), MaterialTheme.colorScheme.primary)
 
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -251,18 +231,17 @@ fun SettingsScreen(
                                 onClick = { chatViewModel.setManualStatus("no_molestar") },
                                 label = { Text(stringResource(R.string.settings_do_not_disturb)) }
                             )
-                        }
-
-                        Text(
-                            text = stringResource(R.string.settings_inactivity_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                        )
                     }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                    Text(
+                        text = stringResource(R.string.settings_inactivity_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    }
+                }
 
-                    // ── Sesión (al final) ──
+                SettingsSection {
                     SettingsGroupLabel(stringResource(R.string.settings_session), MaterialTheme.colorScheme.error)
 
                     SettingsRow(
@@ -277,18 +256,31 @@ fun SettingsScreen(
                             }
                         }
                     )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = stringResource(R.string.settings_version_footer, stringResource(R.string.app_version), stringResource(R.string.app_name)),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                    )
                 }
+                Text(
+                    text = stringResource(R.string.settings_version_footer, stringResource(R.string.app_version), stringResource(R.string.app_name)),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
             }
         }
         }
+    }
+}
+
+@Composable
+private fun SettingsSection(content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            content = content
+        )
     }
 }
 
@@ -366,12 +358,11 @@ private fun AccountSettingsScreen(
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
-    val gradient = CuidaleThemeExtras.gradient
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(gradient.top, gradient.bottom)))
+            .background(CuidaleThemeExtras.screenBackground)
     ) {
         Column(
             modifier = Modifier
@@ -384,13 +375,13 @@ private fun AccountSettingsScreen(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.background(Color.Black.copy(alpha = 0.15f), CircleShape)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back), tint = Color.White)
+                IconButton(onClick = onBack, modifier = Modifier) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back), tint = MaterialTheme.colorScheme.primary)
                 }
                 Text(
                     text = stringResource(R.string.settings_account_settings),
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(start = 16.dp)
                 )
             }
@@ -523,12 +514,11 @@ private fun DeviceSettingsScreen(
     onOpenCache: () -> Unit,
     onBack: () -> Unit
 ) {
-    val gradient = CuidaleThemeExtras.gradient
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(gradient.top, gradient.bottom)))
+            .background(CuidaleThemeExtras.screenBackground)
     ) {
         Column(
             modifier = Modifier
@@ -541,13 +531,13 @@ private fun DeviceSettingsScreen(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack, modifier = Modifier.background(Color.Black.copy(alpha = 0.15f), CircleShape)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back), tint = Color.White)
+                IconButton(onClick = onBack, modifier = Modifier) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back), tint = MaterialTheme.colorScheme.primary)
                 }
                 Text(
                     text = stringResource(R.string.settings_device_options),
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(start = 16.dp)
                 )
             }
@@ -609,7 +599,6 @@ private fun CacheSettingsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val gradient = CuidaleThemeExtras.gradient
     val customColors = CuidaleThemeExtras.customColors
     val shadowPalette = CuidaleThemeExtras.shadows
 
@@ -640,7 +629,7 @@ private fun CacheSettingsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(gradient.top, gradient.bottom)))
+            .background(CuidaleThemeExtras.screenBackground)
     ) {
         Column(
             modifier = Modifier
@@ -657,26 +646,26 @@ private fun CacheSettingsScreen(
             ) {
                 IconButton(
                     onClick = onBack,
-                    modifier = Modifier.background(Color.Black.copy(alpha = 0.15f), CircleShape)
+                    modifier = Modifier
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back), tint = Color.White)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back), tint = MaterialTheme.colorScheme.primary)
                 }
                 Column(modifier = Modifier.padding(start = 16.dp)) {
                     Text(
                         text = stringResource(R.string.settings_cache_title),
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
                         text = stringResource(R.string.settings_cache_subtitle),
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.7f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
             HardShadowPanel(
-                backgroundColor = customColors.panelBackground,
+                backgroundColor = MaterialTheme.colorScheme.surface,
                 shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = 0.15f),
                 cornerRadius = 24.dp
             ) {
@@ -765,7 +754,7 @@ private fun CacheSettingsScreen(
             }
 
             HardShadowPanel(
-                backgroundColor = customColors.panelBackground,
+                backgroundColor = MaterialTheme.colorScheme.surface,
                 shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = 0.15f),
                 cornerRadius = 24.dp
             ) {
@@ -822,7 +811,7 @@ private fun CacheSettingsScreen(
             }
 
             HardShadowPanel(
-                backgroundColor = customColors.panelBackground,
+                backgroundColor = MaterialTheme.colorScheme.surface,
                 shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = 0.15f),
                 cornerRadius = 24.dp
             ) {

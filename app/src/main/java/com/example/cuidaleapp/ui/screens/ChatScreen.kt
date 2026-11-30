@@ -878,7 +878,7 @@ fun ChatScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
+                    .background(CuidaleThemeExtras.screenBackground)
             ) {
                 if (!isSearchActive && pinnedMessages.isNotEmpty()) {
                     Surface(

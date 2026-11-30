@@ -114,12 +114,10 @@ fun InAppNotificationHost(
         current?.let { notification ->
             val customColors = CuidaleThemeExtras.customColors
             val accent = estiloNotificacion(notification.tipo).color
-            val bgBrush = Brush.verticalGradient(
-                listOf(
-                    accent.copy(alpha = if (customColors.isDark) 0.20f else 0.12f),
-                    customColors.panelBackground
-                )
+            val cardBackground = androidx.compose.ui.graphics.lerp(
+                MaterialTheme.colorScheme.surface, accent, if (customColors.isDark) 0.16f else 0.09f
             )
+            val cardBorder = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.60f))
 
             AnimatedContent(
                 targetState = isScrolled,
@@ -139,12 +137,14 @@ fun InAppNotificationHost(
                             .clickable { dismissedId = notification.id; handleClick(notification) }
                     ) {
                         Surface(
-                            color = Color.Transparent,
+                            color = cardBackground,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            border = cardBorder,
                             shape = RoundedCornerShape(20.dp),
                             shadowElevation = 10.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(bgBrush, RoundedCornerShape(20.dp))
+
                         ) {
                             NotificationCardContent(
                                 notification = notification,
@@ -166,11 +166,13 @@ fun InAppNotificationHost(
                             .clickable { dismissedId = notification.id; handleClick(notification) }
                     ) {
                         Surface(
-                            color = Color.Transparent,
-                            shape = RoundedCornerShape(0.dp),
+                            color = cardBackground,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            border = cardBorder,
+                            shape = RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(bgBrush)
+
                         ) {
                             NotificationCardContent(
                                 notification = notification,

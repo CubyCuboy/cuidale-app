@@ -94,7 +94,7 @@ fun ChatsScreen(
         vinculosViewModel.loadVinculos()
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Column(modifier = Modifier.fillMaxSize().background(CuidaleThemeExtras.screenBackground)) {
 
 
 

@@ -115,8 +115,8 @@ fun NotificationsScreen(
 
     val colores = MaterialTheme.colorScheme
     Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = CuidaleThemeExtras.notificationBackground,
+        modifier = Modifier.fillMaxSize().background(CuidaleThemeExtras.screenBackground),
+        color = Color.Transparent,
         contentColor = colores.onSurface
     ) {
         Column(

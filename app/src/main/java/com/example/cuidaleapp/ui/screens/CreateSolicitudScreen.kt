@@ -33,6 +33,8 @@ import com.example.cuidaleapp.utils.ErrorCodes
 import com.example.cuidaleapp.utils.ErrorMessages
 import com.example.cuidaleapp.utils.MontoUtils
 import com.example.cuidaleapp.models.SolicitudCuidado
+import java.time.DayOfWeek
+import java.time.temporal.TemporalAdjusters
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
@@ -196,6 +198,8 @@ fun CreateSolicitudScreen(
     }
 
     Scaffold(
+        modifier = Modifier.background(CuidaleThemeExtras.screenBackground),
+        containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
@@ -390,20 +394,30 @@ fun CreateSolicitudScreen(
                         Spacer(modifier = Modifier.height(32.dp))
 
                         Text("Días de trabajo estimados", style = MaterialTheme.typography.titleMedium)
-                        Text("Selecciona de 1 a 30 días del mismo mes. Las horas de esta solicitud son referenciales.")
+                        Text("Selecciona los días de trabajo (puedes elegir varios meses). Las horas de esta solicitud son referenciales.")
                         CalendarioPlan(
                             referencia = mesPlanificado.atDay(1),
                             semanal = false,
                             seleccion = diasPlanificados,
                             onMover = { delta ->
                                 mesPlanificado = mesPlanificado.plusMonths(delta)
-                                diasPlanificados = emptySet()
                             },
                             onDia = { dia ->
                                 if (dia in diasPlanificados) diasPlanificados = diasPlanificados - dia
-                                else if (diasPlanificados.size < 30) diasPlanificados = diasPlanificados + dia
+                                else diasPlanificados = diasPlanificados + dia
                             },
-                            habilitado = { dia -> dia.isAfter(hoy) }
+                            habilitado = { dia ->
+                                if (dia.isBefore(hoy)) {
+                                    false
+                                } else if (dia in diasPlanificados) {
+                                    true
+                                } else {
+                                    val inicioSemana = dia.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                                    val finSemana = inicioSemana.plusDays(6)
+                                    val diasEnSemana = diasPlanificados.count { d -> !d.isBefore(inicioSemana) && !d.isAfter(finSemana) }
+                                    diasEnSemana < 6
+                                }
+                            }
                         )
                         Text("${diasPlanificados.size} días seleccionados")
                         val missingFields = mutableListOf<String>()
