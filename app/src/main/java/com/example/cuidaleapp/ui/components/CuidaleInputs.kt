@@ -75,6 +75,9 @@ fun CuidaleTextField(
         }
     }
 
+    val effectiveSingleLine = if (value.isEmpty()) false else singleLine
+    val effectiveMaxLines = if (value.isEmpty()) 2 else maxLines
+
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -89,13 +92,15 @@ fun CuidaleTextField(
                 Text(
                     text = placeholder,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                    textAlign = textAlign
+                    textAlign = textAlign,
+                    maxLines = 2,
+                    softWrap = true
                 )
             }
         },
         leadingIcon = leadingIcon,
-        singleLine = singleLine,
-        maxLines = maxLines,
+        singleLine = effectiveSingleLine,
+        maxLines = effectiveMaxLines,
         isError = isError,
         shape = RoundedCornerShape(16.dp),
         visualTransformation = if (isPassword && !isPasswordVisible) PasswordVisualTransformation() else VisualTransformation.None,

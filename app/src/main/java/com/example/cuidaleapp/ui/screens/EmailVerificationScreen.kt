@@ -14,7 +14,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -48,6 +47,7 @@ fun EmailVerificationScreen(
     onNavigateBack: () -> Unit,
     onVerificationSuccess: () -> Unit,
     onNavigateToLogin: () -> Unit = {},
+    finishLabel: String? = null,
     viewModel: EmailVerificationViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -63,7 +63,6 @@ fun EmailVerificationScreen(
         }
     }
 
-    val gradient = CuidaleThemeExtras.gradient
     val onGradientText = CuidaleThemeExtras.customColors.onGradient
     val stepsLabels = listOf(
         stringResource(R.string.verification_step_email),
@@ -83,7 +82,7 @@ fun EmailVerificationScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(gradient.top, gradient.bottom)))
+            .background(CuidaleThemeExtras.screenBackground)
     ) {
         Column(
             modifier = Modifier
@@ -148,7 +147,7 @@ fun EmailVerificationScreen(
                             onCodeChange = viewModel::onCodeChange,
                             onVerify = viewModel::verifyCode,
                             onResend = viewModel::sendVerificationCode,
-                            onBack = viewModel::resetToStep1,
+                            onBack = onNavigateBack,
                             isDark = isDark,
                             isLoading = false,
                             error = error
@@ -166,7 +165,7 @@ fun EmailVerificationScreen(
                         }
                     }
                     is VerificationUiState.Success -> {
-                        SuccessContent(onVerificationSuccess)
+                        SuccessContent(onFinish = onVerificationSuccess, finishLabel = finishLabel)
                     }
                     is VerificationUiState.FailureExhausted -> {
                         FailureExhaustedContent(onRetry = viewModel::resetToStep1, isDark = isDark)
@@ -176,7 +175,7 @@ fun EmailVerificationScreen(
                             Step2Code(
                                 code = code, email = email, timeLeft = timeLeft, attemptsLeft = attemptsLeft,
                                 onCodeChange = viewModel::onCodeChange, onVerify = viewModel::verifyCode, 
-                                onResend = viewModel::sendVerificationCode, onBack = viewModel::resetToStep1,
+                                onResend = viewModel::sendVerificationCode, onBack = onNavigateBack,
                                 isDark = isDark, isLoading = false, error = error
                             )
                         } else {
@@ -291,6 +290,7 @@ fun Step2Code(
         onBack = onBack,
         verifyLabel = stringResource(R.string.verification_verify_button),
         backLabel = stringResource(R.string.verification_cancel_button),
+        backIsDestructive = true,
         isDark = isDark,
         isLoading = isLoading,
         error = error
@@ -343,7 +343,7 @@ fun FailureExhaustedContent(onRetry: () -> Unit, isDark: Boolean) {
 }
 
 @Composable
-fun SuccessContent(onFinish: () -> Unit) {
+fun SuccessContent(onFinish: () -> Unit, finishLabel: String? = null) {
     val isDark = com.example.cuidaleapp.ui.theme.CuidaleThemeExtras.customColors.isDark
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(
@@ -361,7 +361,7 @@ fun SuccessContent(onFinish: () -> Unit) {
         )
         Spacer(modifier = Modifier.height(48.dp))
         HardShadowButton(
-            text = stringResource(R.string.verification_go_login),
+            text = finishLabel ?: stringResource(R.string.verification_go_login),
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
             shadowColor = if (isDark) CuidaleThemeExtras.shadows.hardShadowAccent else CuidaleThemeExtras.shadows.hardShadowPrimary,

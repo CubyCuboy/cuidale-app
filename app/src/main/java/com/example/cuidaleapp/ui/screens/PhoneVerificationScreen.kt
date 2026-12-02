@@ -13,7 +13,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -44,7 +43,6 @@ fun PhoneVerificationScreen(
     val attemptsLeft by viewModel.attemptsLeft.collectAsState()
     val context = LocalContext.current
 
-    val gradient = CuidaleThemeExtras.gradient
     val onGradientText = CuidaleThemeExtras.customColors.onGradient
     val stepsLabels = listOf(
         stringResource(R.string.verification_step_phone),
@@ -63,7 +61,7 @@ fun PhoneVerificationScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(gradient.top, gradient.bottom)))
+            .background(CuidaleThemeExtras.screenBackground)
     ) {
         Column(
             modifier = Modifier

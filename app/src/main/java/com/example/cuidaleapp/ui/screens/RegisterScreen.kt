@@ -3,6 +3,7 @@ package com.example.cuidaleapp.ui.screens
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -23,7 +24,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -67,7 +67,6 @@ fun RegisterScreen(
         }
     }
     
-    val gradient = CuidaleThemeExtras.gradient
     val onGradientText = CuidaleThemeExtras.customColors.onGradient
     val typography = MaterialTheme.typography
 
@@ -97,7 +96,7 @@ fun RegisterScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(gradient.top, gradient.bottom)))
+            .background(CuidaleThemeExtras.screenBackground)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
     ) {
         Column(
@@ -362,13 +361,15 @@ fun RegisterPersonalStep(
             Spacer(modifier = Modifier.height(16.dp))
 
             InputFieldLabel(stringResource(R.string.register_second_name))
-            CuidaleTextField(
-                value = nombreS,
-                onValueChange = viewModel::onNombreSChange,
-                placeholder = stringResource(R.string.register_second_name_placeholder),
-                containerColor = CuidaleThemeExtras.customColors.inputBackground,
-                imeAction = androidx.compose.ui.text.input.ImeAction.Next
-            )
+            CampoOpcional {
+                CuidaleTextField(
+                    value = nombreS,
+                    onValueChange = viewModel::onNombreSChange,
+                    placeholder = stringResource(R.string.register_second_name_placeholder),
+                    containerColor = CuidaleThemeExtras.customColors.inputBackground,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Next
+                )
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -385,13 +386,15 @@ fun RegisterPersonalStep(
             Spacer(modifier = Modifier.height(16.dp))
 
             InputFieldLabel(stringResource(R.string.register_last_name_maternal))
-            CuidaleTextField(
-                value = apellidoMa,
-                onValueChange = viewModel::onApellidoMaChange,
-                placeholder = stringResource(R.string.register_last_name_maternal_placeholder),
-                containerColor = CuidaleThemeExtras.customColors.inputBackground,
-                imeAction = androidx.compose.ui.text.input.ImeAction.Next
-            )
+            CampoOpcional {
+                CuidaleTextField(
+                    value = apellidoMa,
+                    onValueChange = viewModel::onApellidoMaChange,
+                    placeholder = stringResource(R.string.register_last_name_maternal_placeholder),
+                    containerColor = CuidaleThemeExtras.customColors.inputBackground,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Next
+                )
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -454,22 +457,24 @@ fun RegisterPersonalStep(
                     textAlign = TextAlign.Start
                 )
             }
-            CuidaleTextField(
-                value = telefono,
-                onValueChange = viewModel::onTelefonoChange,
-                placeholder = stringResource(R.string.register_phone_placeholder),
-                containerColor = CuidaleThemeExtras.customColors.inputBackground,
-                keyboardType = KeyboardType.Phone,
-                isError = telefono.isNotEmpty() && !PhoneUtils.isValidChileanPhone(telefono),
-                imeAction = androidx.compose.ui.text.input.ImeAction.Done,
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                    onDone = {
-                        if (isFormValid) {
-                            onNext()
+            CampoOpcional {
+                CuidaleTextField(
+                    value = telefono,
+                    onValueChange = viewModel::onTelefonoChange,
+                    placeholder = stringResource(R.string.register_phone_placeholder),
+                    containerColor = CuidaleThemeExtras.customColors.inputBackground,
+                    keyboardType = KeyboardType.Phone,
+                    isError = telefono.isNotEmpty() && !PhoneUtils.isValidChileanPhone(telefono),
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                        onDone = {
+                            if (isFormValid) {
+                                onNext()
+                            }
                         }
-                    }
+                    )
                 )
-            )
+            }
 
             AnimatedVisibility(visible = error != null) {
                 Surface(
@@ -967,6 +972,34 @@ fun RegisterSuccessStep(
 fun RegisterPreviewLight() {
     CuidaleAppTheme(darkTheme = false) {
         RegisterScreen(onNavigateBack = {}, onFinish = {})
+    }
+}
+
+/**
+ * Marca un campo como opcional con la misma insignia "Opcional" de Editar perfil
+ * (EditFieldWrapper): una píldora en la esquina superior derecha del campo.
+ */
+@Composable
+private fun CampoOpcional(content: @Composable () -> Unit) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+        content()
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = (-12).dp, y = (-10).dp),
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(50),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            shadowElevation = 1.dp
+        ) {
+            Text(
+                text = stringResource(R.string.edit_profile_optional_badge),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+        }
     }
 }
 

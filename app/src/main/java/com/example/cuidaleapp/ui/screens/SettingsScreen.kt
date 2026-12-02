@@ -331,7 +331,8 @@ private fun SettingsRow(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (destructive) tint else MaterialTheme.colorScheme.onSurface
+                    color = if (destructive) tint else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 if (titleBadge != null) {
                     Spacer(Modifier.width(6.dp))
@@ -412,9 +413,7 @@ private fun AccountSettingsScreen(
                         tint = MaterialTheme.colorScheme.primary,
                         titleBadge = {
                             if (pendingPhone) {
-                                Badge(containerColor = MaterialTheme.colorScheme.error) {
-                                    Text(stringResource(R.string.account_pending_badge), color = MaterialTheme.colorScheme.onError)
-                                }
+                                PendienteBadge()
                             }
                         },
                         onClick = { context.startActivity(Intent(context, PhoneVerificationActivity::class.java)) }
@@ -435,15 +434,14 @@ private fun AccountSettingsScreen(
                                     Icon(Icons.Default.CheckCircle, null, tint = successTint, modifier = Modifier.size(14.dp))
                                 }
                             } else if (pendingEmail) {
-                                Badge(containerColor = MaterialTheme.colorScheme.error) {
-                                    Text(stringResource(R.string.account_pending_badge), color = MaterialTheme.colorScheme.onError)
-                                }
+                                PendienteBadge()
                             }
                         },
                         onClick = {
                             if (!emailVerified) {
                                 val intent = Intent(context, com.example.cuidaleapp.activities.EmailVerificationActivity::class.java).apply {
                                     putExtra("email", userData.correo)
+                                    putExtra("origen", "configuracion")
                                 }
                                 context.startActivity(intent)
                             }
@@ -891,5 +889,27 @@ private fun CacheActionRow(
                 fontWeight = FontWeight.Bold
             )
         }
+    }
+}
+
+/**
+ * Insignia "Pendiente" en forma de píldora. Reemplaza a Badge de Material 3, que es
+ * un círculo pensado para números y, con texto largo, lo partía en "Pendi / ente".
+ */
+@Composable
+private fun PendienteBadge() {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.error
+    ) {
+        Text(
+            text = stringResource(R.string.account_pending_badge),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onError,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+        )
     }
 }

@@ -17,7 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -101,6 +100,7 @@ fun CodeVerificationStep(
     onBack: () -> Unit,
     verifyLabel: String,
     backLabel: String,
+    backIsDestructive: Boolean = false,
     isDark: Boolean,
     isLoading: Boolean,
     error: String? = null
@@ -229,7 +229,11 @@ fun CodeVerificationStep(
         Spacer(modifier = Modifier.height(16.dp))
 
         TextButton(onClick = onBack, enabled = !isLoading) {
-            Text(backLabel, color = Color.White)
+            Text(
+                backLabel,
+                color = if (backIsDestructive) colors.error else colors.primary,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }
