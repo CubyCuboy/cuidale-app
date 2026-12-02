@@ -878,7 +878,7 @@ fun ChatScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
+                    .background(CuidaleThemeExtras.screenBackground)
             ) {
                 if (!isSearchActive && pinnedMessages.isNotEmpty()) {
                     Surface(
@@ -978,24 +978,18 @@ fun ChatScreen(
                 ) {
                     when {
                         !isOnline && filteredMessages.isEmpty() -> {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.Default.CloudOff, null, modifier = Modifier.size(64.dp), tint = Color.Gray.copy(alpha = 0.5f))
-                                    Spacer(Modifier.height(16.dp))
-                                    Text(stringResource(R.string.connectivity_offline), fontWeight = FontWeight.Bold, color = Color.Gray)
-                                    Text(stringResource(R.string.chat_error_load_messages), style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                                }
-                            }
+                            com.example.cuidaleapp.ui.components.CuidalePlaceholder(
+                                stringResource(R.string.connectivity_offline),
+                                stringResource(R.string.chat_error_load_messages),
+                                Icons.Default.CloudOff
+                            )
                         }
                         isSearchActive && (searchQuery.isNotBlank() || searchMediaFilter != null || searchSenderFilter != null) && filteredMessages.isEmpty() -> {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(Icons.Default.SearchOff, null, modifier = Modifier.size(56.dp), tint = Color.Gray.copy(alpha = 0.5f))
-                                    Spacer(Modifier.height(12.dp))
-                                    Text(stringResource(R.string.chat_search_no_results), fontWeight = FontWeight.Bold, color = Color.Gray)
-                                    Text(stringResource(R.string.chat_search_no_results_desc), style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                                }
-                            }
+                            com.example.cuidaleapp.ui.components.CuidalePlaceholder(
+                                stringResource(R.string.chat_search_no_results),
+                                stringResource(R.string.chat_search_no_results_desc),
+                                Icons.Default.SearchOff
+                            )
                         }
                         isSearchActive && searchMediaFilter != null -> {
                             SearchMediaGallery(

@@ -112,7 +112,7 @@ fun SocialManagementScreen(
         containerColor = Color.Transparent,
         topBar = {
             Column {
-                TopAppBar(
+                if (!LocalMainTabHeader.current) TopAppBar(
                     title = { Text(stringResource(R.string.nav_social), fontWeight = FontWeight.Black) },
                     navigationIcon = {
                         IconButton(onClick = onNavigateBack) {
@@ -870,39 +870,7 @@ fun SocialEmptyState(
     tint: Color = MaterialTheme.colorScheme.primary,
     containerColor: Color = tint.copy(alpha = 0.12f)
 ) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Surface(
-            modifier = Modifier
-                .size(96.dp)
-                .background(
-                    Brush.verticalGradient(listOf(containerColor, containerColor.copy(alpha = 0.4f))),
-                    CircleShape
-                ),
-            shape = CircleShape,
-            color = Color.Transparent
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(icon, null, modifier = Modifier.size(64.dp), tint = tint)
-            }
-        }
-        Spacer(Modifier.height(20.dp))
-        Text(
-            title,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            subtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        com.example.cuidaleapp.ui.components.CuidaleEmptyState(title, subtitle, icon, tint, containerColor)
     }
 }

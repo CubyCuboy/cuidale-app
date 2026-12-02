@@ -83,22 +83,10 @@ fun AccountHistoryScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             if (history.isEmpty()) {
-                Box(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            Icons.Default.History,
-                            null,
-                            modifier = Modifier.size(90.dp),
-                            tint = Color.White.copy(alpha = 0.3f)
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        Text(
-                            stringResource(R.string.account_history_empty),
-                            color = Color.White.copy(alpha = 0.7f),
-                            style = MaterialTheme.typography.bodyLarge
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+                        com.example.cuidaleapp.ui.components.CuidaleEmptyState(
+                            stringResource(R.string.account_history_empty), "", Icons.Default.History
                         )
                     }
                 }

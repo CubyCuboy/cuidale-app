@@ -52,7 +52,8 @@ fun SolicitudesScreen(
     onViewPatientDetails: (String) -> Unit,
     onViewCaregiverProfile: (String) -> Unit,
     onViewTasks: (SolicitudCuidado) -> Unit,
-    onNavigateToHistory: () -> Unit
+    onNavigateToHistory: () -> Unit,
+    onNavigateToHorarios: (SolicitudCuidado) -> Unit
 ) {
     val isOnline by ConnectivityObserver.isOnline.collectAsState()
     val misSolicitudes by viewModel.misSolicitudes.collectAsState()
@@ -65,7 +66,7 @@ fun SolicitudesScreen(
     
     val pullToRefreshState = rememberPullToRefreshState()
 
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(modifier = Modifier.fillMaxSize().background(CuidaleThemeExtras.screenBackground).statusBarsPadding()) {
 
         PullToRefreshBox(
             state = pullToRefreshState,
@@ -73,13 +74,13 @@ fun SolicitudesScreen(
             onRefresh = { if (isOnline) viewModel.refreshData() },
             modifier = Modifier.weight(1f)
         ) {
-            Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(horizontal = 16.dp)) {
-                Row(
+            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                if (!LocalMainTabHeader.current || userData.rol == "representante") Row(
                     Modifier.fillMaxWidth().padding(top = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
+                    if (LocalMainTabHeader.current) Spacer(Modifier.weight(1f)) else Text(
                         text = stringResource(R.string.solicitudes_titulo),
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onBackground,
@@ -124,7 +125,8 @@ fun SolicitudesScreen(
                         onReject = { if (isOnline) viewModel.rechazarPostulacion(it) },
                         onViewCaregiverProfile = onViewCaregiverProfile,
                         onViewPatientDetails = onViewPatientDetails,
-                        onViewTasks = onViewTasks
+                        onViewTasks = onViewTasks,
+                        onNavigateToHorarios = onNavigateToHorarios
                     )
                 } else {
                     CuidadorRequestsContent(
@@ -136,7 +138,8 @@ fun SolicitudesScreen(
                         onViewDetails = onViewPatientDetails,
                         onViewTasks = onViewTasks,
                         onFinalizarYCobrar = onViewTasks,
-                        onCancelPostulacion = { if (isOnline) viewModel.eliminarPostulacionPorId(it) }
+                        onCancelPostulacion = { if (isOnline) viewModel.eliminarPostulacionPorId(it) },
+                        onNavigateToHorarios = onNavigateToHorarios
                     )
                 }
             }
@@ -171,11 +174,12 @@ fun RepresentanteRequestsContent(
     onReject: (PostulacionCuidado) -> Unit,
     onViewCaregiverProfile: (String) -> Unit,
     onViewPatientDetails: (String) -> Unit,
-    onViewTasks: (SolicitudCuidado) -> Unit
+    onViewTasks: (SolicitudCuidado) -> Unit,
+    onNavigateToHorarios: (SolicitudCuidado) -> Unit
 ) {
     RepresentanteRequestsLayout(
         solicitudes, postulacionesMap, isOnline, onCreateRequest, onEdit, onDelete,
-        onAccept, onReject, onViewCaregiverProfile, onViewPatientDetails, onViewTasks
+        onAccept, onReject, onViewCaregiverProfile, onViewPatientDetails, onViewTasks, onNavigateToHorarios
     )
 }
 
@@ -191,7 +195,8 @@ private fun RepresentanteRequestsLayout(
     onReject: (PostulacionCuidado) -> Unit,
     onViewCaregiverProfile: (String) -> Unit,
     onViewPatientDetails: (String) -> Unit,
-    onViewTasks: (SolicitudCuidado) -> Unit
+    onViewTasks: (SolicitudCuidado) -> Unit,
+    onNavigateToHorarios: (SolicitudCuidado) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (onCreateRequest != null) CreateRequestButton(isOnline, onCreateRequest)
@@ -230,6 +235,9 @@ private fun RepresentanteRequestsLayout(
                                     CompactRequestAction(stringResource(R.string.solicitudes_tareas), Modifier.weight(1f), true, isOnline && acuerdoOk) { onViewTasks(sol) }
                                     CompactRequestAction(stringResource(R.string.solicitudes_detalles), Modifier.weight(1f)) { onViewPatientDetails(sol.pacienteFichaId) }
                                     CompactRequestAction(stringResource(R.string.solicitudes_editar), Modifier.weight(1f), enabled = isOnline) { onEdit(sol.id) }
+                                }
+                                CompactRequestAction("Horarios y turnos", Modifier.fillMaxWidth()) {
+                                    onNavigateToHorarios(sol)
                                 }
                                 if (!acuerdoOk) {
                                     Text(
@@ -271,7 +279,8 @@ fun CuidadorRequestsContent(
     onViewDetails: (String) -> Unit,
     onViewTasks: (SolicitudCuidado) -> Unit,
     onFinalizarYCobrar: (SolicitudCuidado) -> Unit,
-    onCancelPostulacion: (String) -> Unit
+    onCancelPostulacion: (String) -> Unit,
+    onNavigateToHorarios: (SolicitudCuidado) -> Unit
 ) {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 100.dp)) {
         if (solicitudesAceptadas.isNotEmpty()) {
@@ -299,9 +308,12 @@ fun CuidadorRequestsContent(
                             )
                         }
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionButton(text = stringResource(R.string.solicitudes_tareas), icon = Icons.Default.ListAlt, color = MaterialTheme.colorScheme.primary, enabled = isOnline && acuerdoOk) { onViewTasks(sol) }
-                        ActionButton(text = stringResource(R.string.solicitudes_detalles), icon = Icons.Default.Info, color = MaterialTheme.colorScheme.primary) { onViewDetails(sol.pacienteFichaId) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CompactRequestAction(stringResource(R.string.solicitudes_tareas), Modifier.weight(1f), true, isOnline && acuerdoOk) { onViewTasks(sol) }
+                        CompactRequestAction(stringResource(R.string.solicitudes_detalles), Modifier.weight(1f)) { onViewDetails(sol.pacienteFichaId) }
+                    }
+                    CompactRequestAction("Horarios y turnos", Modifier.fillMaxWidth()) {
+                        onNavigateToHorarios(sol)
                     }
                     if (!acuerdoOk) {
                         Text(
@@ -400,6 +412,19 @@ fun CuidadorRequestsContent(
 }
 
 @Composable
+private fun RequestCard(content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = CuidaleThemeExtras.requestSurface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, CuidaleThemeExtras.requestBorder)
+    ) {
+        Column(Modifier.padding(14.dp), content = content)
+    }
+}
+
+@Composable
 fun BaseSolicitudCard(
     title: String,
     subtitle: String,
@@ -410,10 +435,7 @@ fun BaseSolicitudCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val context = LocalContext.current
-    HardShadowPanel(
-        backgroundColor = MaterialTheme.colorScheme.surface,
-        shadowColor = Color.Black.copy(alpha = 0.1f)
-    ) {
+    RequestCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).border(1.5.dp, CuidaleThemeExtras.brand, CircleShape)) {
@@ -511,9 +533,9 @@ fun RowScope.ActionOutlinedButton(text: String, icon: ImageVector, color: Color,
 fun ApplicantMiniCard(applicant: PostulacionCuidado, isOnline: Boolean = true, onAccept: () -> Unit, onReject: () -> Unit, onViewProfile: () -> Unit) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.outlinedCardColors(containerColor = CuidaleThemeExtras.requestSurface),
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        border = BorderStroke(1.dp, CuidaleThemeExtras.requestBorder)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -554,7 +576,7 @@ fun ApplicantMiniCard(applicant: PostulacionCuidado, isOnline: Boolean = true, o
 @Composable
 fun PostulacionStatusCard(solicitud: SolicitudCuidado, estado: String, representanteFoto: String = "", isOnline: Boolean = true, onCancel: () -> Unit, onViewDetails: () -> Unit) {
     val context = LocalContext.current
-    HardShadowPanel(backgroundColor = MaterialTheme.colorScheme.surface, shadowColor = Color.Black.copy(alpha = 0.05f)) {
+    RequestCard {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f))) {
@@ -636,13 +658,7 @@ fun PostulacionStatusCard(solicitud: SolicitudCuidado, estado: String, represent
 
 @Composable
 fun EmptyPlaceholder(message: String) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Icons.Default.AssignmentLate, null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(message, color = MaterialTheme.colorScheme.onBackground)
-        }
-    }
+    com.example.cuidaleapp.ui.components.CuidalePlaceholder(message, "", Icons.Default.AssignmentLate)
 }
 
 @Composable

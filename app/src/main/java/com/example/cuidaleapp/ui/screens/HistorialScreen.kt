@@ -129,13 +129,9 @@ fun HistorialScreen(
                 .background(MaterialTheme.colorScheme.background)
         ) {
             if (sortedHistorial.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.History, null, modifier = Modifier.size(64.dp), tint = Color.White)
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(stringResource(R.string.historial_vacio), color = Color.White)
-                    }
-                }
+                com.example.cuidaleapp.ui.components.CuidalePlaceholder(
+                    stringResource(R.string.historial_vacio), "", Icons.Default.History
+                )
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),

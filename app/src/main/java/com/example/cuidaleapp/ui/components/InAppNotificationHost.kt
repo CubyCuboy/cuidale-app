@@ -1,17 +1,5 @@
 package com.example.cuidaleapp.ui.components
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,7 +22,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -49,20 +35,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import com.example.cuidaleapp.R
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
-import com.example.cuidaleapp.utils.AppNavigationState
 import com.example.cuidaleapp.utils.InAppNotification
 import com.example.cuidaleapp.utils.InAppNotificationCenter
 import com.example.cuidaleapp.utils.InAppNotificationNavigator
+import kotlinx.coroutines.delay
 
 private const val LIFETIME_MS = 4500L
 
@@ -89,105 +73,45 @@ fun InAppNotificationHost(
     }
 
     val events by InAppNotificationCenter.events.collectAsState()
-    val current = events.firstOrNull()
-    val isScrolled by AppNavigationState.isScreenScrolled.collectAsState()
+    var displayedId by remember { mutableStateOf<String?>(null) }
 
-    var dismissedId by remember { mutableStateOf<String?>(null) }
-
-    val lifetimeProgress = remember(current?.id) { Animatable(1f) }
-
-    LaunchedEffect(current?.id) {
-        if (current != null) {
-            dismissedId = null
-            lifetimeProgress.snapTo(1f)
-            lifetimeProgress.animateTo(0f, tween(LIFETIME_MS.toInt(), easing = LinearEasing))
-            InAppNotificationCenter.dismiss(current.id)
+    LaunchedEffect(events) {
+        if (events.none { it.id == displayedId }) {
+            // Keep the visible notice stable while new notices are added to the front.
+            displayedId = events.lastOrNull()?.id
         }
     }
 
-    AnimatedVisibility(
-        visible = current != null && dismissedId != current.id,
-        enter = slideInVertically(tween(300)) { -it } + fadeIn(tween(300)),
-        exit = slideOutVertically(tween(300)) { -it } + fadeOut(tween(300)),
-        modifier = modifier
-    ) {
-        current?.let { notification ->
-            val customColors = CuidaleThemeExtras.customColors
-            val accent = estiloNotificacion(notification.tipo).color
-            val bgBrush = Brush.verticalGradient(
-                listOf(
-                    accent.copy(alpha = if (customColors.isDark) 0.20f else 0.12f),
-                    customColors.panelBackground
-                )
-            )
+    val notification = events.firstOrNull { it.id == displayedId } ?: return
+    LaunchedEffect(notification.id) {
+        delay(LIFETIME_MS)
+        InAppNotificationCenter.dismiss(notification.id)
+    }
 
-            AnimatedContent(
-                targetState = isScrolled,
-                transitionSpec = {
-                    (fadeIn(tween(220)) + expandVertically(tween(220))) togetherWith
-                        (fadeOut(tween(220)) + shrinkVertically(tween(220)))
-                },
-                label = "notificationModeTransition"
-            ) { floating ->
-                if (floating) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                            .zIndex(20f)
-                            .clickable { dismissedId = notification.id; handleClick(notification) }
-                    ) {
-                        Surface(
-                            color = Color.Transparent,
-                            shape = RoundedCornerShape(20.dp),
-                            shadowElevation = 10.dp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(bgBrush, RoundedCornerShape(20.dp))
-                        ) {
-                            NotificationCardContent(
-                                notification = notification,
-                                accent = accent,
-                                onDismiss = {
-                                    dismissedId = notification.id
-                                    InAppNotificationCenter.dismiss(notification.id)
-                                },
-                                onMarkRead = { handleMarkRead(notification) },
-                                onReply = { handleReply(notification) },
-                                lifetimeProgress = lifetimeProgress
-                            )
-                        }
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { dismissedId = notification.id; handleClick(notification) }
-                    ) {
-                        Surface(
-                            color = Color.Transparent,
-                            shape = RoundedCornerShape(0.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(bgBrush)
-                        ) {
-                            NotificationCardContent(
-                                notification = notification,
-                                accent = accent,
-                                onDismiss = {
-                                    dismissedId = notification.id
-                                    InAppNotificationCenter.dismiss(notification.id)
-                                },
-                                onMarkRead = { handleMarkRead(notification) },
-                                onReply = { handleReply(notification) },
-                                lifetimeProgress = lifetimeProgress
-                            )
-                        }
-                    }
-                }
-            }
-        }
+    val colors = MaterialTheme.colorScheme
+    val accent = estiloNotificacion(notification.tipo).color
+    val cardBackground = androidx.compose.ui.graphics.lerp(
+        colors.surface, accent, if (CuidaleThemeExtras.customColors.isDark) 0.18f else 0.12f
+    )
+    Surface(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable {
+                InAppNotificationCenter.dismiss(notification.id)
+                handleClick(notification)
+            },
+        color = cardBackground,
+        contentColor = colors.onSurface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.60f)),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        NotificationCardContent(
+            notification = notification,
+            accent = accent,
+            onDismiss = { InAppNotificationCenter.dismiss(notification.id) },
+            onMarkRead = { handleMarkRead(notification) },
+            onReply = { handleReply(notification) }
+        )
     }
 }
 
@@ -197,8 +121,7 @@ private fun NotificationCardContent(
     accent: Color,
     onDismiss: () -> Unit,
     onMarkRead: () -> Unit,
-    onReply: () -> Unit,
-    lifetimeProgress: Animatable<Float, *>
+    onReply: () -> Unit
 ) {
     Column {
         val isChat = notification.tipo == "nuevo_mensaje"
@@ -361,12 +284,7 @@ private fun NotificationCardContent(
                 .fillMaxWidth()
                 .height(4.dp)
         ) {
-            LinearProgressIndicator(
-                progress = { lifetimeProgress.value },
-                modifier = Modifier.fillMaxWidth().height(4.dp),
-                color = accent,
-                trackColor = Color.Transparent
-            )
+
         }
     }
 }

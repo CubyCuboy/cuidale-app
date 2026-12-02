@@ -3,11 +3,13 @@ package com.example.cuidaleapp.ui.theme
 import androidx.compose.ui.graphics.Color
 
 
-val CuidaleBackgroundLight = Color(0xFFE0F2F7)
+val CuidaleBackgroundLight = Color(0xFFD4EDF3)
+val CuidaleRequestSurfaceLight = Color(0xFFE0F2F7)
+val CuidaleRequestBorderLight = Color(0xFF7DB8C9)
 val CuidaleBlueTopLight = Color(0xFF48CAE4)
 val CuidaleBlueBottomLight = Color(0xFF0077B6)
-val CuidaleSurfaceLight = Color(0xFFFFFFFF)
-val CuidaleSurfaceSoftLight = Color(0xFFF0F9FC)
+val CuidaleSurfaceLight = Color(0xFFF6FCFE)
+val CuidaleSurfaceSoftLight = Color(0xFFE8F6FA)
 val CuidaleSurfaceSoftLightVariant = CuidaleSurfaceSoftLight
 val CuidalePrimaryLight = Color(0xFF0369A1)
 val CuidalePrimaryVariantLight = Color(0xFF0891B2)
@@ -42,8 +44,10 @@ val CuidaleSavedDark = Color(0xFF81C784)
 val CuidaleHiddenLight = Color(0xFF1565C0)
 val CuidaleHiddenDark = Color(0xFF64B5F6)
 
-val CuidaleBlueTopDark = Color(0xFF0D1B2A)
-val CuidaleBlueBottomDark = Color(0xFF133B5C)
+val CuidaleBlueTopDark = Color(0xFF081622)
+val CuidaleBlueBottomDark = Color(0xFF153747)
+val CuidaleRequestSurfaceDark = Color(0xFF213749)
+val CuidaleRequestBorderDark = Color(0xFF507184)
 val CuidaleSurfaceDark = Color(0xFF182634)
 val CuidaleSurfaceSoftDark = Color(0xFF1F3B46)
 val CuidalePrimaryDark = Color(0xFF7E8CFF)

@@ -301,6 +301,8 @@ fun CuidaleSearchContent(
     }
 }
 
+internal val LocalMainTabHeader = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 @Composable
 fun CuidaleBottomBar(
     selectedTab: String, 

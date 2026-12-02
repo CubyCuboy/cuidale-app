@@ -58,9 +58,9 @@ fun PostulacionesScreen(
     ) { innerPadding ->
         Column(modifier = Modifier.padding(innerPadding).padding(horizontal = 16.dp)) {
             if (list.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(stringResource(R.string.postulaciones_empty))
-                }
+                com.example.cuidaleapp.ui.components.CuidalePlaceholder(
+                    stringResource(R.string.postulaciones_empty), "", Icons.Default.Person
+                )
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(list) { p ->

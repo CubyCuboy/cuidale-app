@@ -98,7 +98,7 @@ fun FichaScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
+                .background(CuidaleThemeExtras.screenBackground)
         ) {
 
 

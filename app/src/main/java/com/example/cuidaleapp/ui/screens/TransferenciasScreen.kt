@@ -122,19 +122,9 @@ fun TransferenciasScreen(
 
             if (agrupadas.isEmpty()) {
                 Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            Icons.Default.History,
-                            null,
-                            modifier = Modifier.size(90.dp),
-                            tint = Color.White.copy(alpha = 0.3f)
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        Text(
-                            stringResource(R.string.transferencias_vacias),
-                            color = Color.White.copy(alpha = 0.7f),
-                            style = MaterialTheme.typography.bodyLarge,
-                            textAlign = TextAlign.Center
+                    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+                        com.example.cuidaleapp.ui.components.CuidaleEmptyState(
+                            stringResource(R.string.transferencias_vacias), "", Icons.Default.History
                         )
                     }
                 }

@@ -198,6 +198,8 @@ fun CreateSolicitudScreen(
     }
 
     Scaffold(
+        modifier = Modifier.background(CuidaleThemeExtras.screenBackground),
+        containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(

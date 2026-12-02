@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.cuidaleapp.models.SolicitudCuidado
+import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 import com.example.cuidaleapp.utils.FirebaseFunctionsApi
 import com.example.cuidaleapp.utils.MontoUtils
 import com.google.firebase.functions.FirebaseFunctionsException
@@ -76,25 +77,28 @@ fun HorariosScreen(
     val turnosPasadosRealizados = turnosAceptados.map { LocalDate.parse(it.dia) }.filter { it.isBefore(hoy) }.toSet()
 
     Scaffold(
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+        modifier = Modifier.background(CuidaleThemeExtras.screenBackground),
         topBar = {
             TopAppBar(
-                title = { Text("Horarios y Turnos del Contrato") },
+                title = { Text("Horarios y turnos", style = MaterialTheme.typography.headlineSmall) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
             )
         },
         bottomBar = {
             if (editando) {
                 Surface(
-                    tonalElevation = 8.dp,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -139,13 +143,14 @@ fun HorariosScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Header / Status Card
             item {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -328,7 +333,9 @@ fun HorariosScreen(
                 }
                 if (turnosAceptados.isEmpty()) {
                     item {
-                        Text("No hay turnos aceptados en este período.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        com.example.cuidaleapp.ui.components.CuidaleEmptyState(
+                            "No hay turnos aceptados en este período.", "", Icons.Default.DateRange
+                        )
                     }
                 } else {
                     items(turnosAceptados) { turno ->

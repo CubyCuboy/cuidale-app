@@ -13,6 +13,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -20,10 +21,15 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
+import com.example.cuidaleapp.R
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -60,7 +66,7 @@ sealed class MenuNavigation {
     object Billetera : MenuNavigation()
     object Transferencias : MenuNavigation()
     data class CobroDetalle(val cobroId: String, val returnTo: MenuNavigation = Main) : MenuNavigation()
-    object SocialManagement : MenuNavigation()
+    data class SocialManagement(val returnTo: MenuNavigation) : MenuNavigation()
     object MapaCuidadores : MenuNavigation()
     data class OtherFicha(val uid: String, val returnTo: MenuNavigation = Main) : MenuNavigation()
     data class Chat(val chatId: String, val otherUid: String, val otherUser: UserData? = null, val returnTo: MenuNavigation = Chats, val initialMessage: String? = null) : MenuNavigation()
@@ -189,6 +195,7 @@ class MenuActivity : ComponentActivity() {
                                   else postulacionesRecibidas.values.flatten().count { it.estado == "pendiente" }
 
             var currentScreen by remember { mutableStateOf<MenuNavigation>(Main) }
+            var cameFromMenu by remember { mutableStateOf(false) }
             fun abrirTurnoDesdeAviso(solicitudId: String?) {
                 currentScreen = Requests
                 if (solicitudId.isNullOrBlank() || '/' in solicitudId) return
@@ -227,7 +234,7 @@ class MenuActivity : ComponentActivity() {
                     is Settings -> "SETTINGS"
                     Chats -> "CHATS"
                     Notifications -> "NOTIFICATIONS"
-                    SocialManagement -> "SOCIAL"
+                    is SocialManagement -> "SOCIAL"
                     History -> "HISTORY"
                     MapaCuidadores -> "MAPA_CUIDADORES"
                     is OtherFicha -> "OTHER_FICHA"
@@ -254,7 +261,7 @@ class MenuActivity : ComponentActivity() {
                 val chatId = intent.getStringExtra("chatId") ?: ""
 
                 when (target) {
-                    "OTHER_FICHA" -> if (uid.isNotBlank() && target != null) currentScreen = OtherFicha(uid, returnTo = SocialManagement)
+                    "OTHER_FICHA" -> if (uid.isNotBlank() && target != null) currentScreen = OtherFicha(uid, returnTo = SocialManagement(currentScreen))
                     "CHATS" -> currentScreen = Chats
                     "NOTIFICATIONS" -> currentScreen = Notifications
                     "SOLICITUDES" -> currentScreen = Requests
@@ -304,7 +311,11 @@ class MenuActivity : ComponentActivity() {
                 }
             }
 
-            BackHandler(enabled = currentScreen != Main) {
+            BackHandler(enabled = drawerState.isOpen || currentScreen != Main) {
+                if (drawerState.isOpen) {
+                    scope.launch { drawerState.close() }
+                    return@BackHandler
+                }
                 currentScreen = when (val cs = currentScreen) {
                     Profile -> Main
                     EditProfile -> Profile
@@ -327,7 +338,7 @@ class MenuActivity : ComponentActivity() {
                     is CobroDetalle -> cs.returnTo
                     is Chat -> cs.returnTo
                     is OtherFicha -> cs.returnTo
-                    SocialManagement -> Profile
+                    is SocialManagement -> cs.returnTo
                     MapaCuidadores -> Main
                     Main -> Main
                 }
@@ -343,15 +354,15 @@ class MenuActivity : ComponentActivity() {
             }
 
             CuidaleAppTheme(darkTheme = isDark) {
+                val mainTabs = remember { listOf(Notifications, Requests, Main, Chats, Profile) }
+                val tabIndex = mainTabs.indexOf(currentScreen)
                 fun getScreenWeight(nav: MenuNavigation): Int {
+                    val index = mainTabs.indexOf(nav)
+                    if (index >= 0) return index
                     return when (nav) {
-                        Notifications -> 0
-                        Requests -> 1
-                        Main -> 2
-                        Chats -> 3
-                        Billetera -> 4
-                        is Settings -> 5
-                        Transferencias -> 6
+                        Billetera -> 5
+                        is Settings -> 6
+                        Transferencias -> 7
                         else -> 10
                     }
                 }
@@ -405,6 +416,7 @@ class MenuActivity : ComponentActivity() {
                                                 onToggleTheme = { menuViewModel.toggleTheme() },
                                                 onProfileClick = {
                                                     scope.launch { drawerState.close() }
+                                                    cameFromMenu = true
                                                     currentScreen = Profile
                                                 },
                                                 onFichaClick = {
@@ -417,7 +429,7 @@ class MenuActivity : ComponentActivity() {
                                                 },
                                                 onSocialClick = {
                                                     scope.launch { drawerState.close() }
-                                                    currentScreen = SocialManagement
+                                                    currentScreen = SocialManagement(currentScreen)
                                                 },
                                                 onMapClick = {
                                                     scope.launch { drawerState.close() }
@@ -438,9 +450,7 @@ class MenuActivity : ComponentActivity() {
                                         }
                                     }
                                 },
-                                gesturesEnabled = currentScreen == Main || currentScreen == Profile || 
-                                                 currentScreen == Chats || currentScreen == Notifications || 
-                                                 currentScreen == Requests
+                                gesturesEnabled = false
                             ) {
                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                     Scaffold(
@@ -455,12 +465,99 @@ class MenuActivity : ComponentActivity() {
                                                     }
                                                 }
                                             },
+                                        topBar = {
+                                            val title = when (currentScreen) {
+                                                Main -> if (userData.rol == "cuidador") R.string.menu_title_patients else R.string.menu_title_caregivers
+                                                Notifications -> R.string.notif_tray_title
+                                                Requests -> R.string.solicitudes_titulo
+                                                Chats -> R.string.chats_title
+                                                Profile -> R.string.profile_my_profile_upper
+                                                is SocialManagement -> R.string.nav_social
+                                                else -> null
+                                            }
+                                            if (title != null) {
+                                                Surface(color = MaterialTheme.colorScheme.surface) {
+                                                    Row(
+                                                        Modifier.fillMaxWidth()
+                                                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                                                            .heightIn(min = 64.dp)
+                                                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        val backTo = when (val screen = currentScreen) {
+                                                            Profile -> if (cameFromMenu) Main else null
+                                                            is SocialManagement -> screen.returnTo
+                                                            else -> null
+                                                        }
+                                                        if (backTo != null) {
+                                                            IconButton(onClick = { currentScreen = backTo }) {
+                                                                Icon(Icons.Default.ArrowBack, stringResource(R.string.cd_back))
+                                                            }
+                                                        }
+                                                        AnimatedContent(
+                                                            targetState = currentScreen,
+                                                            transitionSpec = {
+                                                                val mainTabsList = listOf<com.example.cuidaleapp.activities.MenuNavigation>(Notifications, Requests, Main, Chats, Profile)
+                                                                val iIdx = mainTabsList.indexOf(initialState)
+                                                                val tIdx = mainTabsList.indexOf(targetState)
+                                                                val dir = if (tIdx >= iIdx && iIdx >= 0 && tIdx >= 0) 1 else -1
+                                                                (slideInHorizontally(tween(260)) { it * dir } + fadeIn(tween(260))) togetherWith
+                                                                    (slideOutHorizontally(tween(260)) { -it * dir } + fadeOut(tween(260)))
+                                                            },
+                                                            label = "titleTransition",
+                                                            modifier = Modifier.weight(1f)
+                                                        ) { screen ->
+                                                            val tId = when (screen) {
+                                                                Main -> if (userData.rol == "cuidador") R.string.menu_title_patients else R.string.menu_title_caregivers
+                                                                Notifications -> R.string.notif_tray_title
+                                                                Requests -> R.string.solicitudes_titulo
+                                                                Chats -> R.string.chats_title
+                                                                Profile -> R.string.profile_my_profile_upper
+                                                                is SocialManagement -> R.string.nav_social
+                                                                else -> R.string.menu_title_patients
+                                                            }
+                                                            Column(verticalArrangement = Arrangement.Center) {
+                                                                Text(
+                                                                    stringResource(tId),
+                                                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                                                )
+                                                                val subtitle = when (screen) {
+                                                                    Main -> if (userData.rol == "cuidador") "Pacientes disponibles en tu zona" else "Cuidadores calificados para contratar"
+                                                                    Notifications -> "Avisos, pagos y actualizaciones en tiempo real"
+                                                                    Requests -> "Administra postulaciones y solicitudes activas"
+                                                                    Chats -> "Conversaciones privadas con tu red"
+                                                                    Profile -> "Tu información personal y preferencias"
+                                                                    is SocialManagement -> "Gestiona tus contactos y vínculos"
+                                                                    else -> ""
+                                                                }
+                                                                if (subtitle.isNotEmpty()) {
+                                                                    Text(
+                                                                        subtitle,
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                                                        maxLines = 1,
+                                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                        if (currentScreen == Profile) {
+                                                            IconButton(onClick = { currentScreen = Settings() }) {
+                                                                Icon(Icons.Default.Settings, stringResource(R.string.cd_settings))
+                                                            }
+                                                        } else if (tabIndex >= 0) {
+                                                            CuidaleCircularMenuButton(
+                                                                onClick = { scope.launch { drawerState.open() } }
+                                                            ) {
+                                                                Icon(Icons.Default.Menu, "Abrir menú", tint = MaterialTheme.colorScheme.onPrimary)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
                                         bottomBar = {
-                                            val showBottomBar = currentScreen == Main || currentScreen == Profile || 
-                                                              currentScreen == Chats || currentScreen == Notifications || 
-                                                              currentScreen == Requests
-                                            
-                                            if (showBottomBar) {
+                                            if (tabIndex >= 0) {
                                                 CuidaleBottomBar(
                                                     selectedTab = when(currentScreen) {
                                                         Main -> "home"
@@ -474,6 +571,7 @@ class MenuActivity : ComponentActivity() {
                                                     pendingNotifs = pendingNotifs,
                                                     pendingRequests = pendingRequests,
                                                     onTabSelected = { tab ->
+                                                        cameFromMenu = (tab == "profile")
                                                         currentScreen = when (tab) {
                                                             "chats" -> Chats
                                                             "notifications" -> Notifications
@@ -493,21 +591,43 @@ class MenuActivity : ComponentActivity() {
                                             modifier = Modifier
                                                 .padding(innerPadding)
                                                 .fillMaxSize()
+                                                .then(
+                                                    if (tabIndex >= 0 && drawerState.isClosed) {
+                                                        Modifier.pointerInput(tabIndex) {
+                                                            var distance = 0f
+                                                            detectHorizontalDragGestures(
+                                                                onDragStart = { distance = 0f },
+                                                                onDragEnd = {
+                                                                    if (kotlin.math.abs(distance) >= 56.dp.toPx()) {
+                                                                        val next = tabIndex + if (distance < 0f) 1 else -1
+                                                                        mainTabs.getOrNull(next)?.let {
+                                                                            cameFromMenu = false
+                                                                            currentScreen = it
+                                                                        }
+                                                                    }
+                                                                },
+                                                                onHorizontalDrag = { _, amount -> distance += amount }
+                                                            )
+                                                        }
+                                                    } else Modifier
+                                                )
                                         ) {
                                             AnimatedContent(
                                                 targetState = currentScreen,
-                                                modifier = Modifier.fillMaxSize(),
+                                                modifier = Modifier.fillMaxSize().clipToBounds(),
                                                 transitionSpec = {
-                                                        val duration = 500
+                                                        val duration = 280
                                                         val initialS = initialState
                                                         val targetS = targetState
                                                         val initialWeight = getScreenWeight(initialS)
                                                         val targetWeight = getScreenWeight(targetS)
                                                         
                                                         val isGoingBack = when {
+                                                            initialS is SocialManagement && targetS == initialS.returnTo -> true
+                                                            targetS is SocialManagement && initialS == targetS.returnTo -> false
                                                             initialS is Chat && targetS == Chats -> true
                                                             initialS is ReviewRequest && targetS == Requests -> true
-                                                            initialS is OtherFicha && (targetS == Main || targetS == Search) -> true
+                                                            initialS is OtherFicha && targetS == initialS.returnTo -> true
                                                             initialS == EditProfile && targetS == Profile -> true
                                                             initialS is Ficha && targetS == Profile -> true
                                                             initialS is Settings && targetS == Profile -> true
@@ -516,30 +636,19 @@ class MenuActivity : ComponentActivity() {
                                                             else -> false
                                                         }
 
-                                                        val enterTransition = if (isGoingBack) {
-                                                            slideInHorizontally(tween(duration, easing = FastOutSlowInEasing)) { -it } + 
-                                                            fadeIn(tween(duration)) +
-                                                            scaleIn(initialScale = 0.92f, animationSpec = tween(duration, easing = FastOutSlowInEasing))
-                                                        } else {
-                                                            slideInHorizontally(tween(duration, easing = FastOutSlowInEasing)) { it } + 
-                                                            fadeIn(tween(duration)) +
-                                                            scaleIn(initialScale = 1.08f, animationSpec = tween(duration, easing = FastOutSlowInEasing))
-                                                        }
-
-                                                        val exitTransition = if (isGoingBack) {
-                                                            slideOutHorizontally(tween(duration, easing = FastOutSlowInEasing)) { it } + 
-                                                            fadeOut(tween(duration)) +
-                                                            scaleOut(targetScale = 1.08f, animationSpec = tween(duration, easing = FastOutSlowInEasing))
-                                                        } else {
-                                                            slideOutHorizontally(tween(duration, easing = FastOutSlowInEasing)) { -it } + 
-                                                            fadeOut(tween(duration)) +
-                                                            scaleOut(targetScale = 0.92f, animationSpec = tween(duration, easing = FastOutSlowInEasing))
-                                                        }
+                                                        val enterTransition = slideInHorizontally(
+                                                            tween(duration, easing = FastOutSlowInEasing)
+                                                        ) { if (isGoingBack) -it else it }
+                                                        val exitTransition = slideOutHorizontally(
+                                                            tween(duration, easing = FastOutSlowInEasing)
+                                                        ) { if (isGoingBack) it else -it }
 
                                                         enterTransition togetherWith exitTransition
                                                     },
                                                     label = "MenuNavigationAnimation"
                                                 ) { cs ->
+                                                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(CuidaleThemeExtras.gradient.top, CuidaleThemeExtras.gradient.bottom)))) {
+                                                    CompositionLocalProvider(LocalMainTabHeader provides (cs in mainTabs || cs is SocialManagement)) {
                                                     when (cs) {
                                                         Main -> {
                                                             MenuScreen(
@@ -569,7 +678,7 @@ class MenuActivity : ComponentActivity() {
                                                                 fichaViewModel = fichaViewModel,
                                                                 onNavigateBack = { currentScreen = Main },
                                                                 onSettingsClick = { currentScreen = Settings() },
-                                                                onSocialClick = { currentScreen = SocialManagement },
+                                                                onSocialClick = { currentScreen = SocialManagement(Profile) },
                                                                 onTabSelected = { tab ->
                                                                     currentScreen = when (tab) {
                                                                         "chats" -> Chats
@@ -641,13 +750,7 @@ class MenuActivity : ComponentActivity() {
                                                         Notifications -> {
                                                             NotificationsScreen(
                                                                 notificationsViewModel = notificationsViewModel,
-                                                                menuButton = {
-                                                                    CuidaleCircularMenuButton(
-                                                                        onClick = { scope.launch { drawerState.open() } }
-                                                                    ) {
-                                                                        Icon(Icons.Default.Menu, "Abrir menú", tint = Color.White)
-                                                                    }
-                                                                },
+                                                                menuButton = {},
                                                                 onNotificationClick = { notification ->
                                                                     when (notification.tipo) {
                                                                         "solicitud_vinculo", "nuevo_usuario", "nuevo_usuario_zona" -> {
@@ -830,10 +933,10 @@ class MenuActivity : ComponentActivity() {
                                                                 }
                                                             )
                                                         }
-                                                        SocialManagement -> {
+                                                        is SocialManagement -> {
                                                             SocialManagementScreen(
-                                                                onNavigateBack = { currentScreen = Profile },
-                                                                onUserClick = { uid -> currentScreen = OtherFicha(uid, returnTo = SocialManagement) },
+                                                                onNavigateBack = { currentScreen = cs.returnTo },
+                                                                onUserClick = { uid -> currentScreen = OtherFicha(uid, returnTo = cs) },
                                                                 favoritosViewModel = favoritosViewModel,
                                                                 vinculosViewModel = vinculosViewModel
                                                             )
@@ -931,46 +1034,12 @@ class MenuActivity : ComponentActivity() {
                                                             )
                                                         }
                                                     }
-                                                }
-                                            }
-
-                                            val showMenuButton = currentScreen == Main || currentScreen == Chats ||
-                                                               currentScreen == Requests
-                                            
-                                            if (showMenuButton) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .windowInsetsPadding(WindowInsets.statusBars)
-                                                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.align(Alignment.CenterEnd),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        if (currentScreen == Main) {
-                                                            IconButton(
-                                                                onClick = { searchViewModel.refresh() },
-                                                                modifier = Modifier
-                                                                    .size(44.dp)
-                                                                    .background(Color.White.copy(alpha = 0.2f), CircleShape)
-                                                            ) {
-                                                                Icon(
-                                                                    Icons.Default.Refresh,
-                                                                    "Recargar",
-                                                                    tint = Color.White,
-                                                                    modifier = Modifier.size(20.dp)
-                                                                )
-                                                            }
-                                                            Spacer(modifier = Modifier.width(12.dp))
-                                                        }
-
-                                                        CuidaleCircularMenuButton(
-                                                            onClick = { scope.launch { drawerState.open() } }
-                                                        )
+                                                    }
                                                     }
                                                 }
                                             }
+
+
                                         }
                                     }
                                 }

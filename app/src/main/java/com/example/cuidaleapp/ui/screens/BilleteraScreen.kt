@@ -534,11 +534,11 @@ private fun ContenidoBilletera(
 
         if (cobrosVisibles.isEmpty()) {
             item {
-                Text(
-                    stringResource(R.string.billetera_sin_cobros),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.7f)
-                )
+                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+                    com.example.cuidaleapp.ui.components.CuidaleEmptyState(
+                        stringResource(R.string.billetera_sin_cobros), "", Icons.Default.AccountBalanceWallet, compact = true
+                    )
+                }
             }
         } else {
             items(cobrosVisibles, key = { it.id }) { cobro ->
@@ -571,11 +571,11 @@ private fun ContenidoBilletera(
 
         if (transferencias.isEmpty()) {
             item {
-                Text(
-                    stringResource(R.string.transferencias_vacias),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.7f)
-                )
+                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+                    com.example.cuidaleapp.ui.components.CuidaleEmptyState(
+                        stringResource(R.string.transferencias_vacias), "", Icons.Default.AccountBalanceWallet, compact = true
+                    )
+                }
             }
         } else {
             items(transferencias.take(4), key = { it.id.ifBlank { it.hashCode().toString() } }) { mov ->
@@ -885,20 +885,10 @@ private fun PantallaRetiro(
 
                 if (paso == 0) {
                     if (cuentas.isEmpty()) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                "No tienes cuentas de destino.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Button(onClick = onGestionarCuentas) {
-                                Text("Ir a Mis cuentas")
-                            }
-                        }
+                        com.example.cuidaleapp.ui.components.CuidalePlaceholder(
+                            "No tienes cuentas de destino.", "", Icons.Default.AccountBalanceWallet,
+                            actionText = "Ir a Mis cuentas", onActionClick = onGestionarCuentas
+                        )
                     } else {
                         LazyColumn(
                             modifier = Modifier.weight(1f),

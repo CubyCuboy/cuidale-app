@@ -2,9 +2,8 @@ package com.example.cuidaleapp.ui.screens
 
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
@@ -38,6 +37,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.cuidaleapp.ui.components.LocalMainTabHeader
 import com.example.cuidaleapp.R
 import com.example.cuidaleapp.models.Notification
 import com.example.cuidaleapp.models.UserData
@@ -115,21 +115,21 @@ fun NotificationsScreen(
 
     val colores = MaterialTheme.colorScheme
     Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = CuidaleThemeExtras.notificationBackground,
+        modifier = Modifier.fillMaxSize().background(CuidaleThemeExtras.screenBackground),
+        color = Color.Transparent,
         contentColor = colores.onSurface
     ) {
         Column(
             Modifier.fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         ) {
-            Row(
+            if (!LocalMainTabHeader.current || sinLeer > 0) Row(
                 Modifier.fillMaxWidth().padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(
+                    if (!LocalMainTabHeader.current) Text(
                         text = stringResource(R.string.notif_tray_title),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
@@ -216,13 +216,13 @@ fun NotificationsScreen(
                             )
                         }
                         items(filas, key = { it.clave }) { fila ->
-                            val visibilidad = remember { androidx.compose.animation.core.MutableTransitionState(false) }
                             val visible = fila.ultimo.id !in salientes
+                            val visibilidad = remember { androidx.compose.animation.core.MutableTransitionState(visible) }
                             LaunchedEffect(visible) { visibilidad.targetState = visible }
                             AnimatedVisibility(
                                 visibleState = visibilidad,
                                 modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = tween(230)),
-                                enter = fadeIn(tween(300)) + slideInVertically(tween(300)) { it / 5 },
+                                enter = EnterTransition.None,
                                 exit = fadeOut(tween(260)) + slideOutHorizontally(tween(260)) { it / 3 } +
                                     shrinkVertically(tween(300))
                             ) {

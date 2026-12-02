@@ -155,20 +155,19 @@ fun HardShadowButton(
 
 @Composable
 fun CuidaleCircularMenuButton(onClick: () -> Unit, modifier: Modifier = Modifier, icon: @Composable (() -> Unit) = { Icon(imageVector = Icons.Default.Menu, contentDescription = null, tint = Color.White) }) {
-    val shadows = CuidaleThemeExtras.shadows
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(targetValue = if (isPressed) 0.9f else 1f, label = "circleScale")
 
-    Box(modifier = modifier.size(56.dp).graphicsLayer { scaleX = scale; scaleY = scale }.offset(x = 4.dp, y = 4.dp).background(shadows.hardShadowPrimary.copy(alpha = 0.3f), CircleShape)) { 
+    Box(modifier = modifier.size(56.dp).graphicsLayer { scaleX = scale; scaleY = scale }) {
         IconButton(
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             },
             interactionSource = interactionSource,
-            modifier = Modifier.matchParentSize().offset(x = (-4).dp, y = (-4).dp).background(MaterialTheme.colorScheme.primary, CircleShape)
+            modifier = Modifier.matchParentSize().background(MaterialTheme.colorScheme.primary, CircleShape)
         ) { 
             icon()
         } 

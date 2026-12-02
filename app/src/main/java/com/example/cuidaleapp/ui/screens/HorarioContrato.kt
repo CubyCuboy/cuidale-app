@@ -13,6 +13,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.cuidaleapp.models.SolicitudCuidado
 import com.example.cuidaleapp.utils.FirebaseFunctionsApi
+import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 import com.example.cuidaleapp.utils.MontoUtils
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.IgnoreExtraProperties
@@ -101,19 +102,26 @@ internal fun CalendarioPlan(
                         val marcado = dia in seleccion
                         val pasadoRealizado = esPasado && (dia in turnosPasadosRealizados || marcado)
 
+                        val colors = MaterialTheme.colorScheme
                         val (colorFondo, colorTexto) = when {
-                            esPasado && pasadoRealizado -> androidx.compose.ui.graphics.Color(0xFF7A9A7A) to androidx.compose.ui.graphics.Color.White // Verde grisáceo
-                            esPasado -> androidx.compose.ui.graphics.Color(0xFFCFD8DC) to androidx.compose.ui.graphics.Color(0xFF546E7A) // Past unselected (past days not taken)
-                            esHoy -> if (marcado) androidx.compose.ui.graphics.Color(0xFF1565C0) to androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color(0xFF2196F3) to androidx.compose.ui.graphics.Color.White // En azul
-                            marcado -> androidx.compose.ui.graphics.Color(0xFFA5D6A7) to androidx.compose.ui.graphics.Color(0xFF1B3B1B) // Verdes claro (selected days)
-                            else -> androidx.compose.ui.graphics.Color(0xFFE0E0E0) to androidx.compose.ui.graphics.Color(0xFF424242) // Grises (unselected future/today days)
+                            pasadoRealizado -> CuidaleThemeExtras.successContainer to colors.onSurface
+                            esPasado -> colors.surfaceVariant to colors.onSurfaceVariant
+                            esHoy -> colors.primary to colors.onPrimary
+                            marcado -> CuidaleThemeExtras.successContainer to colors.onSurface
+                            else -> colors.surface to colors.onSurface
+                        }
+                        val borderColor = when {
+                            esHoy && marcado -> colors.onPrimary
+                            marcado || pasadoRealizado -> CuidaleThemeExtras.customColors.success
+                            else -> colors.outline
                         }
 
                         Surface(
                             modifier = Modifier.weight(1f).height(40.dp)
                                 .selectable(marcado, habilitado(dia), Role.Checkbox) { onDia(dia) },
                             shape = MaterialTheme.shapes.small,
-                            color = colorFondo
+                            color = colorFondo,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(

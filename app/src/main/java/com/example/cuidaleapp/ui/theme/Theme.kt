@@ -141,6 +141,22 @@ object CuidaleThemeExtras {
     val customColors: CuidaleCustomColors
         @Composable get() = LocalCuidaleCustomColors.current
 
+    val screenBackground: Brush
+        @Composable get() {
+            val colors = MaterialTheme.colorScheme
+            return if (customColors.isDark) {
+                Brush.verticalGradient(listOf(gradient.top, colors.background, gradient.bottom))
+            } else {
+                androidx.compose.ui.graphics.SolidColor(colors.background)
+            }
+        }
+
+    val requestSurface: Color
+        @Composable get() = if (customColors.isDark) CuidaleRequestSurfaceDark else CuidaleRequestSurfaceLight
+
+    val requestBorder: Color
+        @Composable get() = if (customColors.isDark) CuidaleRequestBorderDark else CuidaleRequestBorderLight
+
     val brand: Color
         @Composable get() = MaterialTheme.colorScheme.secondary
 
