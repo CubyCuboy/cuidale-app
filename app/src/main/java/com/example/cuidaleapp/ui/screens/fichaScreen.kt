@@ -81,7 +81,7 @@ fun FichaScreen(
     val accentColor = if (role == "cuidador") MaterialTheme.colorScheme.primary else customColors.successStrong
     val textColor = MaterialTheme.colorScheme.onSurface
     val secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val panelBg = customColors.panelBackground
+    val panelBg = MaterialTheme.colorScheme.surface
 
     LaunchedEffect(startInEditMode, isOnline) {
         if (startInEditMode && isOnline) {
@@ -112,7 +112,7 @@ fun FichaScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(if (isOnline) accentColor else Color.Gray)
+                        .background(MaterialTheme.colorScheme.surface)
                         .statusBarsPadding()
                 ) {
                     Column {
@@ -130,21 +130,21 @@ fun FichaScreen(
                                         onNavigateBack()
                                     }
                                 },
-                                modifier = Modifier.background(Color.Black.copy(alpha = 0.3f), CircleShape)
+                                modifier = Modifier
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back), tint = Color.White)
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back), tint = MaterialTheme.colorScheme.onSurface)
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(
                                     text = if (role == "cuidador") stringResource(R.string.ficha_title_caregiver) else stringResource(R.string.ficha_title_patient),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = if (!isOnline) stringResource(R.string.ficha_offline_mode) else if (state is FichaState.Editing || (state is FichaState.NotFound)) stringResource(R.string.ficha_completing_info) else stringResource(R.string.ficha_info_saved),
                                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                    color = Color.White.copy(alpha = 0.9f)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -296,18 +296,18 @@ fun ModernPersonalDataCard(
     HardShadowPanel(
         backgroundColor = cardColor,
         shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = 0.2f),
-        cornerRadius = 16.dp,
-        contentPadding = PaddingValues(16.dp)
+        cornerRadius = 14.dp,
+        contentPadding = PaddingValues(14.dp)
     ) {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Surface(
-                modifier = Modifier.size(72.dp),
+                modifier = Modifier.size(96.dp),
                 shape = CircleShape,
-                color = Color.Gray.copy(alpha = 0.1f),
-                border = BorderStroke(1.dp, primaryText.copy(alpha = 0.1f))
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.5.dp, CuidaleThemeExtras.brand)
             ) {
                 if (fotoUrl.isNotEmpty()) {
                     coil3.compose.SubcomposeAsyncImage(
@@ -336,7 +336,7 @@ fun ModernPersonalDataCard(
                 }
             }
 
-            Spacer(modifier = Modifier.width(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -814,7 +814,7 @@ fun CaregiverEditFlow(
                             text = stringResource(R.string.action_back),
                             onClick = { step = 1 },
                             modifier = Modifier.weight(1f).height(58.dp),
-                            containerColor = if (isDark) Color.White.copy(alpha = 0.1f) else Color(0xFFF5F5F5),
+                            containerColor = if (isDark) Color.White.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = if (isDark) Color.White else Color.DarkGray,
                             shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = if (isDark) 0.15f else 0.1f),
                             isDark = isDark
@@ -1210,7 +1210,7 @@ fun CaregiverEditFlow(
                             text = stringResource(R.string.action_back),
                             onClick = { if (subSeccion == 1) subSeccion = 0 else step = 2 },
                             modifier = Modifier.weight(1f).height(58.dp),
-                            containerColor = if (isDark) Color.White.copy(alpha = 0.1f) else Color(0xFFF5F5F5),
+                            containerColor = if (isDark) Color.White.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = if (isDark) Color.White else Color.DarkGray,
                             shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = if (isDark) 0.15f else 0.1f),
                             isDark = isDark

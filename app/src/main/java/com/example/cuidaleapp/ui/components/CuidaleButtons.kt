@@ -34,7 +34,7 @@ import kotlin.math.roundToInt
 @Composable
 fun HardShadowButton(
     text: String,
-    modifier: Modifier = Modifier.fillMaxWidth().height(58.dp),
+    modifier: Modifier = Modifier.fillMaxWidth().height(44.dp),
     containerColor: Color = MaterialTheme.colorScheme.primary,
     contentColor: Color = MaterialTheme.colorScheme.onPrimary,
     shadowColor: Color = CuidaleThemeExtras.shadows.hardShadowPrimary,
@@ -44,7 +44,7 @@ fun HardShadowButton(
     errorText: String? = null,
     isDark: Boolean = CuidaleThemeExtras.customColors.isDark,
     enabled: Boolean = true,
-    cornerRadius: Dp = 12.dp,
+    cornerRadius: Dp = 10.dp,
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -75,17 +75,7 @@ fun HardShadowButton(
     val animatedContainerColor by animateColorAsState(targetValue = targetContainerColor, animationSpec = tween(400), label = "buttonContainerColor")
     val finalContentColor = if (!enabled) (if (isDark) Color.White.copy(alpha = 0.4f) else Color.Gray) else if (isErrorMode) Color.White else contentColor
     val animatedContentColor by animateColorAsState(targetValue = finalContentColor, animationSpec = tween(400), label = "buttonContentColor")
-    val targetShadowColor = if (!enabled) Color.Transparent else if (isErrorMode) colors.errorContainer.copy(alpha = 0.7f) else shadowColor
-    val animatedShadowColor by animateColorAsState(targetValue = targetShadowColor, animationSpec = tween(400), label = "buttonShadowColor")
     val errorBorderWidth by animateDpAsState(targetValue = if (isErrorMode) 2.dp else 0.dp, animationSpec = tween(400), label = "errorBorder")
-
-    val buttonBrush = if (!enabled || isErrorMode) {
-        Brush.linearGradient(listOf(animatedContainerColor, animatedContainerColor))
-    } else if (isDark) {
-        Brush.linearGradient(listOf(animatedContainerColor, Color(0xFF64B5F6).copy(alpha = 0.9f)))
-    } else {
-        Brush.linearGradient(listOf(animatedContainerColor, animatedContainerColor.copy(alpha = 0.92f)))
-    }
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -100,24 +90,11 @@ fun HardShadowButton(
         label = "buttonScale"
     )
 
-    val shadowOffset = 5.dp
-
     Box(
         modifier = modifier
             .graphicsLayer(scaleX = scale, scaleY = scale)
             .offset { IntOffset(shakeOffset.value.roundToInt(), 0) }
-            .padding(bottom = shadowOffset, end = shadowOffset)
     ) {
-        if (enabled || isErrorMode) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .offset(x = shadowOffset, y = shadowOffset)
-                    .clip(RoundedCornerShape(cornerRadius))
-                    .background(animatedShadowColor)
-            )
-        }
-
         Button(
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -138,7 +115,7 @@ fun HardShadowButton(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(buttonBrush)
+                    .background(animatedContainerColor)
                     .border(
                         width = errorBorderWidth,
                         color = colors.onErrorContainer.copy(alpha = 0.3f),
@@ -169,7 +146,7 @@ fun HardShadowButton(
                         Icon(imageVector = Icons.Default.Close, contentDescription = null, tint = animatedContentColor)
                         Spacer(modifier = Modifier.width(8.dp))
                     }
-                    Text(text = if (isErrorMode && errorText != null) errorText else text, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = animatedContentColor, textAlign = TextAlign.Center, maxLines = 1)
+                    Text(text = if (isErrorMode && errorText != null) errorText else text, style = MaterialTheme.typography.labelLarge, color = animatedContentColor, textAlign = TextAlign.Center, maxLines = 1)
                 }
             }
         }

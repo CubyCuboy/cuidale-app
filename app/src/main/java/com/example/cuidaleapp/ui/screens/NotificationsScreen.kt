@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandMore
@@ -29,7 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -114,16 +114,9 @@ fun NotificationsScreen(
     }
 
     val colores = MaterialTheme.colorScheme
-    val gradient = CuidaleThemeExtras.gradient
-    val fondoGradiente = Brush.verticalGradient(
-        listOf(
-            gradient.top.copy(alpha = if (CuidaleThemeExtras.customColors.isDark) 0.32f else 0.20f),
-            colores.surface
-        )
-    )
     Surface(
-        modifier = Modifier.fillMaxSize().background(fondoGradiente),
-        color = Color.Transparent,
+        modifier = Modifier.fillMaxSize(),
+        color = CuidaleThemeExtras.notificationBackground,
         contentColor = colores.onSurface
     ) {
         Column(
@@ -151,7 +144,7 @@ fun NotificationsScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item(key = "filtro") {
                     SelectorBandeja(filtro, soloNoLeidas) { categoria, noLeidas ->
@@ -160,22 +153,28 @@ fun NotificationsScreen(
                     }
                 }
                 if (avisos.isNotEmpty()) item(key = "acciones_bandeja") {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().background(colores.surface, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         if (sinLeer > 0) {
-                            TextButton(onClick = notificationsViewModel::markAllAsRead) {
-                                Text("Marcar todas como leídas")
-                            }
+                            TextButton(
+                                onClick = notificationsViewModel::markAllAsRead,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 4.dp)
+                            ) { Text("Marcar todas como leídas", modifier = Modifier.fillMaxWidth()) }
+                        } else {
+                            Spacer(Modifier.weight(1f))
                         }
                         TextButton(
                             onClick = { borrarTodas = avisos.map(Notification::id) },
-                            colors = ButtonDefaults.textButtonColors(contentColor = CuidaleThemeExtras.notificationDestructiveText)
-                        ) {
-                            Icon(Icons.Default.DeleteOutline, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Eliminar todas")
-                        }
+                            colors = ButtonDefaults.textButtonColors(contentColor = CuidaleThemeExtras.notificationDestructiveText),
+                            contentPadding = PaddingValues(horizontal = 4.dp)
+                        ) { Text("Eliminar todas") }
                     }
                 }
+
                 when {
                     cargando && avisos.isEmpty() -> item(key = "cargando") {
                         Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
@@ -370,19 +369,14 @@ private fun TarjetaNotificacion(
     val nombre = aviso.data["emisorNombre"] ?: remitente?.nombre
     val titulo = if (chat && !nombre.isNullOrBlank()) nombre else contenido.title
     val noLeida = fila.sinLeer > 0
-    val cardBg = if (noLeida) {
-        lerp(CuidaleThemeExtras.notificationSurface, estilo.color, if (CuidaleThemeExtras.customColors.isDark) 0.16f else 0.08f)
-    } else {
-        lerp(CuidaleThemeExtras.notificationSurface, estilo.color, if (CuidaleThemeExtras.customColors.isDark) 0.06f else 0.03f)
-    }
     Surface(
         modifier = Modifier.fillMaxWidth().semantics { stateDescription = if (noLeida) "Sin leer" else "Leída" },
-        shape = MaterialTheme.shapes.large,
-        color = cardBg,
+        shape = RoundedCornerShape(14.dp),
+        color = CuidaleThemeExtras.notificationSurface,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp, estilo.color.copy(alpha = if (noLeida) 0.35f else 0.15f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
-        Column(Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp, end = 12.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Box(
                     Modifier.size(42.dp).background(estilo.color.copy(alpha = .13f), CircleShape),
@@ -392,7 +386,7 @@ private fun TarjetaNotificacion(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (noLeida) Box(Modifier.size(7.dp).background(estilo.color, CircleShape))
-                        Text(titulo, Modifier.weight(1f), fontWeight = if (noLeida) FontWeight.Bold else FontWeight.Medium)
+                        Text(titulo, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = if (noLeida) FontWeight.Bold else FontWeight.Medium)
                     }
                     Text(
                         contenido.body,
@@ -407,16 +401,29 @@ private fun TarjetaNotificacion(
                     )
                 }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = abrir) { Text("Abrir") }
-                if (noLeida) TextButton(onClick = marcar) { Text("Marcar como leída") }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = abrir,
+                    modifier = Modifier.heightIn(min = 44.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) { Text("Abrir") }
+                Spacer(Modifier.weight(1f))
+                if (noLeida) TextButton(
+                    onClick = marcar,
+                    modifier = Modifier.weight(4f, fill = false),
+                    contentPadding = PaddingValues(horizontal = 4.dp)
+                ) { Text("Marcar como leída", textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
                 TextButton(
                     onClick = eliminar,
-                    colors = ButtonDefaults.textButtonColors(contentColor = CuidaleThemeExtras.notificationDestructiveText)
+                    modifier = Modifier.weight(3f, fill = false),
+                    colors = ButtonDefaults.textButtonColors(contentColor = CuidaleThemeExtras.notificationDestructiveText),
+                    contentPadding = PaddingValues(horizontal = 4.dp)
                 ) {
-                    Icon(Icons.Default.DeleteOutline, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (fila.avisos.size > 1) "Eliminar último aviso" else "Eliminar")
+                    Text(
+                        if (fila.avisos.size > 1) "Eliminar último aviso" else "Eliminar",
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
                 }
             }
         }

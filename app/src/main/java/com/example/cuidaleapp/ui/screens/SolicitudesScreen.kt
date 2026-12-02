@@ -1,6 +1,7 @@
 package com.example.cuidaleapp.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -51,8 +52,7 @@ fun SolicitudesScreen(
     onViewPatientDetails: (String) -> Unit,
     onViewCaregiverProfile: (String) -> Unit,
     onViewTasks: (SolicitudCuidado) -> Unit,
-    onNavigateToHistory: () -> Unit,
-    onNavigateToHorarios: (SolicitudCuidado) -> Unit
+    onNavigateToHistory: () -> Unit
 ) {
     val isOnline by ConnectivityObserver.isOnline.collectAsState()
     val misSolicitudes by viewModel.misSolicitudes.collectAsState()
@@ -73,50 +73,58 @@ fun SolicitudesScreen(
             onRefresh = { if (isOnline) viewModel.refreshData() },
             modifier = Modifier.weight(1f)
         ) {
-            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-                Text(
-                    text = stringResource(R.string.solicitudes_titulo),
-                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
-                )
+            Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(horizontal = 16.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.solicitudes_titulo),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (userData.rol == "representante") {
+                        CreateRequestButton(isOnline, onCreateRequest)
+                    }
+                }
 
                 Row(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { onNavigateToHistory() }) {
-                        Icon(Icons.Default.History, null, tint = Color.White)
+                        Icon(Icons.Default.History, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.solicitudes_historial), color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.solicitudes_historial), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                     }
                 }
 
                 if (!isOnline) {
                     Surface(
-                        color = Color.Black.copy(alpha = 0.2f),
+                        color = CuidaleThemeExtras.customColors.warningContainer,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
                     ) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.WifiOff, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.WifiOff, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(12.dp))
-                            Text(stringResource(R.string.solicitudes_offline_mensaje), color = Color.White, style = MaterialTheme.typography.bodySmall)
+                            Text(stringResource(R.string.solicitudes_offline_mensaje), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
 
                 if (userData.rol == "representante") {
-                    RepresentanteRequestsContent(
+                    RepresentanteRequestsLayout(
                         solicitudes = misSolicitudes,
                         postulacionesMap = postulacionesRecibidas,
                         isOnline = isOnline,
-                        onCreateRequest = onCreateRequest,
+                        onCreateRequest = null,
                         onEdit = onEditRequest,
                         onDelete = { if (isOnline) viewModel.eliminarSolicitud(it) },
                         onAccept = { sol, post -> if (isOnline) viewModel.aceptarCuidador(sol, post) {} },
                         onReject = { if (isOnline) viewModel.rechazarPostulacion(it) },
                         onViewCaregiverProfile = onViewCaregiverProfile,
                         onViewPatientDetails = onViewPatientDetails,
-                        onViewTasks = onViewTasks,
-                        onNavigateToHorarios = onNavigateToHorarios
+                        onViewTasks = onViewTasks
                     )
                 } else {
                     CuidadorRequestsContent(
@@ -128,12 +136,26 @@ fun SolicitudesScreen(
                         onViewDetails = onViewPatientDetails,
                         onViewTasks = onViewTasks,
                         onFinalizarYCobrar = onViewTasks,
-                        onCancelPostulacion = { if (isOnline) viewModel.eliminarPostulacionPorId(it) },
-                        onNavigateToHorarios = onNavigateToHorarios
+                        onCancelPostulacion = { if (isOnline) viewModel.eliminarPostulacionPorId(it) }
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CreateRequestButton(isOnline: Boolean, onCreateRequest: () -> Unit) {
+    Button(
+        onClick = onCreateRequest,
+        enabled = isOnline,
+        modifier = Modifier.heightIn(min = 44.dp),
+        shape = RoundedCornerShape(10.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Icon(Icons.Default.Add, null, Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(stringResource(R.string.solicitudes_crear_solicitud), style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -149,26 +171,34 @@ fun RepresentanteRequestsContent(
     onReject: (PostulacionCuidado) -> Unit,
     onViewCaregiverProfile: (String) -> Unit,
     onViewPatientDetails: (String) -> Unit,
-    onViewTasks: (SolicitudCuidado) -> Unit,
-    onNavigateToHorarios: (SolicitudCuidado) -> Unit
+    onViewTasks: (SolicitudCuidado) -> Unit
 ) {
-    Column {
-        HardShadowButton(
-            text = stringResource(R.string.solicitudes_crear_solicitud),
-            containerColor = if (isOnline) Color.White else Color.Gray,
-            contentColor = if (isOnline) MaterialTheme.colorScheme.primary else Color.White,
-            shadowColor = Color.Black.copy(alpha = 0.2f),
-            icon = Icons.Default.Add,
-            enabled = isOnline,
-            onClick = onCreateRequest
-        )
-        
-        Spacer(modifier = Modifier.height(24.dp))
-        
+    RepresentanteRequestsLayout(
+        solicitudes, postulacionesMap, isOnline, onCreateRequest, onEdit, onDelete,
+        onAccept, onReject, onViewCaregiverProfile, onViewPatientDetails, onViewTasks
+    )
+}
+
+@Composable
+private fun RepresentanteRequestsLayout(
+    solicitudes: List<SolicitudCuidado>,
+    postulacionesMap: Map<String, List<PostulacionCuidado>>,
+    isOnline: Boolean = true,
+    onCreateRequest: (() -> Unit)?,
+    onEdit: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onAccept: (SolicitudCuidado, PostulacionCuidado) -> Unit,
+    onReject: (PostulacionCuidado) -> Unit,
+    onViewCaregiverProfile: (String) -> Unit,
+    onViewPatientDetails: (String) -> Unit,
+    onViewTasks: (SolicitudCuidado) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (onCreateRequest != null) CreateRequestButton(isOnline, onCreateRequest)
         if (solicitudes.isEmpty()) {
             EmptyPlaceholder(stringResource(R.string.solicitudes_vacio_representante))
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 100.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 100.dp)) {
                 items(solicitudes, key = { it.id }) { sol ->
                     val applicants = postulacionesMap[sol.id]?.filter { it.estado == "pendiente" } ?: emptyList()
                     
@@ -181,7 +211,7 @@ fun RepresentanteRequestsContent(
                             "cerrada" -> stringResource(R.string.solicitudes_estado_activa)
                             else -> sol.estado.uppercase()
                         },
-                        statusColor = if (sol.estado == "abierta") Color(0xFF4CAF50) else Color(0xFF2196F3)
+                        statusColor = if (sol.estado == "abierta") CuidaleThemeExtras.customColors.warning else CuidaleThemeExtras.customColors.success
                     ) {
                         if (sol.estado == "cerrada" && sol.cuidadorNombre.isNotEmpty()) {
                             AssignedCaregiverRow(
@@ -191,16 +221,15 @@ fun RepresentanteRequestsContent(
                             )
                         }
                         
-                        Spacer(modifier = Modifier.height(20.dp))
+
                         
                         if (sol.estado == "cerrada") {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 val acuerdoOk = sol.estadoAcuerdo.isBlank() || sol.estadoAcuerdo == "acordado"
-                                ActionButton(text = stringResource(R.string.solicitudes_tareas), icon = Icons.Default.ListAlt, color = Color(0xFF4CAF50), modifier = Modifier.fillMaxWidth(), enabled = isOnline && acuerdoOk) { onViewTasks(sol) }
-                                ActionButton(text = "Horarios y Turnos", icon = Icons.Default.DateRange, color = Color(0xFF2196F3), modifier = Modifier.fillMaxWidth()) { onNavigateToHorarios(sol) }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    ActionButton(text = stringResource(R.string.solicitudes_detalles), icon = Icons.Default.Info, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f)) { onViewPatientDetails(sol.pacienteFichaId) }
-                                    ActionButton(text = stringResource(R.string.solicitudes_editar), icon = Icons.Default.Edit, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.weight(1f), enabled = isOnline) { onEdit(sol.id) }
+                                    CompactRequestAction(stringResource(R.string.solicitudes_tareas), Modifier.weight(1f), true, isOnline && acuerdoOk) { onViewTasks(sol) }
+                                    CompactRequestAction(stringResource(R.string.solicitudes_detalles), Modifier.weight(1f)) { onViewPatientDetails(sol.pacienteFichaId) }
+                                    CompactRequestAction(stringResource(R.string.solicitudes_editar), Modifier.weight(1f), enabled = isOnline) { onEdit(sol.id) }
                                 }
                                 if (!acuerdoOk) {
                                     Text(
@@ -213,14 +242,14 @@ fun RepresentanteRequestsContent(
                             }
                         } else {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ActionButton(text = stringResource(R.string.solicitudes_editar), icon = Icons.Default.Edit, color = MaterialTheme.colorScheme.secondary, enabled = isOnline) { onEdit(sol.id) }
+                                ActionButton(text = stringResource(R.string.solicitudes_editar), icon = Icons.Default.Edit, color = MaterialTheme.colorScheme.primary, enabled = isOnline) { onEdit(sol.id) }
                                 ActionOutlinedButton(text = stringResource(R.string.solicitudes_eliminar), icon = Icons.Default.Delete, color = MaterialTheme.colorScheme.error, enabled = isOnline) { onDelete(sol.id) }
                             }
                         }
                     }
                     
                     if (sol.estado == "abierta" && applicants.isNotEmpty()) {
-                        Text(stringResource(R.string.solicitudes_postulantes_count, applicants.size), style = MaterialTheme.typography.labelLarge, color = Color.White, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                        Text(stringResource(R.string.solicitudes_postulantes_count, applicants.size), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                         applicants.forEach { applicant ->
                             ApplicantMiniCard(applicant = applicant, isOnline = isOnline, onAccept = { onAccept(sol, applicant) }, onReject = { onReject(applicant) }, onViewProfile = { onViewCaregiverProfile(applicant.cuidadorUid) })
                         }
@@ -242,12 +271,11 @@ fun CuidadorRequestsContent(
     onViewDetails: (String) -> Unit,
     onViewTasks: (SolicitudCuidado) -> Unit,
     onFinalizarYCobrar: (SolicitudCuidado) -> Unit,
-    onCancelPostulacion: (String) -> Unit,
-    onNavigateToHorarios: (SolicitudCuidado) -> Unit
+    onCancelPostulacion: (String) -> Unit
 ) {
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 100.dp)) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 100.dp)) {
         if (solicitudesAceptadas.isNotEmpty()) {
-            item { Text(stringResource(R.string.solicitudes_servicios_activos), style = MaterialTheme.typography.titleMedium, color = Color.White) }
+            item { Text(stringResource(R.string.solicitudes_servicios_activos), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground) }
             items(solicitudesAceptadas, key = { it.id }) { sol ->
                 BaseSolicitudCard(
                     title = sol.nombrePaciente,
@@ -255,7 +283,7 @@ fun CuidadorRequestsContent(
                     imageUrl = sol.fotoPaciente,
                     representanteFoto = representantesFotos[sol.representanteUid] ?: "",
                     status = stringResource(R.string.solicitudes_estado_en_curso),
-                    statusColor = MaterialTheme.colorScheme.primary
+                    statusColor = CuidaleThemeExtras.customColors.success
                 ) {
                     Spacer(modifier = Modifier.height(20.dp))
                     val acuerdoOk = sol.estadoAcuerdo.isBlank() || sol.estadoAcuerdo == "acordado"
@@ -271,12 +299,9 @@ fun CuidadorRequestsContent(
                             )
                         }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionButton(text = stringResource(R.string.solicitudes_tareas), icon = Icons.Default.ListAlt, color = Color(0xFF4CAF50), modifier = Modifier.fillMaxWidth(), enabled = isOnline && acuerdoOk) { onViewTasks(sol) }
-                        ActionButton(text = "Horarios y Turnos", icon = Icons.Default.DateRange, color = Color(0xFF2196F3), modifier = Modifier.fillMaxWidth()) { onNavigateToHorarios(sol) }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ActionButton(text = stringResource(R.string.solicitudes_detalles), icon = Icons.Default.Info, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f)) { onViewDetails(sol.pacienteFichaId) }
-                        }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ActionButton(text = stringResource(R.string.solicitudes_tareas), icon = Icons.Default.ListAlt, color = MaterialTheme.colorScheme.primary, enabled = isOnline && acuerdoOk) { onViewTasks(sol) }
+                        ActionButton(text = stringResource(R.string.solicitudes_detalles), icon = Icons.Default.Info, color = MaterialTheme.colorScheme.primary) { onViewDetails(sol.pacienteFichaId) }
                     }
                     if (!acuerdoOk) {
                         Text(
@@ -289,7 +314,7 @@ fun CuidadorRequestsContent(
                     Spacer(modifier = Modifier.height(8.dp))
                     HardShadowButton(
                         text = stringResource(R.string.cobro_finalizar_y_cobrar),
-                        containerColor = if (isOnline) MaterialTheme.colorScheme.secondary else Color.Gray,
+                        containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = Color.White,
                         shadowColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f),
                         icon = Icons.Default.Check,
@@ -306,7 +331,7 @@ fun CuidadorRequestsContent(
 
         if (solicitudesDirigidas.isNotEmpty()) {
             item {
-                Text(stringResource(R.string.solicitudes_solicitudes_dirigidas), style = MaterialTheme.typography.titleMedium, color = Color.White)
+                Text(stringResource(R.string.solicitudes_solicitudes_dirigidas), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
             }
             items(solicitudesDirigidas, key = { it.id }) { sol ->
                 BaseSolicitudCard(
@@ -315,7 +340,7 @@ fun CuidadorRequestsContent(
                     imageUrl = sol.fotoPaciente,
                     representanteFoto = representantesFotos[sol.representanteUid] ?: "",
                     status = stringResource(R.string.solicitudes_estado_pendiente),
-                    statusColor = MaterialTheme.colorScheme.secondary
+                    statusColor = CuidaleThemeExtras.customColors.warning
                 ) {
                     Spacer(modifier = Modifier.height(16.dp))
                     if (sol.tarifaHora > 0L) {
@@ -354,7 +379,7 @@ fun CuidadorRequestsContent(
         if (postulacionesPendientes.isNotEmpty()) {
             item {
                 Spacer(modifier = Modifier.height(16.dp))
-                Text(stringResource(R.string.solicitudes_mis_postulaciones), style = MaterialTheme.typography.titleMedium, color = Color.White)
+                Text(stringResource(R.string.solicitudes_mis_postulaciones), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
             }
             items(postulacionesPendientes, key = { it.second.id }) { (sol, post) ->
                 PostulacionStatusCard(
@@ -386,12 +411,12 @@ fun BaseSolicitudCard(
 ) {
     val context = LocalContext.current
     HardShadowPanel(
-        backgroundColor = CuidaleThemeExtras.customColors.panelBackground,
+        backgroundColor = MaterialTheme.colorScheme.surface,
         shadowColor = Color.Black.copy(alpha = 0.1f)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(modifier = Modifier.size(50.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f))) {
+                Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).border(1.5.dp, CuidaleThemeExtras.brand, CircleShape)) {
                     val avatarUrl = representanteFoto.ifEmpty { imageUrl }
                     if (avatarUrl.isNotEmpty()) {
                         AsyncImage(
@@ -406,7 +431,7 @@ fun BaseSolicitudCard(
                             contentScale = ContentScale.Crop
                         )
                     } else {
-                        Icon(Icons.Default.Person, null, modifier = Modifier.align(Alignment.Center), tint = Color.White)
+                        Icon(Icons.Default.Person, null, modifier = Modifier.align(Alignment.Center), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Spacer(modifier = Modifier.width(12.dp))
@@ -414,25 +439,17 @@ fun BaseSolicitudCard(
                     Text(
                         text = title,
                         fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        modifier = Modifier.fadingEdge(Brush.horizontalGradient(0.95f to Color.Black, 1f to Color.Transparent))
+                        style = MaterialTheme.typography.titleMedium
                     )
-                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Surface(color = statusColor.copy(alpha = 0.1f), shape = CircleShape) {
-                    Text(
-                        text = status,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = statusColor
-                    )
-                }
+                com.example.cuidaleapp.ui.components.CuidaleStatusBadge(
+                    text = status,
+                    indicator = statusColor,
+                    container = if (statusColor == CuidaleThemeExtras.customColors.warning)
+                        CuidaleThemeExtras.customColors.warningContainer else CuidaleThemeExtras.successContainer
+                )
             }
-            Spacer(modifier = Modifier.height(14.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-            Spacer(modifier = Modifier.height(14.dp))
             content()
         }
     }
@@ -440,14 +457,15 @@ fun BaseSolicitudCard(
 
 @Composable
 fun AssignedCaregiverRow(name: String, photo: String, onViewProfile: () -> Unit) {
-    Spacer(modifier = Modifier.height(16.dp))
-    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
-    Spacer(modifier = Modifier.height(12.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        AsyncImage(model = photo, contentDescription = null, modifier = Modifier.size(36.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AsyncImage(model = photo, contentDescription = null, modifier = Modifier.size(36.dp).clip(CircleShape).border(1.5.dp, CuidaleThemeExtras.brand, CircleShape), contentScale = ContentScale.Crop)
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(stringResource(R.string.solicitudes_cuidador_asignado), style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+            Text(stringResource(R.string.solicitudes_cuidador_asignado), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
         }
         TextButton(onClick = onViewProfile) {
@@ -462,7 +480,8 @@ fun ActionButton(text: String, icon: ImageVector, color: Color, modifier: Modifi
         onClick = onClick,
         modifier = modifier.height(46.dp),
         enabled = enabled,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(10.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
         colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = Color.White)
     ) {
         Icon(icon, null, modifier = Modifier.size(18.dp))
@@ -477,8 +496,9 @@ fun RowScope.ActionOutlinedButton(text: String, icon: ImageVector, color: Color,
         onClick = onClick,
         modifier = Modifier.weight(1f).height(46.dp),
         enabled = enabled,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.5.dp, color.copy(alpha = 0.7f)),
+        shape = RoundedCornerShape(10.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        border = BorderStroke(1.dp, color),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = color)
     ) {
         Icon(icon, null, modifier = Modifier.size(18.dp))
@@ -489,11 +509,11 @@ fun RowScope.ActionOutlinedButton(text: String, icon: ImageVector, color: Color,
 
 @Composable
 fun ApplicantMiniCard(applicant: PostulacionCuidado, isOnline: Boolean = true, onAccept: () -> Unit, onReject: () -> Unit, onViewProfile: () -> Unit) {
-    Card(
+    OutlinedCard(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.95f)),
-        shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -505,74 +525,27 @@ fun ApplicantMiniCard(applicant: PostulacionCuidado, isOnline: Boolean = true, o
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(applicant.cuidadorNombre, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    TextButton(
-                        onClick = onViewProfile, 
-                        contentPadding = PaddingValues(0.dp), 
-                        modifier = Modifier.height(30.dp)
-                    ) {
-                        Text(stringResource(R.string.solicitudes_ver_perfil_completo), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Black), color = MaterialTheme.colorScheme.primary)
-                    }
+                    Text(applicant.cuidadorNombre, style = MaterialTheme.typography.titleMedium)
+                    com.example.cuidaleapp.ui.components.CuidaleStatusBadge(
+                        stringResource(R.string.solicitudes_estado_pendiente),
+                        CuidaleThemeExtras.customColors.warning,
+                        CuidaleThemeExtras.customColors.warningContainer
+                    )
                 }
             }
-            
-            Spacer(modifier = Modifier.height(8.dp))
-            
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val compactButtons = maxWidth < 360.dp
-                if (compactButtons) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = onAccept,
-                            enabled = isOnline,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50)),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.Default.Check, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.solicitudes_aceptar), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                        OutlinedButton(
-                            onClick = onReject,
-                            enabled = isOnline,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.Default.Close, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.solicitudes_rechazar), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                } else {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = onAccept,
-                            enabled = isOnline,
-                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50)),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.Default.Check, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.solicitudes_aceptar), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = onReject,
-                            enabled = isOnline,
-                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.Default.Close, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.solicitudes_rechazar), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                        }
-                    }
-                }
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CompactRequestAction(stringResource(R.string.solicitudes_ver_perfil), Modifier.weight(1f), primary = true, onClick = onViewProfile)
+                CompactRequestAction(stringResource(R.string.solicitudes_aceptar), Modifier.weight(1f), enabled = isOnline, onClick = onAccept)
+                OutlinedButton(
+                    onClick = onReject,
+                    enabled = isOnline,
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) { Text(stringResource(R.string.solicitudes_rechazar), style = MaterialTheme.typography.labelLarge) }
             }
         }
     }
@@ -581,7 +554,7 @@ fun ApplicantMiniCard(applicant: PostulacionCuidado, isOnline: Boolean = true, o
 @Composable
 fun PostulacionStatusCard(solicitud: SolicitudCuidado, estado: String, representanteFoto: String = "", isOnline: Boolean = true, onCancel: () -> Unit, onViewDetails: () -> Unit) {
     val context = LocalContext.current
-    HardShadowPanel(backgroundColor = Color.White.copy(alpha = 0.9f), shadowColor = Color.Black.copy(alpha = 0.05f)) {
+    HardShadowPanel(backgroundColor = MaterialTheme.colorScheme.surface, shadowColor = Color.Black.copy(alpha = 0.05f)) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f))) {
@@ -625,28 +598,19 @@ fun PostulacionStatusCard(solicitud: SolicitudCuidado, estado: String, represent
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Surface(
-                color = when (estado) {
-                    "aceptada" -> Color(0xFF4CAF50).copy(alpha = 0.12f)
-                    "rechazada" -> MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
-                    else -> Color.Blue.copy(alpha = 0.12f)
+            com.example.cuidaleapp.ui.components.CuidaleStatusBadge(
+                text = if (estado == "pendiente") stringResource(R.string.solicitudes_estado_en_espera) else estado.uppercase(),
+                indicator = when (estado) {
+                    "aceptada" -> CuidaleThemeExtras.customColors.success
+                    "rechazada" -> MaterialTheme.colorScheme.error
+                    else -> CuidaleThemeExtras.customColors.warning
                 },
-                shape = RoundedCornerShape(50),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = if (estado == "pendiente") stringResource(R.string.solicitudes_estado_en_espera) else estado.uppercase(),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = when (estado) {
-                        "aceptada" -> Color(0xFF4CAF50)
-                        "rechazada" -> MaterialTheme.colorScheme.error
-                        else -> Color.Blue
-                    },
-                    maxLines = 2,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                )
-            }
+                container = when (estado) {
+                    "aceptada" -> CuidaleThemeExtras.successContainer
+                    "rechazada" -> MaterialTheme.colorScheme.errorContainer
+                    else -> CuidaleThemeExtras.customColors.warningContainer
+                }
+            )
 
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -674,9 +638,32 @@ fun PostulacionStatusCard(solicitud: SolicitudCuidado, estado: String, represent
 fun EmptyPlaceholder(message: String) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Icons.Default.AssignmentLate, null, modifier = Modifier.size(64.dp), tint = Color.White)
+            Icon(Icons.Default.AssignmentLate, null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
             Spacer(modifier = Modifier.height(16.dp))
-            Text(message, color = Color.White)
+            Text(message, color = MaterialTheme.colorScheme.onBackground)
         }
+    }
+}
+
+@Composable
+private fun CompactRequestAction(
+    text: String,
+    modifier: Modifier,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(10.dp)
+    val padding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+    val size = modifier.heightIn(min = 44.dp)
+    val label: @Composable RowScope.() -> Unit = {
+        Text(text, style = MaterialTheme.typography.labelLarge)
+    }
+    if (primary) {
+        Button(onClick, size, enabled = enabled, shape = shape, contentPadding = padding, content = label)
+    } else {
+        OutlinedButton(onClick, size, enabled = enabled, shape = shape,
+            border = BorderStroke(1.dp, if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
+            contentPadding = padding, content = label)
     }
 }

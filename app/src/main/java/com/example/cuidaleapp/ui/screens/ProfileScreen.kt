@@ -86,7 +86,7 @@ fun ProfileScreen(
     val accentColor = if (userData.rol == "cuidador") MaterialTheme.colorScheme.primary else customColors.successStrong
     val textColor = MaterialTheme.colorScheme.onSurface
     val secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val panelBg = customColors.panelBackground
+    val panelBg = MaterialTheme.colorScheme.surface
 
     Column(
         modifier = Modifier.fillMaxSize()
@@ -108,6 +108,7 @@ fun ProfileScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             ) {
                 Column(
@@ -118,14 +119,7 @@ fun ProfileScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        accentColor,
-                                        accentColor.copy(alpha = 0.88f)
-                                    )
-                                )
-                            )
+                            .background(MaterialTheme.colorScheme.surface)
                             .statusBarsPadding()
                     ) {
                         Row(
@@ -136,47 +130,37 @@ fun ProfileScreen(
                         ) {
                             IconButton(
                                 onClick = onNavigateBack,
-                                modifier = Modifier.background(Color.Black.copy(alpha = 0.3f), CircleShape)
+                                modifier = Modifier
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back), tint = Color.White)
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back), tint = MaterialTheme.colorScheme.onSurface)
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Text(
                                 text = stringResource(R.string.profile_my_profile_upper),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(modifier = Modifier.weight(1f))
                             IconButton(
                                 onClick = onSettingsClick,
-                                modifier = Modifier.background(Color.Black.copy(alpha = 0.3f), CircleShape)
+                                modifier = Modifier
                             ) {
-                                Icon(Icons.Default.Settings, stringResource(R.string.cd_settings), tint = Color.White)
+                                Icon(Icons.Default.Settings, stringResource(R.string.cd_settings), tint = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     }
 
                     Column(
                         modifier = Modifier
-                            .padding(horizontal = 16.dp)
-                            .offset(y = (-40).dp),
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Surface(
-                            modifier = Modifier
-                                .size(120.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.25f))
-                                .padding(4.dp),
+                            modifier = Modifier.size(96.dp),
                             shape = CircleShape,
-                            color = Color.White,
-                            tonalElevation = 8.dp,
-                            border = BorderStroke(
-                                3.dp,
-                                Brush.linearGradient(
-                                    listOf(accentColor, Color(0xFF48CAE4), accentColor)
-                                )
-                            )
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.5.dp, CuidaleThemeExtras.brand)
                         ) {
                             if (userData.fotoUrl.isNotEmpty()) {
                                 coil3.compose.SubcomposeAsyncImage(
@@ -208,7 +192,7 @@ fun ProfileScreen(
                             HardShadowPanel(
                                 backgroundColor = panelBg,
                                 shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = 0.2f),
-                                cornerRadius = 24.dp
+                                cornerRadius = 14.dp
                             ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
@@ -352,8 +336,8 @@ fun ProfileScreen(
                                 HardShadowButton(
                                     text = stringResource(R.string.profile_edit_button_upper),
                                     onClick = { context.startActivity(Intent(context, EditProfileActivity::class.java)) },
-                                    containerColor = accentColor,
-                                    contentColor = Color.White,
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
                                     shadowColor = shadowPalette.hardShadowPrimary,
                                     isDark = customColors.isDark,
                                     icon = Icons.Default.Edit,

@@ -306,3 +306,21 @@ fun ValidationItem(text: String, isValid: Boolean, isError: Boolean, isDark: Boo
         Text(text = text, style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (isError) FontWeight.Bold else FontWeight.Normal), color = color)
     }
 }
+
+@Composable
+internal fun CuidaleStatusBadge(text: String, indicator: Color, container: Color) {
+    Surface(
+        color = container,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = CircleShape
+    ) {
+        Row(
+            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(7.dp).background(indicator, CircleShape))
+            Text(text, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
