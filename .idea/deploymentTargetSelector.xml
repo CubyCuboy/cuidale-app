@@ -20,7 +20,7 @@
             </Target>
             <Target type="DEFAULT_BOOT">
               <handle>
-                <DeviceId pluginId="PhysicalDevice" identifier="serial=32006a034610b5d7" />
+                <DeviceId pluginId="PhysicalDevice" identifier="serial=320144520239" />
               </handle>
             </Target>
           </targets>

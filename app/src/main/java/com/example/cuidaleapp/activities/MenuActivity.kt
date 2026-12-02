@@ -28,6 +28,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import com.example.cuidaleapp.R
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -193,6 +195,7 @@ class MenuActivity : ComponentActivity() {
                                   else postulacionesRecibidas.values.flatten().count { it.estado == "pendiente" }
 
             var currentScreen by remember { mutableStateOf<MenuNavigation>(Main) }
+            var cameFromMenu by remember { mutableStateOf(false) }
             fun abrirTurnoDesdeAviso(solicitudId: String?) {
                 currentScreen = Requests
                 if (solicitudId.isNullOrBlank() || '/' in solicitudId) return
@@ -413,6 +416,7 @@ class MenuActivity : ComponentActivity() {
                                                 onToggleTheme = { menuViewModel.toggleTheme() },
                                                 onProfileClick = {
                                                     scope.launch { drawerState.close() }
+                                                    cameFromMenu = true
                                                     currentScreen = Profile
                                                 },
                                                 onFichaClick = {
@@ -476,12 +480,12 @@ class MenuActivity : ComponentActivity() {
                                                     Row(
                                                         Modifier.fillMaxWidth()
                                                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                                                            .heightIn(min = 56.dp)
-                                                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                                                            .heightIn(min = 64.dp)
+                                                            .padding(horizontal = 16.dp, vertical = 6.dp),
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
                                                         val backTo = when (val screen = currentScreen) {
-                                                            Profile -> Main
+                                                            Profile -> if (cameFromMenu) Main else null
                                                             is SocialManagement -> screen.returnTo
                                                             else -> null
                                                         }
@@ -490,11 +494,53 @@ class MenuActivity : ComponentActivity() {
                                                                 Icon(Icons.Default.ArrowBack, stringResource(R.string.cd_back))
                                                             }
                                                         }
-                                                        Text(
-                                                            stringResource(title),
-                                                            Modifier.weight(1f),
-                                                            style = MaterialTheme.typography.headlineSmall
-                                                        )
+                                                        AnimatedContent(
+                                                            targetState = currentScreen,
+                                                            transitionSpec = {
+                                                                val mainTabsList = listOf<com.example.cuidaleapp.activities.MenuNavigation>(Notifications, Requests, Main, Chats, Profile)
+                                                                val iIdx = mainTabsList.indexOf(initialState)
+                                                                val tIdx = mainTabsList.indexOf(targetState)
+                                                                val dir = if (tIdx >= iIdx && iIdx >= 0 && tIdx >= 0) 1 else -1
+                                                                (slideInHorizontally(tween(260)) { it * dir } + fadeIn(tween(260))) togetherWith
+                                                                    (slideOutHorizontally(tween(260)) { -it * dir } + fadeOut(tween(260)))
+                                                            },
+                                                            label = "titleTransition",
+                                                            modifier = Modifier.weight(1f)
+                                                        ) { screen ->
+                                                            val tId = when (screen) {
+                                                                Main -> if (userData.rol == "cuidador") R.string.menu_title_patients else R.string.menu_title_caregivers
+                                                                Notifications -> R.string.notif_tray_title
+                                                                Requests -> R.string.solicitudes_titulo
+                                                                Chats -> R.string.chats_title
+                                                                Profile -> R.string.profile_my_profile_upper
+                                                                is SocialManagement -> R.string.nav_social
+                                                                else -> R.string.menu_title_patients
+                                                            }
+                                                            Column(verticalArrangement = Arrangement.Center) {
+                                                                Text(
+                                                                    stringResource(tId),
+                                                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                                                )
+                                                                val subtitle = when (screen) {
+                                                                    Main -> if (userData.rol == "cuidador") "Pacientes disponibles en tu zona" else "Cuidadores calificados para contratar"
+                                                                    Notifications -> "Avisos, pagos y actualizaciones en tiempo real"
+                                                                    Requests -> "Administra postulaciones y solicitudes activas"
+                                                                    Chats -> "Conversaciones privadas con tu red"
+                                                                    Profile -> "Tu información personal y preferencias"
+                                                                    is SocialManagement -> "Gestiona tus contactos y vínculos"
+                                                                    else -> ""
+                                                                }
+                                                                if (subtitle.isNotEmpty()) {
+                                                                    Text(
+                                                                        subtitle,
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                                                        maxLines = 1,
+                                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
                                                         if (currentScreen == Profile) {
                                                             IconButton(onClick = { currentScreen = Settings() }) {
                                                                 Icon(Icons.Default.Settings, stringResource(R.string.cd_settings))
@@ -525,6 +571,7 @@ class MenuActivity : ComponentActivity() {
                                                     pendingNotifs = pendingNotifs,
                                                     pendingRequests = pendingRequests,
                                                     onTabSelected = { tab ->
+                                                        cameFromMenu = (tab == "profile")
                                                         currentScreen = when (tab) {
                                                             "chats" -> Chats
                                                             "notifications" -> Notifications
@@ -553,7 +600,10 @@ class MenuActivity : ComponentActivity() {
                                                                 onDragEnd = {
                                                                     if (kotlin.math.abs(distance) >= 56.dp.toPx()) {
                                                                         val next = tabIndex + if (distance < 0f) 1 else -1
-                                                                        mainTabs.getOrNull(next)?.let { currentScreen = it }
+                                                                        mainTabs.getOrNull(next)?.let {
+                                                                            cameFromMenu = false
+                                                                            currentScreen = it
+                                                                        }
                                                                     }
                                                                 },
                                                                 onHorizontalDrag = { _, amount -> distance += amount }
