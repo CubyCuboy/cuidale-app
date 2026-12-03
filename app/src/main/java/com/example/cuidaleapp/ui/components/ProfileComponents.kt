@@ -28,7 +28,6 @@ import coil3.compose.AsyncImage
 import androidx.compose.ui.res.stringResource
 import com.example.cuidaleapp.R
 import com.example.cuidaleapp.models.Tarea
-import androidx.compose.ui.graphics.Brush
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 
 @Composable
@@ -308,7 +307,7 @@ fun FullProfileDetailView(
                 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = textColor.copy(alpha = if (customColors.isDark) 0.2f else 0.08f))
                 
-                val excludedKeys = mutableSetOf("fotos", "tipo", "ultima_actualizacion", "horarios", "comunas", "horarios_preferencia", "comunas_preferencia", "dieta", "medicamentos")
+                val excludedKeys = mutableSetOf("fotoUrl", "fotos", "tipo", "ultima_actualizacion", "horarios", "comunas", "horarios_preferencia", "comunas_preferencia", "dieta", "medicamentos")
                 if (isExternal) {
                     excludedKeys.add("calle")
                     excludedKeys.add("numero")
@@ -353,67 +352,77 @@ fun FullProfileDetailView(
                         ProfileDataItem(key, dataToShow[key]!!, accentColor, textColor, secondaryTextColor, customColors.isDark)
                     }
                 } else {
-                    ProfileSectionHeader(stringResource(R.string.profile_identificacion), accentColor)
-                    
-                    val patientFoto = run {
-                        val direct = data["fotoUrl"]?.toString()
-                        if (!direct.isNullOrBlank() && direct != "n/a") direct
-                        else (data["fotos"] as? List<*>)?.filterIsInstance<String>()?.firstOrNull { it.isNotBlank() } ?: ""
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center
+                    val patientPhoto = data["fotoUrl"]?.toString()
+                        ?.takeIf { it.isNotBlank() && it != "n/a" }
+                        ?: (data["fotos"] as? List<*>)?.filterIsInstance<String>()
+                            ?.firstOrNull { it.isNotBlank() }.orEmpty()
+                    val patientName = data["nombre_completo"]?.toString()?.takeIf { it.isNotBlank() && it != "n/a" }
+                        ?: stringResource(R.string.common_not_specified)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = MaterialTheme.shapes.large
                     ) {
-                        Surface(
-                            modifier = Modifier.size(140.dp),
-                            shape = CircleShape,
-                            border = BorderStroke(3.dp, Brush.linearGradient(listOf(accentColor, Color(0xFF48CAE4)))),
-                            color = customColors.avatarBackground,
-                            shadowElevation = 4.dp
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (patientFoto.isNotEmpty()) {
-                                coil3.compose.SubcomposeAsyncImage(
-                                    model = patientFoto,
-                                    contentDescription = stringResource(R.string.historial_paciente),
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(CircleShape)
-                                        .blur(if (isBlurry) 25.dp else 0.dp),
-                                    contentScale = ContentScale.Crop,
-                                    loading = { Box(Modifier.fillMaxSize().background(shimmerBrush())) }
-                                )
-                            } else {
-                                Icon(
-                                    Icons.Default.Person, 
-                                    null, 
-                                    modifier = Modifier.padding(24.dp), 
-                                    tint = secondaryTextColor.copy(alpha = 0.4f)
-                                )
+                            Surface(
+                                modifier = Modifier.size(140.dp),
+                                shape = CircleShape,
+                                color = customColors.avatarBackground,
+                                border = BorderStroke(2.dp, accentColor.copy(alpha = 0.45f))
+                            ) {
+                                if (patientPhoto.isNotEmpty()) {
+                                    coil3.compose.SubcomposeAsyncImage(
+                                        model = patientPhoto,
+                                        contentDescription = stringResource(R.string.historial_paciente),
+                                        modifier = Modifier.fillMaxSize().blur(if (isBlurry) 25.dp else 0.dp),
+                                        contentScale = ContentScale.Crop,
+                                        loading = { Box(Modifier.fillMaxSize().background(shimmerBrush())) }
+                                    )
+                                } else {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.Person, null, Modifier.size(64.dp), tint = secondaryTextColor)
+                                    }
+                                }
                             }
+                            Text(
+                                text = patientName,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.profile_age_gender_format,
+                                    data["edad"] ?: "--",
+                                    data["genero"] ?: stringResource(R.string.common_not_specified)
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = secondaryTextColor,
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
 
-                    FichaSectionCard(Icons.Default.Person, stringResource(R.string.profile_identificacion), accentColor) {
-                        listOf("nombre_completo", "edad", "genero").forEach { key ->
-                            dataToShow[key]?.let { ProfileDataItem(key, it, accentColor, textColor, secondaryTextColor, customColors.isDark) }
-                        }
-                    }
-
-                    FichaSectionCard(Icons.Default.HealthAndSafety, stringResource(R.string.profile_salud_dependencia), accentColor) {
-                        listOf("nivel_dependencia", "movilidad", "comunicacion", "enfermedades", "discapacidades").forEach { key ->
-                            dataToShow[key]?.let { ProfileDataItem(key, it, accentColor, textColor, secondaryTextColor, customColors.isDark) }
-                        }
-                    }
-
-                    FichaSectionCard(Icons.Default.Place, stringResource(R.string.ficha_location), accentColor) {
-                        listOf("region", "comuna", "calle", "numero", "depto").forEach { key ->
-                            dataToShow[key]?.let { ProfileDataItem(key, it, accentColor, textColor, secondaryTextColor, customColors.isDark) }
-                        }
-                    }
-
-                    if (dataToShow.containsKey("condiciones")) {
-                        FichaSectionCard(Icons.Default.Info, stringResource(R.string.ficha_extra_observations), accentColor) {
-                            ProfileDataItem("condiciones", dataToShow["condiciones"]!!, accentColor, textColor, secondaryTextColor, customColors.isDark)
+                    val sections = listOf(
+                        R.string.profile_salud_dependencia to listOf("nivel_dependencia", "movilidad", "comunicacion", "enfermedades", "discapacidades"),
+                        R.string.ficha_location to listOf("region", "comuna", "calle", "numero", "depto"),
+                        R.string.ficha_extra_observations to listOf("condiciones")
+                    )
+                    sections.forEach { (title, keys) ->
+                        val fields = keys.mapNotNull { key -> dataToShow[key]?.let { key to it } }
+                        if (fields.isNotEmpty()) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+                            ProfileSectionHeader(stringResource(title), accentColor)
+                            fields.forEach { (key, value) ->
+                                ProfileDataItem(key, value, accentColor, textColor, secondaryTextColor, customColors.isDark)
+                            }
                         }
                     }
                 }

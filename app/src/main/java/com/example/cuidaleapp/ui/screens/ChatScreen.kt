@@ -11,6 +11,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import android.util.Log
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -52,6 +54,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -829,21 +832,21 @@ fun ChatScreen(
                                 val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                                 clipboard.setPrimaryClip(android.content.ClipData.newPlainText("chat", textToCopy))
                                 selectedMessages.clear()
-                            }) { Icon(Icons.Default.ContentCopy, null, tint = Color.Gray) }
+                            }) { Icon(Icons.Default.ContentCopy, "Copiar mensajes") }
                             if (selectedMessages.size == 1 && selectedMessages.first().senderId == myUid && !selectedMessages.first().deleted && isOnline) {
                                 IconButton(onClick = {
                                     val msg = selectedMessages.first()
                                     messageToEdit = msg
                                     inputText = msg.text
                                     selectedMessages.clear()
-                                }) { Icon(Icons.Default.Edit, null, tint = primaryColor) }
+                                }) { Icon(Icons.Default.Edit, "Editar mensaje", tint = primaryColor) }
                             }
                             if (allFromMe && isOnline) {
-                                IconButton(onClick = { showDeleteConfirmDialog = true }) { Icon(Icons.Default.Delete, null, tint = Color.Red) }
+                                IconButton(onClick = { showDeleteConfirmDialog = true }) { Icon(Icons.Default.Delete, "Eliminar mensajes", tint = MaterialTheme.colorScheme.error) }
                             }
                             if (isOnline) {
                                 IconButton(onClick = { showPinConfirmDialog = true }) { 
-                                    Icon(Icons.Default.PushPin, null, tint = MaterialTheme.colorScheme.primary) 
+                                    Icon(Icons.Default.PushPin, stringResource(R.string.chat_pin_action), tint = MaterialTheme.colorScheme.primary) 
                                 }
                             }
                         } else {
@@ -854,19 +857,38 @@ fun ChatScreen(
                                     searchSenderFilter = null
                                 }
                                 isSearchActive = !isSearchActive
-                            }) { Icon(Icons.Default.Search, null) }
+                            }) { Icon(Icons.Default.Search, stringResource(R.string.chat_search_placeholder)) }
                             IconButton(onClick = { showPinnedMessages = true }) { 
                                 BadgedBox(badge = { if (pinnedMessages.isNotEmpty()) Badge { Text(pinnedMessages.size.toString()) } }) {
-                                    Icon(Icons.Default.PushPin, null)
+                                    Icon(Icons.Default.PushPin, stringResource(R.string.chat_pinned_title))
                                 }
                             }
                             var showTopMenu by remember { mutableStateOf(false) }
-                            IconButton(onClick = { showTopMenu = true }) { Icon(Icons.Default.MoreVert, null) }
-                            DropdownMenu(expanded = showTopMenu, onDismissRequest = { showTopMenu = false }) {
-                                DropdownMenuItem(text = { Text(stringResource(R.string.chat_menu_view_profile)) }, onClick = { showTopMenu = false; onViewOtherProfile(otherUser.uid) }, leadingIcon = { Icon(Icons.Default.Person, null) })
-                                DropdownMenuItem(text = { Text(if (isFavorite) stringResource(R.string.chat_menu_remove_fav) else stringResource(R.string.chat_menu_add_fav)) }, onClick = { showTopMenu = false; favoritosViewModel?.toggleFavorito(otherUser.uid) }, enabled = isOnline, leadingIcon = { Icon(if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (isFavorite) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) })
-                                DropdownMenuItem(text = { Text(if (iHaveBlocked) stringResource(R.string.chat_unblock) else stringResource(R.string.chat_block), color = if (iHaveBlocked) Color.Unspecified else MaterialTheme.colorScheme.error) }, onClick = { showTopMenu = false; favoritosViewModel?.toggleBloqueo(otherUser.uid) }, enabled = isOnline, leadingIcon = { Icon(if (iHaveBlocked) Icons.Default.CheckCircle else Icons.Default.Block, null, tint = if (iHaveBlocked) CuidaleThemeExtras.customColors.success else MaterialTheme.colorScheme.error) })
-                                DropdownMenuItem(text = { Text(if (iHaveUnwanted) stringResource(R.string.chat_menu_show_in_search) else stringResource(R.string.chat_menu_hide_from_search)) }, onClick = { showTopMenu = false; favoritosViewModel?.toggleNoDeseado(otherUser.uid) }, enabled = isOnline, leadingIcon = { Icon(if (iHaveUnwanted) Icons.Default.Visibility else Icons.Default.VisibilityOff, null) })
+                            FilledTonalIconButton(onClick = { showTopMenu = true }) {
+                                Icon(Icons.Default.MoreVert, "Opciones del chat")
+                            }
+                            if (showTopMenu) {
+                                ModalBottomSheet(
+                                    onDismissRequest = { showTopMenu = false },
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth()
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
+                                    ) {
+                                        Text(
+                                            "Opciones del chat",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            modifier = Modifier.padding(start = 16.dp, bottom = 12.dp)
+                                        )
+                                        DropdownMenuItem(text = { Text(stringResource(R.string.chat_menu_view_profile)) }, onClick = { showTopMenu = false; onViewOtherProfile(otherUser.uid) }, leadingIcon = { Icon(Icons.Default.Person, null) })
+                                        DropdownMenuItem(text = { Text(if (isFavorite) stringResource(R.string.chat_menu_remove_fav) else stringResource(R.string.chat_menu_add_fav)) }, onClick = { showTopMenu = false; favoritosViewModel?.toggleFavorito(otherUser.uid) }, enabled = isOnline, leadingIcon = { Icon(if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, tint = if (isFavorite) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) })
+                                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                                        DropdownMenuItem(text = { Text(if (iHaveUnwanted) stringResource(R.string.chat_menu_show_in_search) else stringResource(R.string.chat_menu_hide_from_search)) }, onClick = { showTopMenu = false; favoritosViewModel?.toggleNoDeseado(otherUser.uid) }, enabled = isOnline, leadingIcon = { Icon(if (iHaveUnwanted) Icons.Default.Visibility else Icons.Default.VisibilityOff, null) })
+                                        DropdownMenuItem(text = { Text(if (iHaveBlocked) stringResource(R.string.chat_unblock) else stringResource(R.string.chat_block), color = if (iHaveBlocked) Color.Unspecified else MaterialTheme.colorScheme.error) }, onClick = { showTopMenu = false; favoritosViewModel?.toggleBloqueo(otherUser.uid) }, enabled = isOnline, leadingIcon = { Icon(if (iHaveBlocked) Icons.Default.CheckCircle else Icons.Default.Block, null, tint = if (iHaveBlocked) CuidaleThemeExtras.customColors.success else MaterialTheme.colorScheme.error) })
+                                    }
+                                }
                             }
                         }
                     }
@@ -1221,7 +1243,15 @@ fun ChatScreen(
                             }
                         }
                     } else {
-                        Column(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp)) {
+                        val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                        Column(
+                            modifier = Modifier.padding(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 16.dp,
+                                bottom = if (keyboardVisible) 4.dp else 24.dp
+                            )
+                        ) {
                             if (replyingToMessage != null) {
                                 val replyMsg = replyingToMessage!!
                                 val replyName = if (replyMsg.senderId == myUid) stringResource(R.string.chat_me_short) else otherUser.nombre
@@ -1394,78 +1424,110 @@ fun ChatScreen(
                                 }
                             }
 
-                            Row(verticalAlignment = Alignment.Bottom) {
-                                IconButton(onClick = { if (myRole == "representante") showShareRequests = true else showShareTasks = true }) {
-                                    Icon(if (myRole == "representante") Icons.Default.AddCircle else Icons.AutoMirrored.Filled.Assignment, null, tint = primaryColor)
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val sharingRequest = myRole == "representante"
+                                    FilledTonalButton(
+                                        onClick = { if (sharingRequest) showShareRequests = true else showShareTasks = true },
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            if (sharingRequest) Icons.Default.AddCircle else Icons.AutoMirrored.Filled.Assignment,
+                                            null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (sharingRequest) "Solicitud" else "Tarea")
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { showMediaSheet = true },
+                                        enabled = !isUploadingMedia && isOnline && !mediaLimitReached,
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        if (isUploadingMedia) {
+                                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                        } else {
+                                            Icon(Icons.Default.AttachFile, null, modifier = Modifier.size(18.dp))
+                                        }
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Adjuntar")
+                                    }
                                 }
 
-                                IconButton(
-                                    onClick = { showMediaSheet = true },
-                                    enabled = !isUploadingMedia && isOnline && !mediaLimitReached
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (isUploadingMedia) {
-                                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = primaryColor)
-                                    } else {
+                                    TextField(
+                                        value = inputText,
+                                        onValueChange = { inputText = it; viewModel.setTyping(chatId, it.isNotEmpty()) },
+                                        placeholder = { Text(if (messageToEdit != null) stringResource(R.string.chat_editing) else stringResource(R.string.chat_input_placeholder)) },
+                                        modifier = Modifier.weight(1f),
+                                        shape = MaterialTheme.shapes.large,
+                                        maxLines = 4,
+                                        colors = TextFieldDefaults.colors(
+                                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                            focusedIndicatorColor = Color.Transparent,
+                                            unfocusedIndicatorColor = Color.Transparent
+                                        ),
+                                        trailingIcon = {
+                                            if (messageToEdit != null) {
+                                                IconButton(onClick = { messageToEdit = null; inputText = "" }) { Icon(Icons.Default.Close, stringResource(R.string.cd_close)) }
+                                            }
+                                        }
+                                    )
+                                    FilledIconButton(
+                                        onClick = {
+                                            if (pendingMediaItems.isNotEmpty()) {
+                                                viewModel.setTyping(chatId, false)
+                                                sendPendingMedia()
+                                            } else if (inputText.isNotBlank()) {
+                                                viewModel.setTyping(chatId, false)
+                                                if (messageToEdit != null) {
+                                                    viewModel.editMessage(chatId, messageToEdit!!.id, inputText)
+                                                    messageToEdit = null
+                                                } else {
+                                                    viewModel.sendMessage(
+                                                        chatId = chatId,
+                                                        text = inputText,
+                                                        replyToId = replyingToMessage?.id,
+                                                        replyToText = replyingToMessage?.let { com.example.cuidaleapp.ui.components.replyLabelFor(it, context) },
+                                                        replyToName = if (replyingToMessage?.senderId == myUid) context.getString(R.string.chat_me_short) else otherUser.nombre,
+                                                        metadata = replyingToMessage?.let { com.example.cuidaleapp.ui.components.replyPreviewMetadataFor(it) } ?: emptyMap()
+                                                    )
+                                                    replyingToMessage = null
+                                                }
+                                                inputText = ""
+                                            }
+                                        },
+                                        enabled = !isUploadingMedia && (inputText.isNotBlank() || pendingMediaItems.isNotEmpty()),
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        val editing = messageToEdit != null && pendingMediaItems.isEmpty()
                                         Icon(
-                                            Icons.Default.AttachFile,
-                                            null,
-                                            tint = if (mediaLimitReached) MaterialTheme.colorScheme.error else primaryColor
+                                            if (editing) Icons.Default.Check else Icons.AutoMirrored.Filled.Send,
+                                            if (editing) "Guardar edición" else "Enviar mensaje"
                                         )
                                     }
-                                }
-                                
-                                TextField(
-                                    value = inputText,
-                                    onValueChange = { inputText = it; viewModel.setTyping(chatId, it.isNotEmpty()) },
-                                    placeholder = { Text(if (messageToEdit != null) stringResource(R.string.chat_editing) else stringResource(R.string.chat_input_placeholder)) },
-                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
-                                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
-                                    shape = CircleShape,
-                                    maxLines = 4,
-                                    colors = TextFieldDefaults.colors(
-                                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                        focusedIndicatorColor = Color.Transparent,
-                                        unfocusedIndicatorColor = Color.Transparent
-                                    ),
-                                    trailingIcon = {
-                                        if (messageToEdit != null) {
-                                            IconButton(onClick = { messageToEdit = null; inputText = "" }) { Icon(Icons.Default.Close, null) }
-                                        }
-                                    }
-                                )
-
-                                FloatingActionButton(
-                                    onClick = {
-                                        if (pendingMediaItems.isNotEmpty()) {
-                                            viewModel.setTyping(chatId, false)
-                                            sendPendingMedia()
-                                        } else if (inputText.isNotBlank()) {
-                                            viewModel.setTyping(chatId, false)
-                                            if (messageToEdit != null) {
-                                                viewModel.editMessage(chatId, messageToEdit!!.id, inputText)
-                                                messageToEdit = null
-                                            } else {
-                                                viewModel.sendMessage(
-                                                    chatId = chatId,
-                                                    text = inputText,
-                                                    replyToId = replyingToMessage?.id,
-                                                    replyToText = replyingToMessage?.let { com.example.cuidaleapp.ui.components.replyLabelFor(it, context) },
-                                                    replyToName = if (replyingToMessage?.senderId == myUid) context.getString(R.string.chat_me_short) else otherUser.nombre,
-                                                    metadata = replyingToMessage?.let { com.example.cuidaleapp.ui.components.replyPreviewMetadataFor(it) } ?: emptyMap()
-                                                )
-                                                replyingToMessage = null
-                                            }
-                                            inputText = ""
-                                        }
-                                    },
-                                    modifier = Modifier.size(44.dp),
-                                    shape = CircleShape,
-                                    containerColor = primaryColor,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    elevation = FloatingActionButtonDefaults.elevation(0.dp)
-                                ) {
-                                    Icon(if (messageToEdit != null) Icons.Default.Check else Icons.AutoMirrored.Filled.Send, null, modifier = Modifier.size(20.dp))
                                 }
                             }
                         }

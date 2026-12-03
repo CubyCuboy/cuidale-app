@@ -33,13 +33,14 @@ import coil3.request.crossfade
 import com.example.cuidaleapp.ui.components.fadingEdge
 import com.example.cuidaleapp.models.PostulacionCuidado
 import com.example.cuidaleapp.models.SolicitudCuidado
+import com.example.cuidaleapp.models.TipoDuracion
 import com.example.cuidaleapp.models.UserData
 import com.example.cuidaleapp.ui.components.*
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 import com.example.cuidaleapp.R
 import com.example.cuidaleapp.viewmodel.SolicitudViewModel
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.cuidaleapp.utils.ConnectivityObserver
+import com.example.cuidaleapp.utils.HorarioUtils
 import androidx.compose.ui.res.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -93,9 +94,9 @@ fun SolicitudesScreen(
 
                 Row(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { onNavigateToHistory() }) {
-                        Icon(Icons.Default.History, null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.History, null, tint = CuidaleThemeExtras.buttonHistorialContainer)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.solicitudes_historial), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.solicitudes_historial), color = CuidaleThemeExtras.buttonHistorialContainer, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -225,18 +226,18 @@ private fun RepresentanteRequestsLayout(
                                 onViewProfile = { sol.cuidadorUid?.let { onViewCaregiverProfile(it) } }
                             )
                         }
-                        
 
-                        
+                        SolicitudHorarioResumenBadges(solicitud = sol)
+
                         if (sol.estado == "cerrada") {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 val acuerdoOk = sol.estadoAcuerdo.isBlank() || sol.estadoAcuerdo == "acordado"
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CompactRequestAction(stringResource(R.string.solicitudes_tareas), Modifier.weight(1f), true, isOnline && acuerdoOk) { onViewTasks(sol) }
-                                    CompactRequestAction(stringResource(R.string.solicitudes_detalles), Modifier.weight(1f)) { onViewPatientDetails(sol.pacienteFichaId) }
-                                    CompactRequestAction(stringResource(R.string.solicitudes_editar), Modifier.weight(1f), enabled = isOnline) { onEdit(sol.id) }
+                                    CompactRequestAction(text = stringResource(R.string.solicitudes_tareas), modifier = Modifier.weight(1f), icon = Icons.AutoMirrored.Filled.Assignment, primary = true, enabled = isOnline && acuerdoOk) { onViewTasks(sol) }
+                                    CompactRequestAction(text = stringResource(R.string.solicitudes_detalles), modifier = Modifier.weight(1f), icon = Icons.Default.Info, containerColor = CuidaleThemeExtras.buttonDetallesContainer, contentColor = CuidaleThemeExtras.buttonDetallesContent) { onViewPatientDetails(sol.pacienteFichaId) }
+                                    CompactRequestAction(text = stringResource(R.string.solicitudes_editar), modifier = Modifier.weight(1f), icon = Icons.Default.Edit, enabled = isOnline, containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant) { onEdit(sol.id) }
                                 }
-                                CompactRequestAction("Horarios y turnos", Modifier.fillMaxWidth()) {
+                                CompactRequestAction(text = "Horarios y turnos", modifier = Modifier.fillMaxWidth(), icon = Icons.Default.Schedule, containerColor = CuidaleThemeExtras.buttonHorariosContainer, contentColor = CuidaleThemeExtras.buttonHorariosContent) {
                                     onNavigateToHorarios(sol)
                                 }
                                 if (!acuerdoOk) {
@@ -294,7 +295,7 @@ fun CuidadorRequestsContent(
                     status = stringResource(R.string.solicitudes_estado_en_curso),
                     statusColor = CuidaleThemeExtras.customColors.success
                 ) {
-                    Spacer(modifier = Modifier.height(20.dp))
+                    SolicitudHorarioResumenBadges(solicitud = sol)
                     val acuerdoOk = sol.estadoAcuerdo.isBlank() || sol.estadoAcuerdo == "acordado"
                     if (sol.tarifaHora > 0L) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
@@ -309,10 +310,10 @@ fun CuidadorRequestsContent(
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CompactRequestAction(stringResource(R.string.solicitudes_tareas), Modifier.weight(1f), true, isOnline && acuerdoOk) { onViewTasks(sol) }
-                        CompactRequestAction(stringResource(R.string.solicitudes_detalles), Modifier.weight(1f)) { onViewDetails(sol.pacienteFichaId) }
+                        CompactRequestAction(text = stringResource(R.string.solicitudes_tareas), modifier = Modifier.weight(1f), icon = Icons.AutoMirrored.Filled.Assignment, primary = true, enabled = isOnline && acuerdoOk) { onViewTasks(sol) }
+                        CompactRequestAction(text = stringResource(R.string.solicitudes_detalles), modifier = Modifier.weight(1f), icon = Icons.Default.Info, containerColor = CuidaleThemeExtras.buttonDetallesContainer, contentColor = CuidaleThemeExtras.buttonDetallesContent) { onViewDetails(sol.pacienteFichaId) }
                     }
-                    CompactRequestAction("Horarios y turnos", Modifier.fillMaxWidth()) {
+                    CompactRequestAction(text = "Horarios y turnos", modifier = Modifier.fillMaxWidth(), icon = Icons.Default.Schedule, containerColor = CuidaleThemeExtras.buttonHorariosContainer, contentColor = CuidaleThemeExtras.buttonHorariosContent) {
                         onNavigateToHorarios(sol)
                     }
                     if (!acuerdoOk) {
@@ -354,7 +355,7 @@ fun CuidadorRequestsContent(
                     status = stringResource(R.string.solicitudes_estado_pendiente),
                     statusColor = CuidaleThemeExtras.customColors.warning
                 ) {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    SolicitudHorarioResumenBadges(solicitud = sol)
                     if (sol.tarifaHora > 0L) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                             Icon(Icons.Default.AttachMoney, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
@@ -377,7 +378,7 @@ fun CuidadorRequestsContent(
                     ActionButton(
                         text = stringResource(R.string.solicitudes_detalles),
                         icon = Icons.Default.Info,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = CuidaleThemeExtras.buttonDetallesContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) { onViewDetails(sol.pacienteFichaId) }
                 }
@@ -477,6 +478,93 @@ fun BaseSolicitudCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SolicitudHorarioResumenBadges(solicitud: SolicitudCuidado) {
+    val tipoDur = solicitud.resolvedTipoDuracion()
+    val modsPendientes = solicitud.modificaciones.count { it.estado == "PENDIENTE" }
+    val feriadoProximo = remember(solicitud.id, solicitud.configuracionFeriados, solicitud.diasPlanificados, solicitud.patronSemanal) {
+        if (solicitud.estado != "cerrada") null
+        else {
+            val hoy = HorarioUtils.hoyChile()
+            HorarioUtils.proyectarTurnos(solicitud, hoy, hoy.plusDays(7))
+                .firstOrNull { it.feriadoInfo != null && solicitud.configuracionFeriados[it.fecha.toString()] == null }
+        }
+    }
+
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+        ) {
+            Text(
+                text = HorarioUtils.labelCortoTipoDuracion(tipoDur.name),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant
+        ) {
+            Text(
+                text = "Pago ${HorarioUtils.labelFrecuenciaPago(solicitud.frecuenciaPago).lowercase()}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+        val patron = solicitud.patronSemanal
+        if (tipoDur != TipoDuracion.TEMPORAL_CORTO && patron != null && patron.diasSemana.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Text(
+                    text = HorarioUtils.formatDiasSemana(patron.diasSemana),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+        if (modsPendientes > 0) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = CuidaleThemeExtras.customColors.warningContainer
+            ) {
+                Text(
+                    text = "$modsPendientes cambio(s) pendiente(s)",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+        if (feriadoProximo?.feriadoInfo != null) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f)
+            ) {
+                Text(
+                    text = "Feriado próximo: ${feriadoProximo.feriadoInfo.nombre}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun AssignedCaregiverRow(name: String, photo: String, onViewProfile: () -> Unit) {
     Row(
@@ -557,8 +645,8 @@ fun ApplicantMiniCard(applicant: PostulacionCuidado, isOnline: Boolean = true, o
             }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CompactRequestAction(stringResource(R.string.solicitudes_ver_perfil), Modifier.weight(1f), primary = true, onClick = onViewProfile)
-                CompactRequestAction(stringResource(R.string.solicitudes_aceptar), Modifier.weight(1f), enabled = isOnline, onClick = onAccept)
+                CompactRequestAction(text = stringResource(R.string.solicitudes_ver_perfil), modifier = Modifier.weight(1f), icon = Icons.Default.Person, primary = true, onClick = onViewProfile)
+                CompactRequestAction(text = stringResource(R.string.solicitudes_aceptar), modifier = Modifier.weight(1f), icon = Icons.Default.Check, enabled = isOnline, containerColor = CuidaleThemeExtras.customColors.success, contentColor = Color.White, onClick = onAccept)
                 OutlinedButton(
                     onClick = onReject,
                     enabled = isOnline,
@@ -664,22 +752,60 @@ fun EmptyPlaceholder(message: String) {
 @Composable
 private fun CompactRequestAction(
     text: String,
-    modifier: Modifier,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
     primary: Boolean = false,
+    containerColor: Color? = null,
+    contentColor: Color? = null,
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
-    val shape = RoundedCornerShape(10.dp)
-    val padding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+    val shape = RoundedCornerShape(12.dp)
+    val padding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
     val size = modifier.heightIn(min = 44.dp)
-    val label: @Composable RowScope.() -> Unit = {
-        Text(text, style = MaterialTheme.typography.labelLarge)
-    }
-    if (primary) {
-        Button(onClick, size, enabled = enabled, shape = shape, contentPadding = padding, content = label)
+
+    val defaultBg = if (primary) {
+        MaterialTheme.colorScheme.primary
     } else {
-        OutlinedButton(onClick, size, enabled = enabled, shape = shape,
-            border = BorderStroke(1.dp, if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
-            contentPadding = padding, content = label)
+        MaterialTheme.colorScheme.primaryContainer
+    }
+    val defaultFg = if (primary) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    }
+
+    val bg = containerColor ?: defaultBg
+    val fg = contentColor ?: defaultFg
+
+    Button(
+        onClick = onClick,
+        modifier = size,
+        enabled = enabled,
+        shape = shape,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = bg,
+            contentColor = fg,
+            disabledContainerColor = bg.copy(alpha = 0.4f),
+            disabledContentColor = fg.copy(alpha = 0.4f)
+        ),
+        contentPadding = padding
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (icon != null) {
+                Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
+        }
     }
 }

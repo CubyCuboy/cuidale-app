@@ -188,7 +188,7 @@ fun MenuScreen(
                                 is SearchState.Loading -> {
                                     LazyColumn(
                                         verticalArrangement = Arrangement.spacedBy(16.dp),
-                                        contentPadding = PaddingValues(bottom = 16.dp),
+                                        contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp),
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         items(5) { SkeletonUserCard() }
@@ -236,7 +236,7 @@ fun MenuScreen(
                                             LazyColumn(
                                                 state = listState,
                                                 verticalArrangement = Arrangement.spacedBy(16.dp),
-                                                contentPadding = PaddingValues(bottom = 120.dp),
+                                                contentPadding = PaddingValues(top = 12.dp, bottom = 120.dp),
                                                 modifier = Modifier.fillMaxSize().boundaryShake(listState)
                                             ) {
                                                 items(itemsParaMostrar, key = { it.id }) { result ->

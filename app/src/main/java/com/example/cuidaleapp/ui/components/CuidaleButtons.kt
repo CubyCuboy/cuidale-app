@@ -75,7 +75,6 @@ fun HardShadowButton(
     val animatedContainerColor by animateColorAsState(targetValue = targetContainerColor, animationSpec = tween(400), label = "buttonContainerColor")
     val finalContentColor = if (!enabled) (if (isDark) Color.White.copy(alpha = 0.4f) else Color.Gray) else if (isErrorMode) Color.White else contentColor
     val animatedContentColor by animateColorAsState(targetValue = finalContentColor, animationSpec = tween(400), label = "buttonContentColor")
-    val errorBorderWidth by animateDpAsState(targetValue = if (isErrorMode) 2.dp else 0.dp, animationSpec = tween(400), label = "errorBorder")
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -83,11 +82,18 @@ fun HardShadowButton(
     val scale by animateFloatAsState(
         targetValue = when {
             !enabled -> 0.97f
-            isPressed -> 0.95f
+            isPressed -> 0.96f
             else -> 1f
         },
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "buttonScale"
+    )
+
+    val shadowOffsetDp = if (enabled && shadowColor != Color.Transparent) 4.dp else 0.dp
+    val pressTranslateDp by animateDpAsState(
+        targetValue = if (isPressed) shadowOffsetDp else 0.dp,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "pressTranslate"
     )
 
     Box(
@@ -95,6 +101,17 @@ fun HardShadowButton(
             .graphicsLayer(scaleX = scale, scaleY = scale)
             .offset { IntOffset(shakeOffset.value.roundToInt(), 0) }
     ) {
+        if (enabled && shadowColor != Color.Transparent) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .offset(x = 4.dp, y = 4.dp)
+                    .background(
+                        color = shadowColor,
+                        shape = RoundedCornerShape(cornerRadius)
+                    )
+            )
+        }
         Button(
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -102,7 +119,9 @@ fun HardShadowButton(
             },
             enabled = enabled && !isErrorMode,
             interactionSource = interactionSource,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .offset { IntOffset(pressTranslateDp.roundToPx(), pressTranslateDp.roundToPx()) },
             shape = RoundedCornerShape(cornerRadius),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Color.Transparent,
@@ -115,10 +134,11 @@ fun HardShadowButton(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .clip(RoundedCornerShape(cornerRadius))
                     .background(animatedContainerColor)
                     .border(
-                        width = errorBorderWidth,
-                        color = colors.onErrorContainer.copy(alpha = 0.3f),
+                        width = if (isErrorMode) 2.dp else 1.5.dp,
+                        color = if (isErrorMode) colors.onErrorContainer.copy(alpha = 0.5f) else colors.outline.copy(alpha = 0.4f),
                         shape = RoundedCornerShape(cornerRadius)
                     ),
                 contentAlignment = Alignment.Center

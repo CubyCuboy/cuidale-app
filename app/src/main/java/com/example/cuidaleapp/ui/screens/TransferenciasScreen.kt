@@ -1,11 +1,10 @@
 package com.example.cuidaleapp.ui.screens
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -16,19 +15,19 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.cuidaleapp.R
 import com.example.cuidaleapp.models.MovimientoBilletera
+import com.example.cuidaleapp.ui.components.CuidaleEmptyState
 import com.example.cuidaleapp.ui.components.TransferenciaCard
 import com.example.cuidaleapp.viewmodel.BilleteraViewModel
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 private enum class FiltroTransferencia(
     val clave: String,
@@ -42,28 +41,18 @@ private enum class FiltroTransferencia(
 }
 
 /**
- * Historial completo de transferencias con filtros por tipo (scroll horizontal
- * para no cortarse en pantallas angostas) y agrupación por fecha.
+ * Historial de transferencias con filtros por tipo y agrupación por fecha.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransferenciasScreen(
     viewModel: BilleteraViewModel,
+    esCuidador: Boolean,
     onNavigateBack: () -> Unit
 ) {
     val transferencias by viewModel.transferencias.collectAsState()
-    var filtro by remember { mutableStateOf(FiltroTransferencia.TODAS) }
-
-    val filtradas = remember(transferencias, filtro) {
-        if (filtro == FiltroTransferencia.TODAS) {
-            transferencias
-        } else {
-            transferencias.filter { it.tipoMovimiento == filtro.clave }
-        }
-    }
-
-    val agrupadas = remember(filtradas) {
-        filtradas.groupBy { claveFecha(it) }
+    val filtros = remember(esCuidador) {
+        FiltroTransferencia.entries.filterNot { esCuidador && it == FiltroTransferencia.RECARGAS }
     }
 
     Scaffold(
@@ -72,80 +61,85 @@ fun TransferenciasScreen(
                 title = { Text(stringResource(R.string.transferencias_titulo), fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back))
                     }
                 }
             )
         },
-        containerColor = Color.Transparent
+        containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
         ) {
-            // Filtros por tipo: scroll horizontal, chips con ícono.
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FiltroTransferencia.entries.forEach { f ->
-                    FilterChip(
-                        selected = filtro == f,
-                        onClick = { filtro = f },
-                        label = { Text(stringResource(f.etiquetaRes), fontWeight = if (filtro == f) FontWeight.Bold else FontWeight.Normal) },
-                        leadingIcon = {
-                            Icon(
-                                f.icono,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        shape = RoundedCornerShape(50),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = Color.White.copy(alpha = 0.08f),
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            labelColor = Color.White.copy(alpha = 0.85f),
-                            selectedLabelColor = Color.White,
-                            iconColor = Color.White.copy(alpha = 0.8f),
-                            selectedLeadingIconColor = Color.White
-                        )
-                    )
-                }
-            }
+            key(esCuidador) {
+                val pagerState = rememberPagerState { filtros.size }
+                val scope = rememberCoroutineScope()
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
-
-            if (agrupadas.isEmpty()) {
-                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
-                        com.example.cuidaleapp.ui.components.CuidaleEmptyState(
-                            stringResource(R.string.transferencias_vacias), "", Icons.Default.History
+                PrimaryScrollableTabRow(
+                    selectedTabIndex = pagerState.currentPage,
+                    containerColor = MaterialTheme.colorScheme.background,
+                    edgePadding = 12.dp
+                ) {
+                    filtros.forEachIndexed { index, filtro ->
+                        Tab(
+                            selected = pagerState.currentPage == index,
+                            onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
+                            text = {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(filtro.icono, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text(stringResource(filtro.etiquetaRes))
+                                }
+                            }
                         )
                     }
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    agrupadas.forEach { (titulo, lista) ->
-                        item(key = "grupo_$titulo") {
-                            Text(
-                                text = titulo,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Black,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
-                            )
+
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    key = { filtros[it].clave }
+                ) { page ->
+                    val filtro = filtros[page]
+                    val agrupadas = remember(transferencias, filtro) {
+                        val filtradas = if (filtro == FiltroTransferencia.TODAS) transferencias
+                        else transferencias.filter { it.tipoMovimiento == filtro.clave }
+                        filtradas.groupBy(::claveFecha)
+                    }
+
+                    if (agrupadas.isEmpty()) {
+                        Box(
+                            Modifier.fillMaxSize().padding(horizontal = 24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CuidaleEmptyState(stringResource(R.string.transferencias_vacias), "", filtro.icono)
                         }
-                        items(lista, key = { it.id.ifBlank { it.hashCode().toString() } }) { mov ->
-                            TransferenciaCard(mov)
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            agrupadas.forEach { (titulo, lista) ->
+                                item(key = "grupo_$titulo") {
+                                    Text(
+                                        text = titulo,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                                    )
+                                }
+                                items(lista, key = { it.id.ifBlank { it.hashCode().toString() } }) { mov ->
+                                    TransferenciaCard(mov)
+                                }
+                            }
                         }
                     }
                 }

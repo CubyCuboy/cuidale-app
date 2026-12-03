@@ -91,6 +91,14 @@ data class CuidaleCustomColors(
     val favorite: Color,
     val saved: Color,
     val hidden: Color,
+    val buttonDetallesContainer: Color,
+    val buttonDetallesContent: Color,
+    val buttonHorariosContainer: Color,
+    val buttonHorariosContent: Color,
+    val buttonCuentasContainer: Color,
+    val buttonCuentasContent: Color,
+    val buttonHistorialContainer: Color,
+    val buttonHistorialContent: Color,
     val isDark: Boolean
 )
 
@@ -127,6 +135,14 @@ private val LocalCuidaleCustomColors = staticCompositionLocalOf {
         favorite = CuidaleFavoriteLight,
         saved = CuidaleSavedLight,
         hidden = CuidaleHiddenLight,
+        buttonDetallesContainer = CuidaleDetallesLight,
+        buttonDetallesContent = Color.White,
+        buttonHorariosContainer = CuidaleHorariosLight,
+        buttonHorariosContent = Color.White,
+        buttonCuentasContainer = CuidaleCuentasLight,
+        buttonCuentasContent = Color.White,
+        buttonHistorialContainer = CuidaleHistorialLight,
+        buttonHistorialContent = Color.White,
         isDark = false
     )
 }
@@ -174,6 +190,26 @@ object CuidaleThemeExtras {
 
     val notificationDestructiveText: Color
         @Composable get() = MaterialTheme.colorScheme.error
+
+    val buttonDetallesContainer: Color
+        @Composable get() = customColors.buttonDetallesContainer
+    val buttonDetallesContent: Color
+        @Composable get() = customColors.buttonDetallesContent
+
+    val buttonHorariosContainer: Color
+        @Composable get() = customColors.buttonHorariosContainer
+    val buttonHorariosContent: Color
+        @Composable get() = customColors.buttonHorariosContent
+
+    val buttonCuentasContainer: Color
+        @Composable get() = customColors.buttonCuentasContainer
+    val buttonCuentasContent: Color
+        @Composable get() = customColors.buttonCuentasContent
+
+    val buttonHistorialContainer: Color
+        @Composable get() = customColors.buttonHistorialContainer
+    val buttonHistorialContent: Color
+        @Composable get() = customColors.buttonHistorialContent
 }
 
 @Composable
@@ -219,7 +255,7 @@ fun CuidaleAppTheme(
             panelBackground = panelBackground,
             panelGradient = panelGradient,
             avatarBackground = Color(0xFF2C2F33),
-            inputBackground = CuidaleSurfaceDark,
+            inputBackground = CuidaleInputBgDark,
             linkColor = CuidaleLinkDark,
             aqua = CuidaleAquaDark,
             lime = CuidaleLimeDark,
@@ -227,6 +263,14 @@ fun CuidaleAppTheme(
             favorite = CuidaleFavoriteDark,
             saved = CuidaleSavedDark,
             hidden = CuidaleHiddenDark,
+            buttonDetallesContainer = CuidaleDetallesDark,
+            buttonDetallesContent = Color.White,
+            buttonHorariosContainer = CuidaleHorariosDark,
+            buttonHorariosContent = Color.White,
+            buttonCuentasContainer = CuidaleCuentasDark,
+            buttonCuentasContent = Color.White,
+            buttonHistorialContainer = CuidaleHistorialDark,
+            buttonHistorialContent = Color.White,
             isDark = true
         )
     } else {
@@ -239,7 +283,7 @@ fun CuidaleAppTheme(
             panelBackground = panelBackground,
             panelGradient = panelGradient,
             avatarBackground = CuidaleSurfaceSoftLight,
-            inputBackground = CuidaleSurfaceSoftLight,
+            inputBackground = CuidaleInputBgLight,
             linkColor = CuidaleLinkLight,
             aqua = CuidaleAqua,
             lime = CuidaleLime,
@@ -247,6 +291,14 @@ fun CuidaleAppTheme(
             favorite = CuidaleFavoriteLight,
             saved = CuidaleSavedLight,
             hidden = CuidaleHiddenLight,
+            buttonDetallesContainer = CuidaleDetallesLight,
+            buttonDetallesContent = Color.White,
+            buttonHorariosContainer = CuidaleHorariosLight,
+            buttonHorariosContent = Color.White,
+            buttonCuentasContainer = CuidaleCuentasLight,
+            buttonCuentasContent = Color.White,
+            buttonHistorialContainer = CuidaleHistorialLight,
+            buttonHistorialContent = Color.White,
             isDark = false
         )
     }

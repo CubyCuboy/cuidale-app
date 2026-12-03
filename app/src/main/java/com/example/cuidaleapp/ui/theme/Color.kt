@@ -25,9 +25,10 @@ val CuidaleWarningContainerLight = Color(0xFFFDF1DC)
 val CuidaleSuccessLight = Color(0xFF0D9488)
 val CuidaleSuccessStrongLight = Color(0xFF0F2933)
 
-val CuidaleShadowBlueLight = Color(0xFF03045E).copy(alpha = 0.3f)
-val CuidaleShadowMintLight = Color(0xFF2A9D8F).copy(alpha = 0.3f)
-val CuidaleShadowLavenderLight = Color(0xFF7209B7).copy(alpha = 0.3f)
+val CuidaleInputBgLight = Color(0xFFDAEEF6)
+val CuidaleShadowBlueLight = Color(0xFF0369A1).copy(alpha = 0.35f)
+val CuidaleShadowMintLight = Color(0xFF0D9488).copy(alpha = 0.35f)
+val CuidaleShadowLavenderLight = Color(0xFF7209B7).copy(alpha = 0.35f)
 
 val CuidaleSuccessContainerLight = Color(0xFFE6F6F4)
 
@@ -64,13 +65,27 @@ val CuidaleWarningContainerDark = Color(0xFF2E1500)
 val CuidaleSuccessDark = Color(0xFF5ED6A5)
 val CuidaleSuccessStrongDark = Color(0xFF5ED6A5)
 
-val CuidaleShadowBlueDark = Color(0xFF7A6CFF)
-val CuidaleShadowMintDark = Color(0xFF2E7D91)
-val CuidaleShadowLavenderDark = Color(0xFF8C7BFF)
+val CuidaleInputBgDark = Color(0xFF112230)
+val CuidaleShadowBlueDark = Color(0xFF071725)
+val CuidaleShadowMintDark = Color(0xFF072420)
+val CuidaleShadowLavenderDark = Color(0xFF1B0A29)
 
 val CuidaleAquaDark = Color(0xFF01A3A4)
 val CuidaleLimeDark = Color(0xFF99CC00)
 val CuidaleMintDark = Color(0xFF10AC84)
+
+// Colores dedicados para botones de acción (Detalles, Horarios, Mis cuentas, Historial)
+val CuidaleDetallesLight = Color(0xFF0284C7)
+val CuidaleDetallesDark = Color(0xFF0369A1)
+
+val CuidaleHorariosLight = Color(0xFF7C3AED)
+val CuidaleHorariosDark = Color(0xFF6D28D9)
+
+val CuidaleCuentasLight = Color(0xFF0D9488)
+val CuidaleCuentasDark = Color(0xFF0F766E)
+
+val CuidaleHistorialLight = Color(0xFFD97706)
+val CuidaleHistorialDark = Color(0xFFB45309)
 
 val discordDark = Color(0xFF313338)
 val discordCard = Color(0xFF1E1F22)

@@ -49,7 +49,7 @@ fun CuidaleTextField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surface,
+    containerColor: Color = CuidaleThemeExtras.customColors.inputBackground,
     textColor: Color = Color.Unspecified,
     isPassword: Boolean = false,
     isPasswordVisible: Boolean = false,
@@ -88,7 +88,7 @@ fun CuidaleTextField(
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = if(textAlign == TextAlign.Center) Alignment.Center else Alignment.CenterStart) {
                 Text(
                     text = placeholder,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     textAlign = textAlign
                 )
             }
@@ -116,10 +116,10 @@ fun CuidaleTextField(
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = containerColor,
             unfocusedContainerColor = containerColor,
-            disabledContainerColor = containerColor,
+            disabledContainerColor = containerColor.copy(alpha = 0.6f),
             errorContainerColor = containerColor,
             focusedBorderColor = borderColor,
-            unfocusedBorderColor = if (isError) borderColor.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+            unfocusedBorderColor = if (isError) borderColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
             errorBorderColor = borderColor
         )
     )

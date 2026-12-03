@@ -1,8 +1,10 @@
 package com.example.cuidaleapp.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -69,7 +71,10 @@ internal fun CalendarioPlan(
     onDia: (LocalDate) -> Unit,
     habilitado: (LocalDate) -> Boolean = { !it.isBefore(LocalDate.now(ZoneId.of("America/Santiago"))) },
     turnosPasadosRealizados: Set<LocalDate> = emptySet(),
-    hoy: LocalDate = LocalDate.now(ZoneId.of("America/Santiago"))
+    hoy: LocalDate = LocalDate.now(ZoneId.of("America/Santiago")),
+    diasModificados: Set<LocalDate> = emptySet(),
+    diasCancelados: Set<LocalDate> = emptySet(),
+    mostrarFeriadosChile: Boolean = true
 ) {
     val inicio = inicioCalendario(referencia, semanal)
     val dias = if (semanal) 7 else YearMonth.from(inicio).lengthOfMonth()
@@ -77,57 +82,112 @@ internal fun CalendarioPlan(
     val celdas = (0 until (vacios + dias + 6) / 7 * 7).map { indice ->
         (indice - vacios).takeIf { it in 0 until dias }?.let { inicio.plusDays(it.toLong()) }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { onMover(-1) }) { Text("‹") }
+            IconButton(onClick = { onMover(-1) }, modifier = Modifier.size(40.dp)) {
+                Text("‹", style = MaterialTheme.typography.titleLarge)
+            }
             Text(
                 if (semanal) "${inicio.format(formatoDia)} – ${inicio.plusDays(6).format(formatoDia)}"
-                else inicio.format(formatoMes),
+                else inicio.format(formatoMes).replaceFirstChar { it.uppercase() },
                 modifier = Modifier.weight(1f),
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.titleSmall
             )
-            TextButton(onClick = { onMover(1) }) { Text("›") }
+            IconButton(onClick = { onMover(1) }, modifier = Modifier.size(40.dp)) {
+                Text("›", style = MaterialTheme.typography.titleLarge)
+            }
         }
         Row(Modifier.fillMaxWidth()) {
-            diasCortos.forEach { Text(it, Modifier.weight(1f), textAlign = TextAlign.Center) }
+            diasCortos.forEach {
+                Text(
+                    it,
+                    Modifier.weight(1f),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
         celdas.chunked(7).forEach { semana ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 semana.forEach { dia ->
-                    if (dia == null) Spacer(Modifier.weight(1f).height(40.dp))
-                    else {
+                    if (dia == null) {
+                        Spacer(Modifier.weight(1f).height(44.dp))
+                    } else {
                         val esHoy = dia == hoy
                         val esPasado = dia.isBefore(hoy)
                         val marcado = dia in seleccion
+                        val modificado = dia in diasModificados
+                        val cancelado = dia in diasCancelados
                         val pasadoRealizado = esPasado && (dia in turnosPasadosRealizados || marcado)
+                        val feriado = if (mostrarFeriadosChile) com.example.cuidaleapp.utils.HorarioUtils.getFeriadoInfo(dia) else null
 
                         val colors = MaterialTheme.colorScheme
+                        val customColors = CuidaleThemeExtras.customColors
                         val (colorFondo, colorTexto) = when {
+                            cancelado -> colors.errorContainer.copy(alpha = 0.45f) to colors.onSurfaceVariant
                             pasadoRealizado -> CuidaleThemeExtras.successContainer to colors.onSurface
-                            esPasado -> colors.surfaceVariant to colors.onSurfaceVariant
-                            esHoy -> colors.primary to colors.onPrimary
+                            esPasado -> colors.surfaceVariant.copy(alpha = 0.55f) to colors.onSurfaceVariant
+                            feriado?.irrenunciable == true && !marcado -> colors.errorContainer.copy(alpha = 0.7f) to colors.onErrorContainer
+                            feriado != null && !marcado -> customColors.warningContainer to colors.onSurface
+                            esHoy && marcado -> colors.primary to colors.onPrimary
                             marcado -> CuidaleThemeExtras.successContainer to colors.onSurface
+                            esHoy -> colors.primaryContainer to colors.onPrimaryContainer
                             else -> colors.surface to colors.onSurface
                         }
                         val borderColor = when {
-                            esHoy && marcado -> colors.onPrimary
-                            marcado || pasadoRealizado -> CuidaleThemeExtras.customColors.success
-                            else -> colors.outline
+                            cancelado -> colors.error.copy(alpha = 0.6f)
+                            feriado?.irrenunciable == true -> colors.error
+                            feriado != null -> customColors.warning
+                            esHoy -> colors.primary
+                            marcado || pasadoRealizado -> customColors.success
+                            else -> colors.outline.copy(alpha = 0.55f)
                         }
 
                         Surface(
-                            modifier = Modifier.weight(1f).height(40.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
                                 .selectable(marcado, habilitado(dia), Role.Checkbox) { onDia(dia) },
                             shape = MaterialTheme.shapes.small,
                             color = colorFondo,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = if (marcado || esHoy || feriado != null) 1.5.dp else 1.dp,
+                                color = borderColor
+                            )
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                                 Text(
                                     text = dia.dayOfMonth.toString(),
-                                    color = colorTexto
+                                    color = colorTexto,
+                                    style = MaterialTheme.typography.bodyMedium
                                 )
+                                // Indicadores no solo dependientes del color (punto superior derecho / inferior)
+                                if (feriado != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(3.dp)
+                                            .size(6.dp)
+                                            .background(
+                                                if (feriado.irrenunciable) colors.error else customColors.warning,
+                                                CircleShape
+                                            )
+                                    )
+                                }
+                                if (modificado) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(bottom = 3.dp)
+                                            .size(width = 12.dp, height = 2.5.dp)
+                                            .background(
+                                                colors.primary,
+                                                CircleShape
+                                            )
+                                    )
+                                }
                             }
                         }
                     }

@@ -109,9 +109,9 @@ fun SocialManagementScreen(
     }
 
     Scaffold(
-        containerColor = Color.Transparent,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            Column {
+            Column(modifier = Modifier.background(Color.Transparent)) {
                 if (!LocalMainTabHeader.current) TopAppBar(
                     title = { Text(stringResource(R.string.nav_social), fontWeight = FontWeight.Black) },
                     navigationIcon = {
@@ -119,11 +119,11 @@ fun SocialManagementScreen(
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back))
                         }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
                 )
                 ScrollableTabRow(
                     selectedTabIndex = selectedTab,
-                    containerColor = MaterialTheme.colorScheme.surface,
+                    containerColor = Color.Transparent,
                     edgePadding = 16.dp,
                     divider = {},
                     indicator = { tabPositions ->
@@ -143,18 +143,9 @@ fun SocialManagementScreen(
             }
         }
     ) { paddingValues ->
-        val fondoGradiente = Brush.verticalGradient(
-            listOf(
-                MaterialTheme.colorScheme.primaryContainer.copy(
-                    alpha = if (com.example.cuidaleapp.ui.theme.CuidaleThemeExtras.customColors.isDark) 0.26f else 0.16f
-                ),
-                MaterialTheme.colorScheme.surface
-            )
-        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(fondoGradiente)
                 .padding(paddingValues)
         ) {
 
@@ -203,7 +194,7 @@ fun SocialManagementScreen(
                             LazyColumn(
                                 state = contactosListState,
                                 modifier = Modifier.fillMaxSize().boundaryShake(contactosListState),
-                                contentPadding = PaddingValues(16.dp),
+                                contentPadding = PaddingValues(start = 16.dp, top = 24.dp, end = 16.dp, bottom = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 item(key = "resumen_social") {
@@ -298,16 +289,32 @@ fun SocialManagementScreen(
 
 @Composable
 fun SocialTab(index: Int, label: String, isSelected: Boolean, onClick: () -> Unit) {
+    val icon = when (index) {
+        0 -> Icons.Default.People
+        1 -> Icons.Default.Favorite
+        2 -> Icons.Default.Bookmark
+        3 -> Icons.Default.VisibilityOff
+        4 -> Icons.Default.Block
+        else -> Icons.Default.Circle
+    }
     Tab(
         selected = isSelected,
         onClick = onClick,
+        icon = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+        },
         text = {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = if (isSelected) FontWeight.Black else FontWeight.Medium,
-                    letterSpacing = 0.5.sp
-                )
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (isSelected) FontWeight.Black else FontWeight.Medium
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     )
@@ -370,7 +377,7 @@ fun SocialUserList(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().boundaryShake(listState),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 24.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(users, key = { it.uid }) { user ->

@@ -6,7 +6,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,8 +35,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.layout.ContentScale
 import androidx.core.content.ContextCompat
@@ -170,20 +167,6 @@ fun FichaScreen(
                         .padding(horizontal = 16.dp)
                         .padding(top = 16.dp)
                 ) {
-                    if (role == "representante" && userData.uid.isNotEmpty() && state !is FichaState.Loading) {
-                        ModernPersonalDataCard(
-                            nombre = "${userData.nombre} ${userData.apellido_pa}",
-                            rut = userData.rut,
-                            telefono = userData.telefono,
-                            fotoUrl = userData.fotoUrl,
-                            cardColor = panelBg,
-                            primaryText = textColor,
-                            secondaryText = secondaryTextColor,
-                            accentColor = accentColor
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                    }
-
                     AnimatedContent(
                         targetState = state,
                         transitionSpec = {
@@ -279,6 +262,18 @@ fun FichaScreen(
                             }
                         }
                     }
+
+                    if (role == "representante" && userData.uid.isNotEmpty() && state !is FichaState.Loading) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        ModernPersonalDataCard(
+                            nombre = "${userData.nombre} ${userData.apellido_pa}",
+                            rut = userData.rut,
+                            telefono = userData.telefono,
+                            cardColor = panelBg,
+                            primaryText = textColor,
+                            secondaryText = secondaryTextColor
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(60.dp))
             }
@@ -288,9 +283,8 @@ fun FichaScreen(
 
 @Composable
 fun ModernPersonalDataCard(
-    nombre: String, rut: String, telefono: String, fotoUrl: String,
-    cardColor: Color, primaryText: Color, secondaryText: Color,
-    accentColor: Color
+    nombre: String, rut: String, telefono: String,
+    cardColor: Color, primaryText: Color, secondaryText: Color
 ) {
     val shadowPalette = CuidaleThemeExtras.shadows
     HardShadowPanel(
@@ -299,73 +293,39 @@ fun ModernPersonalDataCard(
         cornerRadius = 14.dp,
         contentPadding = PaddingValues(14.dp)
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Surface(
-                modifier = Modifier.size(96.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.5.dp, CuidaleThemeExtras.brand)
-            ) {
-                if (fotoUrl.isNotEmpty()) {
-                    coil3.compose.SubcomposeAsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(fotoUrl)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = null,
-                        modifier = Modifier.clip(CircleShape),
-                        contentScale = ContentScale.Crop,
-                        loading = {
-                            Box(
-                                modifier = Modifier.fillMaxSize().background(shimmerBrush()),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(24.dp),
-                                    strokeWidth = 2.dp,
-                                    color = accentColor
-                                )
-                            }
-                        }
-                    )
-                } else {
-                    Icon(Icons.Default.Person, null, modifier = Modifier.padding(16.dp), tint = secondaryText)
-                }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = stringResource(R.string.register_role_representative),
+                style = MaterialTheme.typography.labelLarge,
+                color = secondaryText
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = nombre,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    color = primaryText,
+                    fontSize = if (nombre.length > 25) 18.sp else 22.sp
+                ),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                lineHeight = if (nombre.length > 25) 22.sp else 28.sp
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Badge, null, modifier = Modifier.size(12.dp), tint = secondaryText.copy(alpha = 0.6f))
+                Spacer(Modifier.width(4.dp))
+                Text(text = stringResource(R.string.ficha_rut, rut), style = MaterialTheme.typography.bodySmall, color = secondaryText)
             }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Phone, null, modifier = Modifier.size(12.dp), tint = secondaryText.copy(alpha = 0.6f))
+                Spacer(Modifier.width(4.dp))
                 Text(
-                    text = nombre, 
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.ExtraBold, 
-                        color = primaryText,
-                        fontSize = if (nombre.length > 25) 18.sp else 22.sp
-                    ),
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    lineHeight = if (nombre.length > 25) 22.sp else 28.sp
+                    text = if (telefono.isBlank()) stringResource(R.string.ficha_sin_telefono)
+                    else stringResource(R.string.ficha_tel, telefono),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (telefono.isBlank()) secondaryText.copy(alpha = 0.5f) else secondaryText
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Badge, null, modifier = Modifier.size(12.dp), tint = secondaryText.copy(alpha = 0.6f))
-                    Spacer(Modifier.width(4.dp))
-                    Text(text = stringResource(R.string.ficha_rut, rut), style = MaterialTheme.typography.bodySmall, color = secondaryText)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Phone, null, modifier = Modifier.size(12.dp), tint = secondaryText.copy(alpha = 0.6f))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (telefono.isBlank()) stringResource(R.string.ficha_sin_telefono)
-                        else stringResource(R.string.ficha_tel, telefono),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (telefono.isBlank()) secondaryText.copy(alpha = 0.5f) else secondaryText
-                    )
-                }
             }
         }
     }

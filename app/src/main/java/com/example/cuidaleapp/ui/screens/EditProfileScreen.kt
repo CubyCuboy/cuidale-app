@@ -80,9 +80,6 @@ fun EditProfileScreen(
     var descripcion by remember { mutableStateOf("") }
 
     var fechaNacimiento by remember { mutableStateOf(userData.fechaNacimiento) }
-    var discapacidadBool by remember { mutableStateOf(userData.discapacidad) }
-    var tipoDiscapacidad by remember { mutableStateOf(userData.tipoDiscapacidad) }
-    var tiempoDiscapacidad by remember { mutableStateOf(userData.tiempoDiscapacidad) }
     var valorHoraReferencial by remember { mutableStateOf(userData.valorHoraReferencial) }
     var formacionTexto by remember { mutableStateOf(formacionesATexto(userData.formacionAcademica)) }
     var experienciaTexto by remember { mutableStateOf(experienciasATexto(userData.experienciasLaborales)) }
@@ -466,15 +463,7 @@ fun EditProfileScreen(
                             }
                             Text(stringResource(R.string.edit_profile_age_visible, com.example.cuidaleapp.ui.components.calcularEdad(fechaNacimiento)), style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.6f))
 
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                Checkbox(checked = discapacidadBool, onCheckedChange = { discapacidadBool = it })
-                                Text(stringResource(R.string.edit_profile_ask_disability), style = MaterialTheme.typography.bodyMedium, color = textColor)
-                            }
-                            if (discapacidadBool) {
-                                CuidaleTextField(value = tipoDiscapacidad, onValueChange = { tipoDiscapacidad = it }, placeholder = stringResource(R.string.edit_profile_placeholder_disability_type), enabled = !isLoading && isOnline)
-                                Spacer(Modifier.height(8.dp))
-                                CuidaleTextField(value = tiempoDiscapacidad, onValueChange = { tiempoDiscapacidad = it }, placeholder = stringResource(R.string.edit_profile_placeholder_disability_time), enabled = !isLoading && isOnline)
-                            }
+
 
                             EditFieldWrapper(label = stringResource(R.string.edit_profile_label_hourly_rate), optional = true) {
                                 CuidaleTextField(
@@ -595,9 +584,6 @@ fun EditProfileScreen(
                                     comuna = comuna,
                                     descripcion = descripcion,
                                     fechaNacimiento = fechaNacimiento.trim(),
-                                    discapacidad = discapacidadBool,
-                                    tipoDiscapacidad = tipoDiscapacidad.trim(),
-                                    tiempoDiscapacidad = tiempoDiscapacidad.trim(),
                                     valorHoraReferencial = valorHoraReferencial,
                                     formacionAcademica = parseFormaciones(formacionTexto),
                                     experienciasLaborales = parseExperiencias(experienciaTexto),

@@ -26,10 +26,10 @@ import kotlin.math.roundToInt
 fun HardShadowPanel(
     backgroundColor: Color,
     modifier: Modifier = Modifier,
-    shadowColor: Color = CuidaleThemeExtras.shadows.hardShadowPrimary.copy(alpha = 0.2f),
+    shadowColor: Color = CuidaleThemeExtras.shadows.hardShadowPrimary.copy(alpha = 0.35f),
     isError: Boolean = false,
     cornerRadius: Dp = 14.dp,
-    shadowOffset: Dp = 6.dp,
+    shadowOffset: Dp = 5.dp,
     contentPadding: PaddingValues = PaddingValues(14.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -50,18 +50,30 @@ fun HardShadowPanel(
 
     val targetBgColor = if (isError) colors.errorContainer.copy(alpha = 0.98f) else backgroundColor
     val animatedBg by animateColorAsState(targetValue = targetBgColor, animationSpec = tween(500), label = "panelBg")
+
     Box(
         modifier = modifier
             .offset { IntOffset(shakeOffset.value.roundToInt(), 0) }
     ) {
+        if (shadowColor != Color.Transparent) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .offset(x = shadowOffset, y = shadowOffset)
+                    .background(
+                        color = shadowColor,
+                        shape = RoundedCornerShape(cornerRadius)
+                    )
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(cornerRadius))
                 .background(animatedBg)
                 .border(
-                    width = if (isError) 2.dp else 1.dp,
-                    color = if (isError) colors.error.copy(alpha = 0.5f) else colors.outline,
+                    width = if (isError) 2.dp else 1.5.dp,
+                    color = if (isError) colors.error.copy(alpha = 0.7f) else colors.outline.copy(alpha = 0.6f),
                     shape = RoundedCornerShape(cornerRadius)
                 )
                 .padding(contentPadding),

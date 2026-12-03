@@ -4,6 +4,105 @@ import androidx.compose.runtime.Immutable
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.IgnoreExtraProperties
 
+enum class TipoDuracion {
+    TEMPORAL_CORTO, // < 1 mes: días explícitos en calendario
+    PLAZO_FIJO,     // >= 1 mes: fecha tope + patrón semanal
+    INDEFINIDO;     // Sin fecha fin + patrón semanal
+
+    companion object {
+        fun fromString(value: String?): TipoDuracion = when (value) {
+            PLAZO_FIJO.name -> PLAZO_FIJO
+            INDEFINIDO.name -> INDEFINIDO
+            else -> TEMPORAL_CORTO
+        }
+    }
+}
+
+enum class FrecuenciaPago {
+    POR_TURNO,
+    PAGO_TOTAL,
+    SEMANAL,
+    QUINCENAL,
+    MENSUAL;
+
+    companion object {
+        fun fromString(value: String?): FrecuenciaPago = when (value) {
+            POR_TURNO.name, "turno" -> POR_TURNO
+            PAGO_TOTAL.name -> PAGO_TOTAL
+            QUINCENAL.name -> QUINCENAL
+            MENSUAL.name, "mes" -> MENSUAL
+            else -> SEMANAL
+        }
+    }
+}
+
+enum class TipoModificacionHorario {
+    DIA_PUNTUAL,
+    SEMANA_ESPECIAL,
+    NUEVO_PATRON_PERMANENTE;
+
+    companion object {
+        fun fromString(value: String?): TipoModificacionHorario = when (value) {
+            SEMANA_ESPECIAL.name -> SEMANA_ESPECIAL
+            NUEVO_PATRON_PERMANENTE.name -> NUEVO_PATRON_PERMANENTE
+            else -> DIA_PUNTUAL
+        }
+    }
+}
+
+enum class EstadoAtencionFeriado {
+    NO_TRABAJA,
+    TRABAJA_HORARIO_NORMAL,
+    HORARIO_ESPECIAL;
+
+    companion object {
+        fun fromString(value: String?): EstadoAtencionFeriado = when (value) {
+            TRABAJA_HORARIO_NORMAL.name -> TRABAJA_HORARIO_NORMAL
+            HORARIO_ESPECIAL.name -> HORARIO_ESPECIAL
+            else -> NO_TRABAJA
+        }
+    }
+}
+
+@Immutable
+@IgnoreExtraProperties
+data class PatronSemanal(
+    val diasSemana: List<Int> = emptyList(), // 1 = Lunes, 2 = Martes, ..., 7 = Domingo
+    val horaEntrada: String = "09:00",
+    val horaSalida: String = "18:00"
+)
+
+@Immutable
+@IgnoreExtraProperties
+data class ModificacionHorario(
+    val id: String = "",
+    val tipo: String = TipoModificacionHorario.DIA_PUNTUAL.name,
+    val fechaAfectada: String = "", // "YYYY-MM-DD" (o lunes de inicio para SEMANA_ESPECIAL)
+    val solicitadoPorUid: String = "",
+    val solicitadoPorRol: String = "", // "representante" | "cuidador"
+    val motivo: String = "", // Justificación obligatoria en texto (sin adjuntos)
+    val estado: String = "PENDIENTE", // PENDIENTE, ACEPTADO, RECHAZADO
+    val cancelaTurno: Boolean = false,
+    val diasSemana: List<Int> = emptyList(), // Usado en SEMANA_ESPECIAL y NUEVO_PATRON_PERMANENTE
+    val nuevoHorarioEntrada: String? = null,
+    val nuevoHorarioSalida: String? = null,
+    val fechaAplicacionNuevoPatron: String? = null,
+    val createdAt: Long = 0L,
+    val respondidoPorUid: String? = null
+)
+
+@Immutable
+@IgnoreExtraProperties
+data class FeriadoConfig(
+    val fecha: String = "",
+    val nombre: String = "",
+    val esIrrenunciable: Boolean = false,
+    val estadoAtencion: String = EstadoAtencionFeriado.NO_TRABAJA.name,
+    val horaEntradaEspecial: String? = null,
+    val horaSalidaEspecial: String? = null,
+    val recargoAcordado: Boolean = false
+)
+
 @Immutable
 @IgnoreExtraProperties
 data class SolicitudCuidado(
@@ -36,8 +135,25 @@ data class SolicitudCuidado(
     val horarioAcuerdo: Map<String, Boolean> = emptyMap(),
     val cobroEstado: String? = null,
     val createdAt: Timestamp? = null,
-    val diasPlanificados: List<String> = emptyList()
-)
+    val diasPlanificados: List<String> = emptyList(),
+    // Modelo avanzado de horarios, feriados y pagos
+    val tipoDuracion: String = TipoDuracion.TEMPORAL_CORTO.name,
+    val patronSemanal: PatronSemanal? = null,
+    val modificaciones: List<ModificacionHorario> = emptyList(),
+    val configuracionFeriados: Map<String, FeriadoConfig> = emptyMap(),
+    val frecuenciaPago: String = FrecuenciaPago.SEMANAL.name,
+    val frecuenciaPagoPropuesta: String? = null,
+    val frecuenciaPagoAceptadaRepresentante: Boolean = true,
+    val frecuenciaPagoAceptadaCuidador: Boolean = false
+) {
+    fun resolvedTipoDuracion(): TipoDuracion = when {
+        esIndefinido -> TipoDuracion.INDEFINIDO
+        tipoDuracion == TipoDuracion.PLAZO_FIJO.name -> TipoDuracion.PLAZO_FIJO
+        tipoDuracion == TipoDuracion.INDEFINIDO.name -> TipoDuracion.INDEFINIDO
+        patronSemanal != null && patronSemanal.diasSemana.isNotEmpty() -> TipoDuracion.PLAZO_FIJO
+        else -> TipoDuracion.TEMPORAL_CORTO
+    }
+}
 
 @Immutable
 data class PostulacionCuidado(

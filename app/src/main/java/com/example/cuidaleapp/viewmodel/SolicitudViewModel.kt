@@ -3,18 +3,29 @@ package com.example.cuidaleapp.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.cuidaleapp.models.FeriadoConfig
+import com.example.cuidaleapp.models.FrecuenciaPago
+import com.example.cuidaleapp.models.ModificacionHorario
+import com.example.cuidaleapp.models.PatronSemanal
 import com.example.cuidaleapp.models.PostulacionCuidado
 import com.example.cuidaleapp.models.SolicitudCuidado
 import com.example.cuidaleapp.models.HistorialServicio
+import com.example.cuidaleapp.models.TipoDuracion
+import com.example.cuidaleapp.models.TipoModificacionHorario
+import com.example.cuidaleapp.models.Turno
 import com.example.cuidaleapp.models.UserData
 import com.example.cuidaleapp.models.Notification
+import com.example.cuidaleapp.utils.HorarioUtils
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
@@ -260,6 +271,10 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         estadoAcuerdo: String = "acordado",
         propuestaPrecio: Long? = null,
         diasPlanificados: List<String>,
+        tipoDuracion: String = if (esIndefinido) TipoDuracion.INDEFINIDO.name else TipoDuracion.TEMPORAL_CORTO.name,
+        patronSemanal: PatronSemanal? = null,
+        frecuenciaPago: String = FrecuenciaPago.SEMANAL.name,
+        configuracionFeriados: Map<String, FeriadoConfig> = emptyMap(),
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
@@ -290,10 +305,10 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                     nombrePaciente = nombrePaciente,
                     fotoPaciente = fotoPaciente,
                     fechaInicio = fechaInicio,
-                    fechaFin = fechaFin,
+                    fechaFin = if (esIndefinido) null else fechaFin,
                     esIndefinido = esIndefinido,
                     horarioStr = horarioStr,
-                    diasPlanificados = diasPlanificados.sorted(),
+                    diasPlanificados = diasPlanificados.distinct().sorted().take(30),
                     periodos = periodos,
                     exigirFotoTareas = exigirFotoTareas,
                     tarifaHora = tarifaHora,
@@ -306,7 +321,13 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                     cuidadorFoto = cuidadorFoto,
                     estado = if (cuidadorUid != null && estadoAcuerdo == "acordado") "cerrada" else "abierta",
                     aceptadoAt = if (cuidadorUid != null && estadoAcuerdo == "acordado") Timestamp.now() else null,
-                    createdAt = Timestamp.now()
+                    createdAt = Timestamp.now(),
+                    tipoDuracion = tipoDuracion,
+                    patronSemanal = patronSemanal,
+                    configuracionFeriados = configuracionFeriados,
+                    frecuenciaPago = frecuenciaPago,
+                    frecuenciaPagoAceptadaRepresentante = true,
+                    frecuenciaPagoAceptadaCuidador = (cuidadorUid != null && estadoAcuerdo == "acordado")
                 )
 
                 db.collection("solicitudes").document(id).set(solicitud).await()
@@ -318,21 +339,13 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
 
                 // Notificar al cuidador dirigido.
                 if (cuidadorUid != null && cuidadorUid != uid) {
-                    db.collection("usuarios").whereEqualTo("uid", cuidadorUid).get().addOnSuccessListener { targetQuery ->
-                        if (!targetQuery.isEmpty) {
-                            val notifRef = targetQuery.documents[0].reference.collection("notificaciones").document()
-                            val tipo = if (estadoAcuerdo == "negociando") "solicitud_dirigida_negociacion" else "solicitud_dirigida"
-                            val notif = Notification(
-                                id = notifRef.id,
-                                tipo = tipo,
-                                emisor = uid,
-                                receptor = cuidadorUid,
-                                timestamp = System.currentTimeMillis(),
-                                data = mapOf("solicitudId" to id)
-                            )
-                            notifRef.set(notif)
-                        }
-                    }
+                    val tipo = if (estadoAcuerdo == "negociando") "solicitud_dirigida_negociacion" else "solicitud_dirigida"
+                    enviarNotificacionUsuario(
+                        targetUid = cuidadorUid,
+                        tipo = tipo,
+                        emisorUid = uid,
+                        data = mapOf("solicitudId" to id)
+                    )
                 }
                 onSuccess()
             } catch (e: Exception) {
@@ -468,22 +481,30 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         exigirFotoTareas: Boolean = false,
         tarifaHora: Long = 0L,
         diasPlanificados: List<String>,
+        tipoDuracion: String = if (esIndefinido) TipoDuracion.INDEFINIDO.name else TipoDuracion.TEMPORAL_CORTO.name,
+        patronSemanal: PatronSemanal? = null,
+        frecuenciaPago: String = FrecuenciaPago.SEMANAL.name,
+        configuracionFeriados: Map<String, FeriadoConfig> = emptyMap(),
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
         viewModelScope.launch {
             _isLoading.value = true
             try {
-                val updates = hashMapOf<String, Any>(
+                val updates = hashMapOf<String, Any?>(
                     "horarioStr" to horarioStr,
-                    "diasPlanificados" to diasPlanificados.sorted(),
+                    "diasPlanificados" to diasPlanificados.distinct().sorted().take(30),
                     "periodos" to periodos,
                     "esIndefinido" to esIndefinido,
                     "exigirFotoTareas" to exigirFotoTareas,
-                    "tarifaHora" to tarifaHora
+                    "tarifaHora" to tarifaHora,
+                    "tipoDuracion" to tipoDuracion,
+                    "patronSemanal" to patronSemanal,
+                    "frecuenciaPago" to frecuenciaPago,
+                    "configuracionFeriados" to configuracionFeriados
                 )
                 if (fechaInicio != null) updates["fechaInicio"] = fechaInicio
-                if (fechaFin != null) updates["fechaFin"] = fechaFin
+                updates["fechaFin"] = if (esIndefinido) null else fechaFin
                 db.collection("solicitudes").document(requestId).update(updates).await()
                 onSuccess()
             } catch (e: Exception) {
@@ -791,6 +812,316 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             } catch (e: Exception) { }
         }
+    }
+
+    fun observarSolicitud(solicitudId: String): Flow<SolicitudCuidado?> = callbackFlow {
+        val reg = db.collection("solicitudes").document(solicitudId)
+            .addSnapshotListener { snapshot, error ->
+                if (error == null) {
+                    trySend(snapshot?.toObject(SolicitudCuidado::class.java))
+                }
+            }
+        awaitClose { reg.remove() }
+    }
+
+    fun observarTurnosContrato(solicitudId: String): Flow<List<Turno>> = callbackFlow {
+        val reg = db.collection("turnos")
+            .whereEqualTo("solicitudId", solicitudId)
+            .addSnapshotListener { snapshot, error ->
+                if (error == null && snapshot != null) {
+                    trySend(snapshot.toObjects(Turno::class.java).sortedByDescending { it.fecha })
+                }
+            }
+        awaitClose { reg.remove() }
+    }
+
+    fun proponerModificacionHorario(
+        solicitud: SolicitudCuidado,
+        modificacion: ModificacionHorario,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                val nuevaMod = modificacion.copy(
+                    id = modificacion.id.ifBlank { UUID.randomUUID().toString() },
+                    solicitadoPorUid = uid,
+                    solicitadoPorRol = if (uid == solicitud.representanteUid) "representante" else "cuidador",
+                    estado = "PENDIENTE",
+                    createdAt = System.currentTimeMillis()
+                )
+                val listaActualizada = solicitud.modificaciones + nuevaMod
+                db.collection("solicitudes").document(solicitud.id)
+                    .update("modificaciones", listaActualizada).await()
+
+                val otroUid = if (uid == solicitud.representanteUid) solicitud.cuidadorUid else solicitud.representanteUid
+                if (!otroUid.isNullOrBlank()) {
+                    val tipoLabel = HorarioUtils.labelTipoModificacion(nuevaMod.tipo)
+                    enviarNotificacionUsuario(
+                        targetUid = otroUid,
+                        tipo = "modificacion_horario_propuesta",
+                        emisorUid = uid,
+                        data = mapOf(
+                            "solicitudId" to solicitud.id,
+                            "titulo" to "Propuesta de cambio ($tipoLabel)",
+                            "body" to "Fecha: ${nuevaMod.fechaAfectada} · Motivo: ${nuevaMod.motivo}"
+                        )
+                    )
+                    enviarMensajeChatTexto(
+                        emisorUid = uid,
+                        receptorUid = otroUid,
+                        texto = "Propongo un cambio de horario ($tipoLabel para ${nuevaMod.fechaAfectada}). Motivo: ${nuevaMod.motivo}"
+                    )
+                }
+                onSuccess()
+            } catch (e: Exception) {
+                onError(e.localizedMessage ?: "No se pudo enviar la solicitud de cambio")
+            }
+        }
+    }
+
+    fun responderModificacionHorario(
+        solicitud: SolicitudCuidado,
+        modificacionId: String,
+        acepta: Boolean,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                val modObjetivo = solicitud.modificaciones.find { it.id == modificacionId }
+                    ?: throw IllegalStateException("Modificación no encontrada")
+                val nuevoEstado = if (acepta) "ACEPTADO" else "RECHAZADO"
+                val listaActualizada = solicitud.modificaciones.map { mod ->
+                    if (mod.id == modificacionId) mod.copy(estado = nuevoEstado, respondidoPorUid = uid) else mod
+                }
+                val updates = hashMapOf<String, Any>("modificaciones" to listaActualizada)
+
+                var patronActualizado = solicitud.patronSemanal
+                if (acepta && modObjetivo.tipo == TipoModificacionHorario.NUEVO_PATRON_PERMANENTE.name) {
+                    val diasFinales = modObjetivo.diasSemana.ifEmpty { solicitud.patronSemanal?.diasSemana.orEmpty() }
+                    val entradaFinal = modObjetivo.nuevoHorarioEntrada ?: solicitud.patronSemanal?.horaEntrada ?: "09:00"
+                    val salidaFinal = modObjetivo.nuevoHorarioSalida ?: solicitud.patronSemanal?.horaSalida ?: "18:00"
+                    val nuevoPatron = PatronSemanal(diasSemana = diasFinales, horaEntrada = entradaFinal, horaSalida = salidaFinal)
+                    patronActualizado = nuevoPatron
+                    updates["patronSemanal"] = nuevoPatron
+                    updates["horarioStr"] = HorarioUtils.formatearHorarioStr(entradaFinal, salidaFinal)
+                    updates["periodos"] = HorarioUtils.detectarPeriodos(entradaFinal, salidaFinal)
+                }
+
+                // Solo el representante tiene permiso en firestore.rules para actualizar diasPlanificados
+                if (acepta && uid == solicitud.representanteUid) {
+                    val tipoDur = solicitud.resolvedTipoDuracion()
+                    val inicio = HorarioUtils.timestampToLocalDate(solicitud.fechaInicio) ?: HorarioUtils.hoyChile()
+                    val fin = HorarioUtils.timestampToLocalDate(solicitud.fechaFin)
+                    val diasBase = solicitud.diasPlanificados.mapNotNull { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }.toMutableSet()
+                    if (tipoDur == TipoDuracion.TEMPORAL_CORTO && modObjetivo.tipo == TipoModificacionHorario.DIA_PUNTUAL.name) {
+                        runCatching { java.time.LocalDate.parse(modObjetivo.fechaAfectada) }.getOrNull()?.let { fechaMod ->
+                            if (modObjetivo.cancelaTurno) diasBase.remove(fechaMod) else diasBase.add(fechaMod)
+                        }
+                    }
+                    val nuevosDias = HorarioUtils.generarDiasPlanificadosIniciales(
+                        tipo = tipoDur,
+                        inicio = inicio,
+                        fin = fin,
+                        diasPuntuales = diasBase,
+                        patron = patronActualizado,
+                        configuracionFeriados = solicitud.configuracionFeriados,
+                        modificaciones = listaActualizada
+                    )
+                    if (nuevosDias.isNotEmpty()) {
+                        updates["diasPlanificados"] = nuevosDias
+                    }
+                }
+
+                db.collection("solicitudes").document(solicitud.id).update(updates).await()
+
+                val otroUid = if (uid == solicitud.representanteUid) solicitud.cuidadorUid else solicitud.representanteUid
+                if (!otroUid.isNullOrBlank()) {
+                    val accionTxt = if (acepta) "aceptó" else "rechazó"
+                    enviarNotificacionUsuario(
+                        targetUid = otroUid,
+                        tipo = "modificacion_horario_respuesta",
+                        emisorUid = uid,
+                        data = mapOf(
+                            "solicitudId" to solicitud.id,
+                            "titulo" to "Cambio de horario ${if (acepta) "aceptado" else "rechazado"}",
+                            "body" to "Se $accionTxt la solicitud para ${modObjetivo.fechaAfectada}."
+                        )
+                    )
+                }
+                onSuccess()
+            } catch (e: Exception) {
+                onError(e.localizedMessage ?: "No se pudo responder la modificación")
+            }
+        }
+    }
+
+    fun guardarConfiguracionFeriado(
+        solicitud: SolicitudCuidado,
+        config: FeriadoConfig,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                val nuevoMapa = solicitud.configuracionFeriados.toMutableMap()
+                nuevoMapa[config.fecha] = config
+                val updates = hashMapOf<String, Any>("configuracionFeriados" to nuevoMapa)
+                if (uid == solicitud.representanteUid) {
+                    val tipoDur = solicitud.resolvedTipoDuracion()
+                    val inicio = HorarioUtils.timestampToLocalDate(solicitud.fechaInicio) ?: HorarioUtils.hoyChile()
+                    val fin = HorarioUtils.timestampToLocalDate(solicitud.fechaFin)
+                    val diasBase = solicitud.diasPlanificados.mapNotNull { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }.toSet()
+                    val nuevosDias = HorarioUtils.generarDiasPlanificadosIniciales(
+                        tipo = tipoDur,
+                        inicio = inicio,
+                        fin = fin,
+                        diasPuntuales = diasBase,
+                        patron = solicitud.patronSemanal,
+                        configuracionFeriados = nuevoMapa,
+                        modificaciones = solicitud.modificaciones
+                    )
+                    if (nuevosDias.isNotEmpty()) updates["diasPlanificados"] = nuevosDias
+                }
+                db.collection("solicitudes").document(solicitud.id).update(updates).await()
+
+                val cuidador = solicitud.cuidadorUid
+                if (!cuidador.isNullOrBlank() && cuidador != uid) {
+                    enviarNotificacionUsuario(
+                        targetUid = cuidador,
+                        tipo = "feriado_configurado",
+                        emisorUid = uid,
+                        data = mapOf(
+                            "solicitudId" to solicitud.id,
+                            "titulo" to "Feriado ${config.nombre} (${config.fecha})",
+                            "body" to "El representante actualizó la atención para este feriado."
+                        )
+                    )
+                }
+                onSuccess()
+            } catch (e: Exception) {
+                onError(e.localizedMessage ?: "Error al guardar feriado")
+            }
+        }
+    }
+
+    fun proponerFrecuenciaPago(
+        solicitud: SolicitudCuidado,
+        nuevaFrecuencia: String,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                val esRep = uid == solicitud.representanteUid
+                val updates = hashMapOf<String, Any?>(
+                    "frecuenciaPagoPropuesta" to nuevaFrecuencia,
+                    "frecuenciaPagoAceptadaRepresentante" to esRep,
+                    "frecuenciaPagoAceptadaCuidador" to !esRep
+                )
+                db.collection("solicitudes").document(solicitud.id).update(updates).await()
+                val otroUid = if (esRep) solicitud.cuidadorUid else solicitud.representanteUid
+                if (!otroUid.isNullOrBlank()) {
+                    enviarMensajeChatTexto(
+                        emisorUid = uid,
+                        receptorUid = otroUid,
+                        texto = "Propongo cambiar la frecuencia de pago del servicio a: ${HorarioUtils.labelFrecuenciaPago(nuevaFrecuencia)}."
+                    )
+                }
+                onSuccess()
+            } catch (e: Exception) {
+                onError(e.localizedMessage ?: "Error al proponer frecuencia de pago")
+            }
+        }
+    }
+
+    fun responderFrecuenciaPago(
+        solicitud: SolicitudCuidado,
+        acepta: Boolean,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                val propuesta = solicitud.frecuenciaPagoPropuesta ?: solicitud.frecuenciaPago
+                val updates = if (acepta) {
+                    hashMapOf<String, Any?>(
+                        "frecuenciaPago" to propuesta,
+                        "frecuenciaPagoPropuesta" to null,
+                        "frecuenciaPagoAceptadaRepresentante" to true,
+                        "frecuenciaPagoAceptadaCuidador" to true
+                    )
+                } else {
+                    hashMapOf<String, Any?>(
+                        "frecuenciaPagoPropuesta" to null,
+                        "frecuenciaPagoAceptadaRepresentante" to true,
+                        "frecuenciaPagoAceptadaCuidador" to true
+                    )
+                }
+                db.collection("solicitudes").document(solicitud.id).update(updates).await()
+                val otroUid = if (uid == solicitud.representanteUid) solicitud.cuidadorUid else solicitud.representanteUid
+                if (!otroUid.isNullOrBlank()) {
+                    enviarMensajeChatTexto(
+                        emisorUid = uid,
+                        receptorUid = otroUid,
+                        texto = if (acepta) "Acepté la frecuencia de pago: ${HorarioUtils.labelFrecuenciaPago(propuesta)}."
+                        else "Rechacé la propuesta de cambio de frecuencia de pago."
+                    )
+                }
+                onSuccess()
+            } catch (e: Exception) {
+                onError(e.localizedMessage ?: "Error al responder frecuencia de pago")
+            }
+        }
+    }
+
+    private fun enviarNotificacionUsuario(
+        targetUid: String,
+        tipo: String,
+        emisorUid: String,
+        data: Map<String, String>
+    ) {
+        db.collection("usuarios").whereEqualTo("uid", targetUid).get().addOnSuccessListener { targetQuery ->
+            if (!targetQuery.isEmpty) {
+                val notifRef = targetQuery.documents[0].reference.collection("notificaciones").document()
+                val notif = Notification(
+                    id = notifRef.id,
+                    tipo = tipo,
+                    emisor = emisorUid,
+                    receptor = targetUid,
+                    timestamp = System.currentTimeMillis(),
+                    data = data
+                )
+                notifRef.set(notif)
+            }
+        }
+    }
+
+    private suspend fun enviarMensajeChatTexto(
+        emisorUid: String,
+        receptorUid: String,
+        texto: String
+    ) {
+        try {
+            val chatId = if (emisorUid < receptorUid) "${emisorUid}_$receptorUid" else "${receptorUid}_$emisorUid"
+            val chatMsgRef = com.google.firebase.database.FirebaseDatabase.getInstance().reference
+                .child("messages").child(chatId).push()
+            val chatMsg = mapOf(
+                "id" to (chatMsgRef.key ?: UUID.randomUUID().toString()),
+                "senderId" to emisorUid,
+                "text" to texto,
+                "type" to "text",
+                "timestamp" to System.currentTimeMillis(),
+                "readBy" to mapOf(emisorUid to true)
+            )
+            chatMsgRef.setValue(chatMsg).await()
+        } catch (_: Exception) { }
     }
 
     override fun onCleared() {

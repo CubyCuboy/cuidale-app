@@ -7,7 +7,7 @@ import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import coil3.compose.AsyncImage
+import androidx.compose.ui.layout.onSizeChanged
 import coil3.compose.SubcomposeAsyncImage
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Brush
@@ -41,7 +41,10 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.util.lerp
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material.icons.filled.Block
@@ -217,7 +220,125 @@ fun OtherFichaScreen(
         )
     }
 
+    val profile = otherUserData
+    val profileName = profile?.let { "${it.nombre} ${it.apellido_pa}".trim() }
+        ?.takeUnless { it.isBlank() || it.equals("n/a", ignoreCase = true) }
+        ?: stringResource(R.string.caregiver_profile_sin_nombre)
+    val verification = if (displayRole == "cuidador") {
+        val ficha = (otherFichaState as? FichaState.View)?.data
+        (ficha?.get("verificacionOficial") as? String)?.takeIf { it.isNotBlank() }
+            ?: profile?.verificacionOficial.orEmpty()
+    } else null
+    var identityHeight by remember(profile?.uid) { mutableIntStateOf(0) }
+    val collapseProgress by remember(profile?.uid) {
+        derivedStateOf {
+            if (identityHeight == 0) 0f
+            else (scrollState.value.toFloat() / identityHeight).coerceIn(0f, 1f)
+        }
+    }
+    val showCompactIdentity by remember(profile?.uid) {
+        derivedStateOf { collapseProgress >= 0.58f }
+    }
+    val compactMotion by animateFloatAsState(
+        targetValue = if (showCompactIdentity) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        label = "Public profile header"
+    )
+    val verificationLabel = verification?.let {
+        stringResource(
+            if (it.equals("verificado", ignoreCase = true)) R.string.caregiver_profile_verificado
+            else R.string.caregiver_profile_sin_verificacion
+        )
+    }
+
     Scaffold(
+        topBar = {
+            if (profile != null && otherProfileState !is ProfileViewModel.RemoteState.Loading &&
+                otherProfileState !is ProfileViewModel.RemoteState.Error
+            ) {
+                Surface {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                            .heightIn(min = 72.dp)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back))
+                        }
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            Column(
+                                Modifier.padding(horizontal = 12.dp)
+                                    .graphicsLayer {
+                                        alpha = 1f - ((collapseProgress - 0.35f) / 0.23f).coerceIn(0f, 1f)
+                                    }
+                                    .then(if (showCompactIdentity) Modifier.clearAndSetSemantics {} else Modifier)
+                            ) {
+                                Text(
+                                    text = if (displayRole == "cuidador") stringResource(R.string.ficha_title_caregiver)
+                                    else if (displayRole == "representante") stringResource(R.string.register_role_representative)
+                                    else stringResource(R.string.ficha_title_patient),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        Modifier.size(8.dp).clip(CircleShape).background(
+                                            if (otherUserStatus == "en línea" && isOnline) customColors.success
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = (if (isOnline) otherUserStatus else stringResource(R.string.caregiver_profile_offline)).uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth()
+                                    .graphicsLayer {
+                                        alpha = ((collapseProgress - 0.48f) / 0.32f).coerceIn(0f, 1f)
+                                        translationY = (1f - compactMotion) * 10.dp.toPx()
+                                    }
+                                    .then(if (!showCompactIdentity) Modifier.clearAndSetSemantics {} else Modifier),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                PublicProfileAvatar(
+                                    profile.fotoUrl,
+                                    Modifier.size(44.dp).graphicsLayer {
+                                        scaleX = lerp(0.8f, 1f, compactMotion)
+                                        scaleY = lerp(0.72f, 1f, compactMotion)
+                                    }
+                                )
+                                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = profileName,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (verificationLabel != null) {
+                                        Text(
+                                            verificationLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = Color.Transparent,
         modifier = Modifier.fillMaxSize()
@@ -266,97 +387,49 @@ fun OtherFichaScreen(
                         .verticalScroll(scrollState)
                 ) {
 
-                    Box(
+
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surface)
-                            .statusBarsPadding()
+                            .onSizeChanged { identityHeight = it.height },
+                        shape = RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(
-                                onClick = onNavigateBack,
-                                modifier = Modifier
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back), tint = MaterialTheme.colorScheme.onSurface)
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = if (displayRole == "cuidador") stringResource(R.string.ficha_title_caregiver) else stringResource(R.string.ficha_title_patient),
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(if (otherUserStatus == "en línea" && isOnline) customColors.success else MaterialTheme.colorScheme.onSurfaceVariant)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = (if (isOnline) otherUserStatus else stringResource(R.string.caregiver_profile_offline)).uppercase(),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Black),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                        Column(
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 28.dp)
+                                .graphicsLayer {
+                                    alpha = 1f - ((collapseProgress - 0.48f) / 0.45f).coerceIn(0f, 1f)
                                 }
+                                .then(if (showCompactIdentity) Modifier.clearAndSetSemantics {} else Modifier),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            PublicProfileAvatar(
+                                profile?.fotoUrl.orEmpty(),
+                                Modifier.size(144.dp).graphicsLayer {
+                                    scaleX = lerp(1f, 0.76f, collapseProgress)
+                                    scaleY = lerp(1f, 0.76f, collapseProgress)
+                                }
+                            )
+                            Text(
+                                text = profileName,
+                                style = MaterialTheme.typography.headlineLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                textAlign = TextAlign.Center
+                            )
+                            if (verification != null) {
+                                VerificationBadge(verification)
                             }
                         }
                     }
 
+                    Spacer(Modifier.height(16.dp))
+
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Surface(
-                            modifier = Modifier.size(96.dp),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.5.dp, CuidaleThemeExtras.brand)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(customColors.avatarBackground),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (otherUserData?.fotoUrl?.isNotEmpty() == true && !otherUserData?.fotoUrl?.startsWith("res:")!!) {
-                                    coil3.compose.SubcomposeAsyncImage(
-                                        model = ImageRequest.Builder(context)
-                                            .data(otherUserData?.fotoUrl)
-                                            .crossfade(true)
-                                            .diskCachePolicy(CachePolicy.ENABLED)
-                                            .memoryCachePolicy(CachePolicy.ENABLED)
-                                            .build(),
-                                        contentDescription = stringResource(R.string.cd_profile),
-                                        modifier = Modifier.fillMaxSize().clip(CircleShape),
-                                        contentScale = ContentScale.Crop,
-                                        loading = {
-                                            Box(Modifier.fillMaxSize().background(shimmerBrush()), contentAlignment = Alignment.Center) {
-                                                CircularProgressIndicator(modifier = Modifier.size(32.dp), strokeWidth = 3.dp, color = accentColor)
-                                            }
-                                        }
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.Person,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(64.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
                         if (displayRole == "cuidador") {
                             otherUserData?.let { user ->
                                 CaregiverPublicProfile(
@@ -368,49 +441,34 @@ fun OtherFichaScreen(
                                 )
                             }
                         } else {
-                            otherUserData?.let { user ->
-                                HardShadowPanel(
-                                    backgroundColor = MaterialTheme.colorScheme.surface,
-                                    shadowColor = CuidaleThemeExtras.shadows.hardShadowPrimary.copy(alpha = 0.1f)
-                                ) {
-                                    Column(modifier = Modifier.padding(16.dp)) {
-                                        Text(
-                                            text = stringResource(R.string.caregiver_profile_datos_perfil),
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = if (isOnline) accentColor else Color.Gray
-                                        )
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        val fullName = "${user.nombre} ${user.apellido_pa}".trim()
-                                        Text(
-                                            text = if (fullName.isBlank() || fullName == "n/a") stringResource(R.string.caregiver_profile_sin_nombre) else fullName,
-                                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            lineHeight = 28.sp
-                                        )
-                                        if (user.descripcion.isNotBlank()) {
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            Text(
-                                                text = user.descripcion,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(16.dp))
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
-                                        Spacer(modifier = Modifier.height(16.dp))
-                                        ContactItem(icon = Icons.Default.Email, label = stringResource(R.string.caregiver_profile_correo), value = censorEmail(context, user.correo), accentColor = if (isOnline) accentColor else Color.Gray)
-                                        ContactItem(icon = Icons.Default.Phone, label = stringResource(R.string.caregiver_profile_telefono), value = censorPhone(context, user.telefono), accentColor = if (isOnline) accentColor else Color.Gray)
-                                        if (user.comuna.isNotEmpty() || user.region.isNotEmpty()) {
-                                            ContactItem(icon = Icons.Default.Place, label = stringResource(R.string.caregiver_profile_ubicacion_residencia), value = "${user.comuna}${if(user.comuna.isNotEmpty() && user.region.isNotEmpty()) ", " else ""}${user.region}", accentColor = if (isOnline) accentColor else Color.Gray)
-                                        }
-                                        Spacer(modifier = Modifier.height(16.dp))
-                                        Surface(color = (if (isOnline) accentColor else Color.Gray).copy(alpha = 0.05f), shape = MaterialTheme.shapes.medium) {
-                                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(Icons.Default.Info, contentDescription = null, tint = if (isOnline) accentColor else Color.Gray, modifier = Modifier.size(20.dp))
-                                                Spacer(modifier = Modifier.width(12.dp))
-                                                Text(text = if (isOnline) stringResource(R.string.caregiver_profile_info_protegida) else stringResource(R.string.caregiver_profile_info_offline), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            profile?.let { user ->
+                                val location = listOf(user.comuna, user.region)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(", ")
+                                if (user.descripcion.isNotBlank() || location.isNotBlank()) {
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = MaterialTheme.shapes.large,
+                                        color = MaterialTheme.colorScheme.surface
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(20.dp),
+                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            if (user.descripcion.isNotBlank()) {
+                                                Text(
+                                                    stringResource(R.string.profile_section_about),
+                                                    style = MaterialTheme.typography.titleLarge
+                                                )
+                                                Text(user.descripcion, style = MaterialTheme.typography.bodyMedium)
+                                            }
+                                            if (location.isNotBlank()) {
+                                                ContactItem(
+                                                    Icons.Default.Place,
+                                                    stringResource(R.string.caregiver_profile_ubicacion_residencia),
+                                                    location,
+                                                    accentColor
+                                                )
                                             }
                                         }
                                     }
@@ -676,6 +734,49 @@ fun OtherFichaScreen(
                             }
                             else -> {}
                         }
+
+                        if (displayRole != "cuidador" && profile != null) {
+                            Spacer(Modifier.height(20.dp))
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = MaterialTheme.shapes.large
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(20.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        stringResource(R.string.profile_section_identity),
+                                        style = MaterialTheme.typography.titleLarge
+                                    )
+                                    ContactItem(
+                                        Icons.Default.Email,
+                                        stringResource(R.string.caregiver_profile_correo),
+                                        censorEmail(context, profile.correo),
+                                        accentColor
+                                    )
+                                    ContactItem(
+                                        Icons.Default.Phone,
+                                        stringResource(R.string.caregiver_profile_telefono),
+                                        censorPhone(context, profile.telefono),
+                                        accentColor
+                                    )
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Default.LockOpen, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            stringResource(if (isOnline) R.string.caregiver_profile_info_protegida else R.string.caregiver_profile_info_offline),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                     Spacer(modifier = Modifier.height(60.dp))
                 }
@@ -730,6 +831,47 @@ private fun censorPhone(context: Context, phone: String): String {
 }
 
 @Composable
+private fun PublicProfileAvatar(photoUrl: String, modifier: Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = CuidaleThemeExtras.customColors.avatarBackground
+    ) {
+        val placeholder: @Composable () -> Unit = {
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                    Icons.Default.Person,
+                    contentDescription = null,
+                    modifier = Modifier.size(maxWidth * 0.6f),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        if (photoUrl.isBlank() || photoUrl.startsWith("res:")) {
+            placeholder()
+        } else {
+            val context = LocalContext.current
+            val request = remember(context, photoUrl) {
+                ImageRequest.Builder(context)
+                    .data(photoUrl)
+                    .crossfade(true)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .build()
+            }
+            SubcomposeAsyncImage(
+                model = request,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                loading = { placeholder() },
+                error = { placeholder() }
+            )
+        }
+    }
+}
+
+@Composable
 private fun CaregiverPublicProfile(
     user: UserData,
     ficha: Map<String, Any>?,
@@ -753,7 +895,6 @@ private fun CaregiverPublicProfile(
     val comunas = (ficha?.get("comunas") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
     val horarios = (ficha?.get("horarios") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
     val descripcion = (ficha?.get("descripcion") as? String)?.takeIf { it.isNotBlank() } ?: user.descripcion
-    val verificacion = (ficha?.get("verificacionOficial") as? String)?.takeIf { it.isNotBlank() } ?: user.verificacionOficial
 
     val formaciones = fichaFormaciones(ficha).ifEmpty { user.formacionAcademica }
     val experiencias = fichaExperiencias(ficha).ifEmpty { user.experienciasLaborales }
@@ -770,53 +911,6 @@ private fun CaregiverPublicProfile(
             cornerRadius = 24.dp
         ) {
             Column(Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        modifier = Modifier.size(64.dp),
-                        shape = CircleShape,
-                        color = customColors.avatarBackground
-                    ) {
-                        if (user.fotoUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = user.fotoUrl,
-                                contentDescription = null,
-                                modifier = Modifier.fillMaxSize().clip(CircleShape),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.Person, null, modifier = Modifier.size(32.dp), tint = secondaryTextColor.copy(alpha = 0.6f))
-                            }
-                        }
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = "${user.nombre} ${user.apellido_pa}".trim().ifBlank { stringResource(R.string.caregiver_profile_sin_nombre) },
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = textColor
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(color = accentColor.copy(alpha = 0.12f), shape = RoundedCornerShape(50)) {
-                                Text(
-                                    stringResource(R.string.caregiver_profile_cuidador),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = accentColor
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            com.example.cuidaleapp.ui.components.VerificationBadge(verificacion)
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(18.dp))
-                HorizontalDivider(color = textColor.copy(alpha = 0.06f))
-                Spacer(Modifier.height(14.dp))
-
                 val quickStats = listOf(
                     Triple(Icons.Default.Cake, stringResource(R.string.caregiver_profile_edad), com.example.cuidaleapp.ui.components.calcularEdad(fechaNacimiento)),
                     Triple(Icons.Default.Place, stringResource(R.string.caregiver_profile_ubicacion), listOf(user.comuna, user.region).filter { it.isNotBlank() }.joinToString(", ").ifEmpty { stringResource(R.string.caregiver_profile_no_especificada) }),

@@ -38,6 +38,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -211,12 +213,21 @@ fun ProfileScreen(
                                         textAlign = TextAlign.Center
                                     )
                                     
-                                    Text(
-                                        text = userData.correo,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = secondaryTextColor,
-                                        textAlign = TextAlign.Center
-                                    )
+                                    if (userData.rol == "representante") {
+                                        Text(
+                                            text = stringResource(R.string.register_role_representative),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = accentColor,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    } else {
+                                        Text(
+                                            text = userData.correo,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = secondaryTextColor,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
 
                                     if (userData.rol == "cuidador") {
                                         Spacer(modifier = Modifier.height(12.dp))
@@ -348,6 +359,15 @@ fun ProfileScreen(
 
                                 // ---- Identidad y contacto ----
                                 SectionLabel(stringResource(R.string.profile_section_identity), accentColor)
+                                if (userData.rol == "representante") {
+                                    InfoItem(
+                                        Icons.Default.Email,
+                                        stringResource(R.string.caregiver_profile_correo),
+                                        userData.correo.ifBlank { stringResource(R.string.common_not_specified) },
+                                        textColor,
+                                        secondaryTextColor
+                                    )
+                                }
                                 InfoItem(
                                     Icons.Default.Badge,
                                     stringResource(R.string.info_rut),
@@ -394,37 +414,39 @@ fun ProfileScreen(
                                     secondaryTextColor
                                 )
 
-                                Spacer(modifier = Modifier.height(16.dp))
-                                HorizontalDivider(color = textColor.copy(alpha = 0.06f))
-                                Spacer(modifier = Modifier.height(16.dp))
+                                if (userData.rol != "representante") {
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    HorizontalDivider(color = textColor.copy(alpha = 0.06f))
+                                    Spacer(modifier = Modifier.height(16.dp))
 
-                                // ---- Profesión ----
-                                SectionLabel(stringResource(R.string.profile_section_profession), accentColor)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    InfoItem(
-                                        Icons.Default.Work,
-                                        stringResource(R.string.info_role),
-                                        userData.rol.replaceFirstChar { it.uppercase() },
-                                        textColor,
-                                        secondaryTextColor,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (userData.rol == "cuidador") {
-                                        Surface(
-                                            color = accentColor.copy(alpha = 0.12f),
-                                            shape = RoundedCornerShape(50),
-                                            modifier = Modifier.padding(start = 8.dp)
-                                        ) {
-                                            Text(
-                                                text = if (userData.valorHoraReferencial > 0) {
-                                                    stringResource(R.string.mapa_valor_hora, formatMiles(userData.valorHoraReferencial))
-                                                } else {
-                                                    stringResource(R.string.mapa_valor_a_convenir)
-                                                },
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = accentColor,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                            )
+                                    // ---- Profesión ----
+                                    SectionLabel(stringResource(R.string.profile_section_profession), accentColor)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        InfoItem(
+                                            Icons.Default.Work,
+                                            stringResource(R.string.info_role),
+                                            userData.rol.replaceFirstChar { it.uppercase() },
+                                            textColor,
+                                            secondaryTextColor,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (userData.rol == "cuidador") {
+                                            Surface(
+                                                color = accentColor.copy(alpha = 0.12f),
+                                                shape = RoundedCornerShape(50),
+                                                modifier = Modifier.padding(start = 8.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (userData.valorHoraReferencial > 0) {
+                                                        stringResource(R.string.mapa_valor_hora, formatMiles(userData.valorHoraReferencial))
+                                                    } else {
+                                                        stringResource(R.string.mapa_valor_a_convenir)
+                                                    },
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                    color = accentColor,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }

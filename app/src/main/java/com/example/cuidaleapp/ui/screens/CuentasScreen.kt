@@ -22,9 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -136,30 +134,21 @@ fun CuentasScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Mis cuentas", fontWeight = FontWeight.Bold) },
+                title = { Text(if (mostrandoFormulario) "Agregar cuenta" else "Mis cuentas", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
+                    IconButton(onClick = { if (mostrandoFormulario) mostrandoFormulario = false else onBack() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
             )
         },
-        containerColor = Color.Transparent
+        containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
+            modifier = Modifier.fillMaxSize()
                 .padding(innerPadding)
-                .background(
-                    if (mostrandoFormulario) {
-                        SolidColor(MaterialTheme.colorScheme.surface)
-                    } else {
-                        Brush.verticalGradient(
-                            listOf(CuidaleThemeExtras.gradient.top, CuidaleThemeExtras.gradient.bottom)
-                        )
-                    }
-                )
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
         ) {
             if (!mostrandoFormulario) {
                 LazyColumn(
@@ -179,9 +168,9 @@ fun CuentasScreen(
                     item {
                         Text(
                             "Cuentas bancarias",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
@@ -190,7 +179,7 @@ fun CuentasScreen(
                             Text(
                                 "Aún no tienes cuentas bancarias. Agrega una para retirar tu saldo.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.7f)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     } else {
@@ -200,10 +189,13 @@ fun CuentasScreen(
                     }
 
                     item {
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = { mostrandoFormulario = true },
-                            modifier = Modifier.fillMaxWidth().height(50.dp),
-                            shape = RoundedCornerShape(14.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         ) {
                             Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -242,7 +234,7 @@ private fun TarjetaMercadoPago(
 ) {
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF00A1E9).copy(alpha = 0.15f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(16.dp)) {
@@ -253,13 +245,13 @@ private fun TarjetaMercadoPago(
                     Text(
                         "Mercado Pago",
                         fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
                         if (conectada) "Conectado — retiro rápido" else "La forma más rápida y recomendada de retirar",
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.8f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (conectada) {
@@ -303,7 +295,7 @@ private fun TarjetaMercadoPago(
 private fun FilaCuenta(cuenta: CuentaDestino, onEliminar: () -> Unit) {
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.95f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -325,7 +317,7 @@ private fun FilaCuenta(cuenta: CuentaDestino, onEliminar: () -> Unit) {
                 )
             }
             IconButton(onClick = onEliminar) {
-                Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error)
+                Icon(Icons.Default.Delete, "Eliminar cuenta", tint = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -420,6 +412,10 @@ private fun FormularioCuenta(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
                 selected = esBanco,
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    selectedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                ),
                 onClick = { tipoDestino = CuentaDestino.TIPO_BANCO },
                 label = { Text("Cuenta bancaria") },
                 leadingIcon = {
@@ -433,6 +429,10 @@ private fun FormularioCuenta(
             )
             FilterChip(
                 selected = !esBanco,
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    selectedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                ),
                 onClick = { tipoDestino = CuentaDestino.TIPO_MP },
                 label = { Text("Mercado Pago") },
                 leadingIcon = {
@@ -494,12 +494,20 @@ private fun FormularioCuenta(
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilterChip(
                     selected = tipoCuenta == "corriente",
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        selectedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
                     onClick = { tipoCuenta = "corriente" },
                     label = { Text("Corriente") },
                     modifier = Modifier.weight(1f)
                 )
                 FilterChip(
                     selected = tipoCuenta == "vista",
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        selectedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
                     onClick = { tipoCuenta = "vista" },
                     label = { Text("Vista") },
                     modifier = Modifier.weight(1f)

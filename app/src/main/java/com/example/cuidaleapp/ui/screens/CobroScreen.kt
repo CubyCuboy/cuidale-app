@@ -14,8 +14,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.cuidaleapp.R
-import com.example.cuidaleapp.ui.components.HardShadowPanel
-import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 import com.example.cuidaleapp.utils.MontoUtils
 import com.example.cuidaleapp.utils.FirebaseFunctionsApi
 import com.example.cuidaleapp.viewmodel.BilleteraViewModel
@@ -66,22 +64,22 @@ fun CobroScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.cobro_titulo), fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) }
+                    IconButton(onClick = onNavigateBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back)) }
                 }
             )
         },
-        containerColor = Color.Transparent
+        containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
         ) {
             val actual = cobro
             if (actual == null) {
                 Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(stringResource(R.string.cobro_no_encontrado), color = Color.White)
+                    Text(stringResource(R.string.cobro_no_encontrado), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 Column(
@@ -90,26 +88,33 @@ fun CobroScreen(
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 24.dp)
                 ) {
-                    HardShadowPanel(
-                        backgroundColor = CuidaleThemeExtras.customColors.panelBackground,
-                        shadowColor = Color.Black.copy(alpha = 0.1f),
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shape = MaterialTheme.shapes.extraLarge,
+                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
+                    ) {
+                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(textoEstadoCobro(actual.estado), style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                MontoUtils.formatClp(actual.monto),
+                                style = MaterialTheme.typography.displaySmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = MaterialTheme.shapes.large,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                MontoUtils.formatClp(actual.monto),
-                                style = MaterialTheme.typography.displaySmall,
-                                fontWeight = FontWeight.Black,
-                                color = Color.White,
-                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                                stringResource(R.string.cobro_resumen_turno),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                textoEstadoCobro(actual.estado),
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.align(Alignment.CenterHorizontally)
-                            )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
                             FilaCobro(stringResource(R.string.cobro_paciente), actual.nombrePaciente)
                             FilaCobro(stringResource(R.string.cobro_cuidador), actual.cuidadorNombre)
                             FilaCobro(stringResource(R.string.cobro_horas), MontoUtils.formatHoras(actual.horas))

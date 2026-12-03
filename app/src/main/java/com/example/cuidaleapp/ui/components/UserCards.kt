@@ -20,11 +20,14 @@ import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.*
@@ -567,6 +570,7 @@ private fun CuidalePacienteCard(
     val infoLine = buildString {
         if (edad.isNotEmpty()) {
             append(edad)
+            append(" ")
             append(stringResource(R.string.age_years_suffix))
         }
         if (locationText.isNotEmpty()) {
@@ -752,7 +756,7 @@ private fun CuidalePacienteCard(
 
                         if (edad.isNotEmpty()) {
                             Text(
-                                text = "${edad}${stringResource(R.string.age_years_suffix)}",
+                                text = "$edad ${stringResource(R.string.age_years_suffix)}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.onSurfaceVariant
                             )
@@ -959,12 +963,14 @@ private fun CuidaleActionRow(
             onClick = onViewProfile,
             interactionSource = viewProfileInteractionSource,
             modifier = Modifier.weight(1f).pressScale(viewProfileInteractionSource),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = colors.primaryContainer,
                 contentColor = colors.onPrimaryContainer
             )
         ) {
+            Icon(imageVector = Icons.Default.Person, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = stringResource(R.string.solicitudes_ver_perfil),
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
@@ -972,12 +978,22 @@ private fun CuidaleActionRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        OutlinedButton(
+        Button(
             onClick = if (hasChat) onGoToChat else onSendSolicitud,
             interactionSource = secondaryInteractionSource,
             modifier = Modifier.weight(1f).pressScale(secondaryInteractionSource),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = colors.secondaryContainer,
+                contentColor = colors.onSecondaryContainer
+            )
         ) {
+            Icon(
+                imageVector = if (hasChat) Icons.Default.Chat else Icons.Default.Send,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = secondaryLabel,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),

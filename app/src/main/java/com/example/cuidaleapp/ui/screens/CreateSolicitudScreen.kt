@@ -1,7 +1,8 @@
 package com.example.cuidaleapp.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -9,41 +10,50 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import com.example.cuidaleapp.R
+import com.example.cuidaleapp.models.EstadoAtencionFeriado
+import com.example.cuidaleapp.models.FeriadoConfig
+import com.example.cuidaleapp.models.FrecuenciaPago
+import com.example.cuidaleapp.models.PatronSemanal
+import com.example.cuidaleapp.models.SolicitudCuidado
+import com.example.cuidaleapp.models.TipoDuracion
 import com.example.cuidaleapp.ui.components.*
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
+import com.example.cuidaleapp.utils.DateUtils
+import com.example.cuidaleapp.utils.ErrorMessages
+import com.example.cuidaleapp.utils.HorarioUtils
+import com.example.cuidaleapp.utils.MontoUtils
 import com.example.cuidaleapp.viewmodel.FichaState
 import com.example.cuidaleapp.viewmodel.FichaViewModel
 import com.example.cuidaleapp.viewmodel.SolicitudViewModel
-import com.example.cuidaleapp.utils.DateUtils
-import com.example.cuidaleapp.utils.ErrorCodes
-import com.example.cuidaleapp.utils.ErrorMessages
-import com.example.cuidaleapp.utils.MontoUtils
-import com.example.cuidaleapp.models.SolicitudCuidado
-import java.time.DayOfWeek
-import java.time.temporal.TemporalAdjusters
 import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
+import kotlinx.coroutines.tasks.await
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
-import java.time.ZoneId
-import java.util.*
+import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,64 +72,53 @@ fun CreateSolicitudScreen(
     val scrollState = rememberScrollState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    
-    var hoursStr by remember { mutableStateOf("") }
+    val customColors = CuidaleThemeExtras.customColors
+
+    // Pasos del asistente: 1 (Modalidad y Fechas), 2 (Agenda, Patrón y Feriados), 3 (Tarifa, Pago y Resumen)
+    var currentStep by remember { mutableIntStateOf(1) }
+
+    val hoy = remember { HorarioUtils.hoyChile() }
+    val minDateMillis = remember(hoy) { hoy.atStartOfDay(HorarioUtils.ZONA_CHILE).toInstant().toEpochMilli() }
+
+    var tipoDuracion by remember { mutableStateOf(TipoDuracion.TEMPORAL_CORTO) }
+    var startDate by remember { mutableStateOf<Long?>(minDateMillis) }
+    var endDate by remember { mutableStateOf<Long?>(null) }
+
+    // Horario del turno
+    var startHourStr by remember { mutableStateOf("09:00") }
+    var endHourStr by remember { mutableStateOf("18:00") }
+
+    // Para TEMPORAL_CORTO (< 1 mes)
     var diasPlanificados by remember { mutableStateOf(setOf<LocalDate>()) }
-    val hoy = LocalDate.now(ZoneId.of("America/Santiago"))
     var mesPlanificado by remember { mutableStateOf(YearMonth.from(hoy)) }
-    var selectedPeriods by remember { mutableStateOf(setOf<String>()) }
-    var esIndefinido by remember { mutableStateOf(true) }
-    var exigirFotoTareas by remember { mutableStateOf(false) }
+
+    // Para PLAZO_FIJO e INDEFINIDO
+    var diasSemanaPatron by remember { mutableStateOf(listOf(1, 2, 3, 4, 5)) }
+    var mostrarCalendarioPreview by remember { mutableStateOf(true) }
+
+    // Feriados configurados por fecha ("YYYY-MM-DD" -> FeriadoConfig)
+    var configuracionFeriados by remember { mutableStateOf<Map<String, FeriadoConfig>>(emptyMap()) }
+
+    // Tarifa, frecuencia de pago y evidencia
     var tarifaStr by remember { mutableStateOf("") }
+    var frecuenciaPago by remember { mutableStateOf(FrecuenciaPago.SEMANAL) }
+    var exigirFotoTareas by remember { mutableStateOf(false) }
 
     LaunchedEffect(cuidadorUid, valorReferencial) {
-        if (requestId == null && cuidadorUid != null && valorReferencial > 0L && tarifaStr.isBlank()) {
-            tarifaStr = MontoUtils.formatClp(valorReferencial)
+        if (requestId == null && tarifaStr.isBlank() && valorReferencial > 0L) {
+            tarifaStr = valorReferencial.toString()
         }
     }
-    
-    var startDate by remember { mutableStateOf<Long?>(null) }
-    var endDate by remember { mutableStateOf<Long?>(null) }
-    
-    val minDateMillis = hoy.plusDays(1).atStartOfDay(ZoneId.of("America/Santiago")).toInstant().toEpochMilli()
 
-    val startDateState = rememberDatePickerState(
-        selectableDates = object : SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                return utcTimeMillis >= minDateMillis
-            }
-        }
-    )
-    val endDateState = rememberDatePickerState(
-        selectableDates = object : SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                return utcTimeMillis >= minDateMillis
-            }
-        }
-    )
-    
     var showStartDatePicker by remember { mutableStateOf(false) }
     var showEndDatePicker by remember { mutableStateOf(false) }
-    
     var showStartTimePicker by remember { mutableStateOf(false) }
     var showEndTimePicker by remember { mutableStateOf(false) }
-    val startTimeState = rememberTimePickerState(initialHour = 9, initialMinute = 0)
-    val endTimeState = rememberTimePickerState(initialHour = 18, initialMinute = 0)
-    var startHourStr by remember { mutableStateOf("") }
-    var endHourStr by remember { mutableStateOf("") }
 
     var isLoadingExisting by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
 
-    val periods = listOf("Mañana", "Tarde", "Noche")
-
-    LaunchedEffect(startHourStr, endHourStr) {
-        if (startHourStr.isNotEmpty() && endHourStr.isNotEmpty()) {
-            hoursStr = "De $startHourStr a $endHourStr"
-            selectedPeriods = detectPeriodsFromHours(startHourStr, endHourStr)
-        }
-    }
-
+    // Cargar datos si es edición
     LaunchedEffect(requestId) {
         if (requestId != null) {
             isLoadingExisting = true
@@ -127,23 +126,21 @@ fun CreateSolicitudScreen(
                 val doc = FirebaseFirestore.getInstance().collection("solicitudes").document(requestId).get().await()
                 val sol = doc.toObject(SolicitudCuidado::class.java)
                 if (sol != null) {
-                    hoursStr = sol.horarioStr
+                    tipoDuracion = sol.resolvedTipoDuracion()
+                    val (hIn, hOut) = HorarioUtils.extraerHorasDeHorarioStr(sol.horarioStr)
+                    startHourStr = sol.patronSemanal?.horaEntrada ?: hIn
+                    endHourStr = sol.patronSemanal?.horaSalida ?: hOut
                     diasPlanificados = sol.diasPlanificados.mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }.toSet()
                     diasPlanificados.minOrNull()?.let { mesPlanificado = YearMonth.from(it) }
-                    selectedPeriods = sol.periodos.toSet()
-                    esIndefinido = sol.esIndefinido
+                    if (sol.patronSemanal != null && sol.patronSemanal.diasSemana.isNotEmpty()) {
+                        diasSemanaPatron = sol.patronSemanal.diasSemana
+                    }
+                    configuracionFeriados = sol.configuracionFeriados
                     exigirFotoTareas = sol.exigirFotoTareas
-                    tarifaStr = if (sol.tarifaHora > 0) MontoUtils.formatClp(sol.tarifaHora) else ""
-                    startDate = sol.fechaInicio?.toDate()?.time
-                    endDate = sol.fechaFin?.toDate()?.time
-                    
-                    try {
-                        val parts = sol.horarioStr.lowercase().split(" a ")
-                        if (parts.size == 2) {
-                            startHourStr = parts[0].replace("de ", "").trim()
-                            endHourStr = parts[1].trim()
-                        }
-                    } catch (e: Exception) {}
+                    tarifaStr = if (sol.tarifaHora > 0) sol.tarifaHora.toString() else ""
+                    frecuenciaPago = FrecuenciaPago.fromString(sol.frecuenciaPago)
+                    startDate = sol.fechaInicio?.toDate()?.time ?: minDateMillis
+                    endDate = if (tipoDuracion == TipoDuracion.INDEFINIDO) null else sol.fechaFin?.toDate()?.time
                 }
             } catch (e: Exception) {
                 scope.launch { snackbarHostState.showSnackbar(ErrorMessages.get(context, e.message)) }
@@ -153,31 +150,67 @@ fun CreateSolicitudScreen(
         }
     }
 
+    val startLocalDate = HorarioUtils.millisToLocalDate(startDate) ?: hoy
+    val endLocalDate = if (tipoDuracion == TipoDuracion.INDEFINIDO) null else HorarioUtils.millisToLocalDate(endDate)
+
+    // Pickers de fecha
+    val startDateState = rememberDatePickerState(
+        initialSelectedDateMillis = startDate,
+        selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis >= minDateMillis
+        }
+    )
+    val endDateState = rememberDatePickerState(
+        initialSelectedDateMillis = endDate ?: startDate,
+        selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis >= (startDate ?: minDateMillis)
+        }
+    )
+
     if (showStartDatePicker) {
         DatePickerDialog(
             onDismissRequest = { showStartDatePicker = false },
             confirmButton = {
                 TextButton(onClick = {
                     startDate = startDateState.selectedDateMillis
+                    val nuevaStart = HorarioUtils.millisToLocalDate(startDate) ?: hoy
+                    mesPlanificado = YearMonth.from(nuevaStart)
+                    diasPlanificados = diasPlanificados.filter { day ->
+                        !day.isBefore(nuevaStart) && (endLocalDate == null || !day.isAfter(endLocalDate))
+                    }.toSet()
                     showStartDatePicker = false
                 }) { Text(stringResource(R.string.crear_solicitud_aceptar)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStartDatePicker = false }) { Text(stringResource(R.string.crear_solicitud_cancelar)) }
             }
         ) { DatePicker(state = startDateState) }
     }
 
-    if (showEndDatePicker) {
+    if (showEndDatePicker && tipoDuracion != TipoDuracion.INDEFINIDO) {
         DatePickerDialog(
             onDismissRequest = { showEndDatePicker = false },
             confirmButton = {
                 TextButton(onClick = {
                     endDate = endDateState.selectedDateMillis
+                    val nuevaEnd = HorarioUtils.millisToLocalDate(endDate)
+                    if (nuevaEnd != null) {
+                        diasPlanificados = diasPlanificados.filter { day ->
+                            !day.isBefore(startLocalDate) && !day.isAfter(nuevaEnd)
+                        }.toSet()
+                    }
                     showEndDatePicker = false
                 }) { Text(stringResource(R.string.crear_solicitud_aceptar)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEndDatePicker = false }) { Text(stringResource(R.string.crear_solicitud_cancelar)) }
             }
         ) { DatePicker(state = endDateState) }
     }
 
     if (showStartTimePicker) {
+        val (h, m) = startHourStr.split(":").let { (it.getOrNull(0)?.toIntOrNull() ?: 9) to (it.getOrNull(1)?.toIntOrNull() ?: 0) }
+        val startTimeState = rememberTimePickerState(initialHour = h, initialMinute = m)
         CuidaleTimePickerDialog(
             onDismiss = { showStartTimePicker = false },
             onConfirm = {
@@ -188,347 +221,971 @@ fun CreateSolicitudScreen(
     }
 
     if (showEndTimePicker) {
+        val (h, m) = endHourStr.split(":").let { (it.getOrNull(0)?.toIntOrNull() ?: 18) to (it.getOrNull(1)?.toIntOrNull() ?: 0) }
+        val endTimeState = rememberTimePickerState(initialHour = h, initialMinute = m)
         CuidaleTimePickerDialog(
             onDismiss = { showEndTimePicker = false },
             onConfirm = {
-                endHourStr = String.format("%02d:%02d", endTimeState.hour, endTimeState.minute)
+                endHourStr = String.format(Locale.US, "%02d:%02d", endTimeState.hour, endTimeState.minute)
                 showEndTimePicker = false
             }
         ) { TimePicker(state = endTimeState) }
     }
 
+    val hoursStr = remember(startHourStr, endHourStr) { HorarioUtils.formatearHorarioStr(startHourStr, endHourStr) }
+    val horasPorTurno = remember(startHourStr, endHourStr) { HorarioUtils.calcularHorasTurno(startHourStr, endHourStr) }
+    val selectedPeriods = remember(startHourStr, endHourStr) { HorarioUtils.detectarPeriodos(startHourStr, endHourStr) }
+    val patronActual = remember(diasSemanaPatron, startHourStr, endHourStr) {
+        PatronSemanal(diasSemana = diasSemanaPatron.distinct().sorted(), horaEntrada = startHourStr, horaSalida = endHourStr)
+    }
+
+    // Feriados detectados relevantes al plan
+    val feriadosDetectados = remember(tipoDuracion, startLocalDate, endLocalDate, diasPlanificados, diasSemanaPatron) {
+        if (tipoDuracion == TipoDuracion.TEMPORAL_CORTO) {
+            diasPlanificados.mapNotNull { HorarioUtils.getFeriadoInfo(it) }.sortedBy { it.fecha }
+        } else {
+            val limite = endLocalDate?.takeIf { !it.isAfter(startLocalDate.plusDays(60)) } ?: startLocalDate.plusDays(60)
+            HorarioUtils.obtenerFeriadosEnRango(startLocalDate, limite)
+                .filter { it.fecha.dayOfWeek.value in diasSemanaPatron }
+        }
+    }
+
+    // Asegurar configuración por defecto para feriados irrenunciables (NO_TRABAJA)
+    LaunchedEffect(feriadosDetectados) {
+        val updated = configuracionFeriados.toMutableMap()
+        var changed = false
+        feriadosDetectados.forEach { f ->
+            val key = f.fecha.toString()
+            if (key !in updated) {
+                updated[key] = FeriadoConfig(
+                    fecha = key,
+                    nombre = f.nombre,
+                    esIrrenunciable = f.irrenunciable,
+                    estadoAtencion = if (f.irrenunciable) EstadoAtencionFeriado.NO_TRABAJA.name
+                    else EstadoAtencionFeriado.TRABAJA_HORARIO_NORMAL.name
+                )
+                changed = true
+            }
+        }
+        if (changed) configuracionFeriados = updated
+    }
+
     Scaffold(
-        modifier = Modifier.background(CuidaleThemeExtras.screenBackground),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(CuidaleThemeExtras.screenBackground),
         containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text(if (requestId == null) stringResource(R.string.crear_solicitud_crear_solicitud) else stringResource(R.string.crear_solicitud_editar_solicitud), fontWeight = FontWeight.Bold) },
+                title = {
+                    Column {
+                        Text(
+                            text = if (requestId == null) stringResource(R.string.crear_solicitud_crear_solicitud) else stringResource(R.string.crear_solicitud_editar_solicitud),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Black
+                        )
+                        Text(
+                            text = when (currentStep) {
+                                1 -> "Paso 1 de 3 · Modalidad y período"
+                                2 -> "Paso 2 de 3 · Horario, agenda y feriados"
+                                else -> "Paso 3 de 3 · Tarifa, pago y resumen"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(onClick = {
+                        if (currentStep > 1 && !isSaving) currentStep-- else onNavigateBack()
+                    }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.crear_solicitud_volver))
                     }
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface
+                )
             )
         }
     ) { innerPadding ->
         if (isLoadingExisting) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
         } else {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .padding(24.dp)
-                    .verticalScroll(scrollState),
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 when (val fs = fichaState) {
-                    is FichaState.Loading -> CircularProgressIndicator()
+                    is FichaState.Loading -> Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
                     is FichaState.View -> {
                         val patientName = fs.data["nombre_completo"]?.toString() ?: stringResource(R.string.crear_solicitud_mi_paciente)
                         val patientPhoto = (fs.data["fotos"] as? List<*>)?.firstOrNull()?.toString()
-    ?: fs.data["fotoUrl"]?.toString()
-    ?: ""
-                        val defaultStartHour = stringResource(R.string.crear_solicitud_hora_inicio_defecto)
-                        val defaultEndHour = stringResource(R.string.crear_solicitud_hora_fin_defecto)
+                            ?: fs.data["fotoUrl"]?.toString()
+                            ?: ""
 
-                        Text(
-                            stringResource(R.string.crear_solicitud_solicitud_para, patientName),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        InputFieldLabel(stringResource(R.string.crear_solicitud_duracion_servicio))
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Checkbox(checked = esIndefinido, onCheckedChange = { esIndefinido = it })
-                            Text(stringResource(R.string.crear_solicitud_indefinido), style = MaterialTheme.typography.bodyLarge)
-                        }
-                        
-                        if (!esIndefinido) {
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                OutlinedCard(
-                                    onClick = { showStartDatePicker = true },
-                                    modifier = Modifier.weight(1f)
+                        // Encabezado del paciente / cuidador dirigido
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = CuidaleThemeExtras.requestSurface,
+                            border = BorderStroke(1.dp, CuidaleThemeExtras.requestBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    modifier = Modifier.size(46.dp),
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer
                                 ) {
-                                    Column(Modifier.padding(12.dp)) {
-                                        Text(stringResource(R.string.crear_solicitud_inicio), style = MaterialTheme.typography.labelSmall)
-                                        Text(DateUtils.formatDate(startDate), fontWeight = FontWeight.Bold)
+                                    if (patientPhoto.isNotBlank()) {
+                                        AsyncImage(
+                                            model = patientPhoto,
+                                            contentDescription = null,
+                                            modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    } else {
+                                        Icon(Icons.Default.Person, null, modifier = Modifier.padding(10.dp), tint = MaterialTheme.colorScheme.primary)
                                     }
                                 }
-                                OutlinedCard(
-                                    onClick = { showEndDatePicker = true },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Column(Modifier.padding(12.dp)) {
-                                        Text(stringResource(R.string.crear_solicitud_fin), style = MaterialTheme.typography.labelSmall)
-                                        Text(DateUtils.formatDate(endDate), fontWeight = FontWeight.Bold)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.crear_solicitud_solicitud_para, patientName),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (cuidadorUid != null && cuidadorNombre.isNotBlank()) {
+                                        Text(
+                                            text = "Dirigida a: $cuidadorNombre",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Publicación abierta para cuidadores postulantes",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }
-                        }
-
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        InputFieldLabel(stringResource(R.string.crear_solicitud_horario_servicio))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            OutlinedCard(
-                                onClick = { showStartTimePicker = true },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(Modifier.padding(12.dp)) {
-                                    Text(stringResource(R.string.crear_solicitud_desde), style = MaterialTheme.typography.labelSmall)
-                                    Text(startHourStr.ifEmpty { defaultStartHour }, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            OutlinedCard(
-                                onClick = { showEndTimePicker = true },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(Modifier.padding(12.dp)) {
-                                    Text(stringResource(R.string.crear_solicitud_hasta), style = MaterialTheme.typography.labelSmall)
-                                    Text(endHourStr.ifEmpty { defaultEndHour }, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-
-                        if (hoursStr.isNotEmpty()) {
-                            Text(
-                                text = hoursStr,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(top = 8.dp)
-                            )
                         }
 
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            periods.forEach { p ->
-                                FilterChip(
-                                    selected = selectedPeriods.contains(p),
-                                    modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        val newSet = if (selectedPeriods.contains(p)) selectedPeriods - p else selectedPeriods + p
-                                        selectedPeriods = newSet
-                                        
-                                        if (newSet.isNotEmpty()) {
-                                            if (newSet.contains("Mañana") && newSet.contains("Tarde") && newSet.contains("Noche")) {
-                                                startHourStr = "00:00"; endHourStr = "23:59"
-                                            } else if (newSet.contains("Mañana") && newSet.contains("Tarde")) {
-                                                startHourStr = "05:00"; endHourStr = "19:59"
-                                            } else if (newSet.contains("Tarde") && newSet.contains("Noche")) {
-                                                startHourStr = "12:00"; endHourStr = "04:59"
-                                            } else if (newSet.contains("Mañana") && newSet.contains("Noche")) {
-                                                startHourStr = "20:00"; endHourStr = "11:59"
-                                            } else if (newSet.contains("Mañana")) {
-                                                startHourStr = "05:00"; endHourStr = "11:59"
-                                            } else if (newSet.contains("Tarde")) {
-                                                startHourStr = "12:00"; endHourStr = "19:59"
-                                            } else if (newSet.contains("Noche")) {
-                                                startHourStr = "20:00"; endHourStr = "04:59"
+                        // Barra de progreso de Cuidale
+                        CuidaleStepProgressBar(
+                            steps = listOf("Modalidad", "Agenda", "Pago y Resumen"),
+                            currentStepIndex = currentStep - 1
+                        )
+
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        when (currentStep) {
+                            // =========================================================================
+                            // PASO 1: MODALIDAD DE CONTRATACIÓN Y FECHAS
+                            // =========================================================================
+                            1 -> {
+                                InputFieldLabel("1. ¿Qué modalidad de servicio necesitas?", modifier = Modifier.fillMaxWidth())
+
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    ModalidadServicioCard(
+                                        title = "Eventual / Corto plazo",
+                                        badge = "< 1 mes",
+                                        description = "Marca los días puntuales que necesitas en el calendario. Ideal para reemplazos o apoyos breves.",
+                                        icon = Icons.Default.Today,
+                                        selected = tipoDuracion == TipoDuracion.TEMPORAL_CORTO,
+                                        onClick = {
+                                            tipoDuracion = TipoDuracion.TEMPORAL_CORTO
+                                        }
+                                    )
+                                    ModalidadServicioCard(
+                                        title = "Plazo fijo / Largo plazo",
+                                        badge = "≥ 1 mes",
+                                        description = "Define un patrón semanal recurrente (ej. Lun, Mié, Vie) hasta una fecha límite.",
+                                        icon = Icons.Default.DateRange,
+                                        selected = tipoDuracion == TipoDuracion.PLAZO_FIJO,
+                                        onClick = {
+                                            tipoDuracion = TipoDuracion.PLAZO_FIJO
+                                            if (frecuenciaPago == FrecuenciaPago.PAGO_TOTAL) {
+                                                frecuenciaPago = FrecuenciaPago.SEMANAL
+                                            }
+                                            if (endLocalDate == null || HorarioUtils.esRangoCortoMenorUnMes(startLocalDate, endLocalDate)) {
+                                                val suggestedEnd = startLocalDate.plusMonths(3)
+                                                endDate = suggestedEnd.atStartOfDay(HorarioUtils.ZONA_CHILE).toInstant().toEpochMilli()
                                             }
                                         }
-                                    },
-                                    label = { Text(periodLabel(p), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }
+                                    )
+                                    ModalidadServicioCard(
+                                        title = "Indefinido",
+                                        badge = "Continuo",
+                                        description = "Patrón semanal recurrente sin fecha de término, con ciclos de pago acordados.",
+                                        icon = Icons.Default.AllInclusive,
+                                        selected = tipoDuracion == TipoDuracion.INDEFINIDO,
+                                        onClick = {
+                                            tipoDuracion = TipoDuracion.INDEFINIDO
+                                            endDate = null
+                                            if (frecuenciaPago == FrecuenciaPago.PAGO_TOTAL) {
+                                                frecuenciaPago = FrecuenciaPago.MENSUAL
+                                            }
+                                        }
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(20.dp))
+                                InputFieldLabel("2. Período del servicio", modifier = Modifier.fillMaxWidth())
+
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    OutlinedCard(
+                                        onClick = { showStartDatePicker = true },
+                                        modifier = Modifier.weight(1f),
+                                        colors = CardDefaults.outlinedCardColors(containerColor = customColors.inputBackground),
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) {
+                                        Column(Modifier.padding(14.dp)) {
+                                            Text("Fecha de inicio", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(DateUtils.formatDate(startDate), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+
+                                    val finDisabled = tipoDuracion == TipoDuracion.INDEFINIDO
+                                    OutlinedCard(
+                                        onClick = { if (!finDisabled) showEndDatePicker = true },
+                                        modifier = Modifier.weight(1f),
+                                        colors = CardDefaults.outlinedCardColors(
+                                            containerColor = if (finDisabled) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f) else customColors.inputBackground
+                                        ),
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) {
+                                        Column(Modifier.padding(14.dp)) {
+                                            Text(
+                                                text = when (tipoDuracion) {
+                                                    TipoDuracion.INDEFINIDO -> "Término (No aplica)"
+                                                    TipoDuracion.PLAZO_FIJO -> "Fecha tope"
+                                                    TipoDuracion.TEMPORAL_CORTO -> "Fecha de término"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (finDisabled) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = if (finDisabled) "Sin fecha límite" else DateUtils.formatDate(endDate),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (finDisabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Validación inteligente < 1 mes vs >= 1 mes
+                                val rangoInvalidoCorto = tipoDuracion == TipoDuracion.TEMPORAL_CORTO &&
+                                    endLocalDate != null && !HorarioUtils.esRangoCortoMenorUnMes(startLocalDate, endLocalDate)
+                                val rangoInvalidoLargo = tipoDuracion == TipoDuracion.PLAZO_FIJO &&
+                                    endLocalDate != null && HorarioUtils.esRangoCortoMenorUnMes(startLocalDate, endLocalDate)
+
+                                AnimatedVisibility(visible = rangoInvalidoCorto) {
+                                    Surface(
+                                        color = customColors.warningContainer,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+                                    ) {
+                                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(
+                                                "El rango elegido dura 1 mes o más. Para contratos largos es más cómodo usar un Patrón Semanal en Plazo Fijo.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            FilledTonalButton(onClick = {
+                                                tipoDuracion = TipoDuracion.PLAZO_FIJO
+                                                if (frecuenciaPago == FrecuenciaPago.PAGO_TOTAL) frecuenciaPago = FrecuenciaPago.SEMANAL
+                                            }) {
+                                                Text("Cambiar a Plazo Fijo (Patrón Semanal)")
+                                            }
+                                        }
+                                    }
+                                }
+
+                                AnimatedVisibility(visible = rangoInvalidoLargo) {
+                                    Surface(
+                                        color = customColors.warningContainer,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
+                                    ) {
+                                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(
+                                                "El rango dura menos de 1 mes. Para servicios breves se seleccionan días específicos en Eventual / Corto plazo.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            FilledTonalButton(onClick = {
+                                                tipoDuracion = TipoDuracion.TEMPORAL_CORTO
+                                            }) {
+                                                Text("Cambiar a Eventual / Corto plazo")
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(24.dp))
+
+                                val step1Valid = startDate != null &&
+                                    (tipoDuracion == TipoDuracion.INDEFINIDO || endDate != null) &&
+                                    !rangoInvalidoCorto && !rangoInvalidoLargo
+
+                                if (!step1Valid && !rangoInvalidoCorto && !rangoInvalidoLargo) {
+                                    Text(
+                                        text = "Selecciona la fecha de término para continuar.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                                    )
+                                }
+
+                                HardShadowButton(
+                                    text = "Continuar a Agenda",
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    enabled = step1Valid,
+                                    icon = Icons.AutoMirrored.Filled.ArrowForward,
+                                    onClick = { currentStep = 2 }
                                 )
                             }
-                        }
 
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                    Checkbox(checked = exigirFotoTareas, onCheckedChange = { exigirFotoTareas = it })
-                                    Column {
+                            // =========================================================================
+                            // PASO 2: HORARIO, DÍAS/PATRÓN Y FERIADOS DE CHILE
+                            // =========================================================================
+                            2 -> {
+                                // Horario del turno
+                                HardShadowPanel(
+                                    backgroundColor = CuidaleThemeExtras.requestSurface,
+                                    shadowColor = Color.Transparent
+                                ) {
+                                    InputFieldLabel(stringResource(R.string.crear_solicitud_horario_servicio))
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        OutlinedCard(
+                                            onClick = { showStartTimePicker = true },
+                                            modifier = Modifier.weight(1f),
+                                            colors = CardDefaults.outlinedCardColors(containerColor = customColors.inputBackground),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Column(Modifier.padding(12.dp)) {
+                                                Text(stringResource(R.string.crear_solicitud_desde), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Text(startHourStr, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                        OutlinedCard(
+                                            onClick = { showEndTimePicker = true },
+                                            modifier = Modifier.weight(1f),
+                                            colors = CardDefaults.outlinedCardColors(containerColor = customColors.inputBackground),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Column(Modifier.padding(12.dp)) {
+                                                Text(stringResource(R.string.crear_solicitud_hasta), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Text(endHourStr, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         Text(
-                                            stringResource(R.string.crear_solicitud_pedir_foto),
-                                            style = MaterialTheme.typography.bodyMedium,
+                                            text = "$hoursStr · ${MontoUtils.formatHoras(horasPorTurno)} h/turno",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (horasPorTurno >= 1.0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            selectedPeriods.forEach { periodo ->
+                                                Surface(
+                                                    shape = RoundedCornerShape(50),
+                                                    color = MaterialTheme.colorScheme.primaryContainer
+                                                ) {
+                                                    Text(
+                                                        text = periodLabel(periodo),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (horasPorTurno < 1.0) {
+                                        Text(
+                                            text = "Cada turno debe durar al menos 1 hora.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.padding(top = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                if (tipoDuracion == TipoDuracion.TEMPORAL_CORTO) {
+                                    // Selección puntual en calendario (< 1 mes)
+                                    HardShadowPanel(
+                                        backgroundColor = CuidaleThemeExtras.requestSurface,
+                                        shadowColor = Color.Transparent
+                                    ) {
+                                        Text(
+                                            "Selecciona los días exactos a trabajar",
+                                            style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            stringResource(R.string.crear_solicitud_recomendado),
+                                            "Mínimo 1 día libre por semana (máx. 6 días laborales por semana).",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            AssistChip(
+                                                onClick = {
+                                                    val fin = endLocalDate ?: startLocalDate.plusDays(14)
+                                                    val diasHabiles = (0..ChronoUnit.DAYS.between(startLocalDate, fin).toInt().coerceAtMost(29))
+                                                        .map { startLocalDate.plusDays(it.toLong()) }
+                                                        .filter { it.dayOfWeek.value in 1..5 && HorarioUtils.getFeriadoInfo(it)?.irrenunciable != true }
+                                                        .take(30)
+                                                        .toSet()
+                                                    diasPlanificados = diasHabiles
+                                                },
+                                                label = { Text("Lun a Vie del rango") },
+                                                leadingIcon = { Icon(Icons.Default.Bolt, null, Modifier.size(16.dp)) }
+                                            )
+                                            if (diasPlanificados.isNotEmpty()) {
+                                                AssistChip(
+                                                    onClick = { diasPlanificados = emptySet() },
+                                                    label = { Text("Limpiar") },
+                                                    leadingIcon = { Icon(Icons.Default.Clear, null, Modifier.size(16.dp)) }
+                                                )
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        CalendarioLeyenda()
+                                        Spacer(modifier = Modifier.height(10.dp))
+
+                                        CalendarioPlan(
+                                            referencia = mesPlanificado.atDay(1),
+                                            semanal = false,
+                                            seleccion = diasPlanificados,
+                                            onMover = { delta ->
+                                                val nuevoMes = mesPlanificado.plusMonths(delta)
+                                                val sMonth = YearMonth.from(startLocalDate)
+                                                val eMonth = endLocalDate?.let { YearMonth.from(it) }
+                                                if (!nuevoMes.isBefore(sMonth) && (eMonth == null || !nuevoMes.isAfter(eMonth))) {
+                                                    mesPlanificado = nuevoMes
+                                                }
+                                            },
+                                            onDia = { dia ->
+                                                val inRange = !dia.isBefore(startLocalDate) && (endLocalDate == null || !dia.isAfter(endLocalDate))
+                                                if (inRange) {
+                                                    if (dia in diasPlanificados) {
+                                                        diasPlanificados = diasPlanificados - dia
+                                                    } else {
+                                                        val lunes = dia.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                                                        val domingo = dia.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
+                                                        val diasEnSemana = diasPlanificados.count { d -> !d.isBefore(lunes) && !d.isAfter(domingo) }
+                                                        if (diasEnSemana >= 6) {
+                                                            scope.launch { snackbarHostState.showSnackbar("Debe haber al menos 1 día libre por semana (máximo 6 días de trabajo).") }
+                                                        } else if (diasPlanificados.size >= 30) {
+                                                            scope.launch { snackbarHostState.showSnackbar("Para más de 30 días usa la modalidad Plazo Fijo.") }
+                                                        } else {
+                                                            diasPlanificados = diasPlanificados + dia
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            habilitado = { dia ->
+                                                !dia.isBefore(hoy) && !dia.isBefore(startLocalDate) && (endLocalDate == null || !dia.isAfter(endLocalDate))
+                                            }
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text(
+                                            text = "${diasPlanificados.size} día(s) seleccionado(s)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                } else {
+                                    // Patrón Semanal Recurrente (PLAZO_FIJO o INDEFINIDO)
+                                    HardShadowPanel(
+                                        backgroundColor = CuidaleThemeExtras.requestSurface,
+                                        shadowColor = Color.Transparent
+                                    ) {
+                                        Text(
+                                            "Patrón Semanal de Trabajo",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "Elige plantillas rápidas o marca los días de la semana. Los turnos se proyectarán automáticamente.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(10.dp))
+
+                                        PresetsPatronRow(
+                                            diasActuales = diasSemanaPatron,
+                                            onSelectPreset = { dias -> diasSemanaPatron = dias }
+                                        )
+
+                                        Spacer(modifier = Modifier.height(12.dp))
+
+                                        DiaSemanaSelector(
+                                            diasSeleccionados = diasSemanaPatron,
+                                            onToggleDia = { d ->
+                                                diasSemanaPatron = if (d in diasSemanaPatron) {
+                                                    diasSemanaPatron - d
+                                                } else {
+                                                    (diasSemanaPatron + d).sorted()
+                                                }
+                                            },
+                                            onMaxDiasAlcanzado = {
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("Por descanso semanal obligatorio, máximo 6 días laborales por semana.")
+                                                }
+                                            }
+                                        )
+
+                                        if (diasSemanaPatron.isNotEmpty() && horasPorTurno >= 1.0) {
+                                            val (hSem, hMes, _) = HorarioUtils.estimacionMensualPatron(patronActual, 0L)
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Schedule, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                                    Text(
+                                                        text = "${diasSemanaPatron.size} días/sem (${MontoUtils.formatHoras(hSem)} hrs/sem) · ~${MontoUtils.formatHoras(hMes)} hrs/mes",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("Vista previa del calendario", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                            TextButton(onClick = { mostrarCalendarioPreview = !mostrarCalendarioPreview }) {
+                                                Text(if (mostrarCalendarioPreview) "Ocultar" else "Ver calendario")
+                                            }
+                                        }
+
+                                        AnimatedVisibility(visible = mostrarCalendarioPreview) {
+                                            val inicioMes = mesPlanificado.atDay(1)
+                                            val finMes = mesPlanificado.atEndOfMonth()
+                                            val proyectadosMes = remember(tipoDuracion, startLocalDate, endLocalDate, patronActual, configuracionFeriados, mesPlanificado) {
+                                                HorarioUtils.proyectarTurnosPreview(
+                                                    tipo = tipoDuracion,
+                                                    inicioContrato = startLocalDate,
+                                                    finContrato = endLocalDate,
+                                                    diasPuntuales = emptySet(),
+                                                    patronBase = patronActual,
+                                                    configuracionFeriados = configuracionFeriados,
+                                                    horarioEntradaFallback = startHourStr,
+                                                    horarioSalidaFallback = endHourStr,
+                                                    desde = inicioMes,
+                                                    hasta = finMes
+                                                )
+                                            }
+                                            val seleccionPreview = proyectadosMes.filter { it.esLaborable }.map { it.fecha }.toSet()
+                                            val bloqueadosPreview = proyectadosMes.filter { !it.esLaborable }.map { it.fecha }.toSet()
+
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                CalendarioLeyenda()
+                                                CalendarioPlan(
+                                                    referencia = inicioMes,
+                                                    semanal = false,
+                                                    seleccion = seleccionPreview,
+                                                    diasCancelados = bloqueadosPreview,
+                                                    onMover = { delta ->
+                                                        val nuevoMes = mesPlanificado.plusMonths(delta)
+                                                        val sMonth = YearMonth.from(startLocalDate)
+                                                        val eMonth = endLocalDate?.let { YearMonth.from(it) }
+                                                        val afterStart = !nuevoMes.isBefore(sMonth)
+                                                        val beforeEnd = eMonth == null || !nuevoMes.isAfter(eMonth)
+                                                        if (afterStart && beforeEnd) mesPlanificado = nuevoMes
+                                                    },
+                                                    onDia = {},
+                                                    habilitado = { false }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Feriados detectados en Chile
+                                if (feriadosDetectados.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    InputFieldLabel("Feriados en Chile detectados (${feriadosDetectados.size})", modifier = Modifier.fillMaxWidth())
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        feriadosDetectados.forEach { feriado ->
+                                            val key = feriado.fecha.toString()
+                                            FeriadoConfigCard(
+                                                feriado = feriado,
+                                                config = configuracionFeriados[key],
+                                                puedeEditar = true,
+                                                onConfigChange = { nuevaCfg ->
+                                                    configuracionFeriados = configuracionFeriados + (key to nuevaCfg)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(24.dp))
+
+                                val agendaValida = if (tipoDuracion == TipoDuracion.TEMPORAL_CORTO) {
+                                    diasPlanificados.isNotEmpty() && HorarioUtils.semanasConMasDe6Dias(diasPlanificados).isEmpty()
+                                } else {
+                                    HorarioUtils.validarPatronMax6Dias(diasSemanaPatron)
+                                }
+                                val step2Valid = agendaValida && horasPorTurno >= 1.0
+
+                                if (!step2Valid) {
+                                    Text(
+                                        text = when {
+                                            horasPorTurno < 1.0 -> "Define un horario de turno de al menos 1 hora."
+                                            tipoDuracion == TipoDuracion.TEMPORAL_CORTO -> "Selecciona al menos 1 día de trabajo en el calendario."
+                                            else -> "Selecciona al menos 1 día de la semana en el patrón."
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                                    )
+                                }
+
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    OutlinedButton(
+                                        modifier = Modifier.weight(1f).height(46.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        onClick = { currentStep = 1 }
+                                    ) {
+                                        Text("Anterior")
+                                    }
+                                    HardShadowButton(
+                                        modifier = Modifier.weight(1f).height(46.dp),
+                                        text = "Siguiente",
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        enabled = step2Valid,
+                                        onClick = { currentStep = 3 }
+                                    )
+                                }
+                            }
+
+                            // =========================================================================
+                            // PASO 3: TARIFA, ACUERDO DE PAGO Y RESUMEN EJECUTIVO
+                            // =========================================================================
+                            else -> {
+                                HardShadowPanel(
+                                    backgroundColor = CuidaleThemeExtras.requestSurface,
+                                    shadowColor = Color.Transparent
+                                ) {
+                                    InputFieldLabel(stringResource(R.string.crear_solicitud_valor_hora))
+                                    CuidaleTextField(
+                                        value = tarifaStr,
+                                        onValueChange = { tarifaStr = it.filter { c -> c.isDigit() || c == '.' } },
+                                        placeholder = stringResource(R.string.crear_solicitud_valor_hora_placeholder),
+                                        keyboardType = KeyboardType.Number,
+                                        leadingIcon = { Icon(Icons.Default.AttachMoney, null, tint = MaterialTheme.colorScheme.primary) }
+                                    )
+                                    if (cuidadorUid != null && valorReferencial > 0L) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.crear_solicitud_valor_referencial_hint, MontoUtils.formatClp(valorReferencial)),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color.Gray
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
-                                if (exigirFotoTareas) {
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                HardShadowPanel(
+                                    backgroundColor = CuidaleThemeExtras.requestSurface,
+                                    shadowColor = Color.Transparent
+                                ) {
+                                    InputFieldLabel("Frecuencia de pago sugerida")
                                     Text(
-                                        stringResource(R.string.crear_solicitud_foto_explicacion),
+                                        text = "Se propondrá al cuidador para acordarla de mutuo acuerdo.",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    FrecuenciaPagoSelector(
+                                        tipoDuracion = tipoDuracion,
+                                        seleccionada = frecuenciaPago,
+                                        onSelect = { frecuenciaPago = it }
                                     )
                                 }
-                            }
-                        }
 
-                        Spacer(modifier = Modifier.height(24.dp))
+                                Spacer(modifier = Modifier.height(16.dp))
 
-                        InputFieldLabel(stringResource(R.string.crear_solicitud_valor_hora))
-                        OutlinedTextField(
-                            value = tarifaStr,
-                            onValueChange = { tarifaStr = it.filter { c -> c.isDigit() || c == '.' } },
-                            placeholder = { Text(stringResource(R.string.crear_solicitud_valor_hora_placeholder)) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (cuidadorUid != null && valorReferencial > 0L) {
-                            Text(
-                                text = stringResource(R.string.crear_solicitud_valor_referencial_hint, MontoUtils.formatClp(valorReferencial)),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 6.dp, start = 4.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(32.dp))
-
-                        Text("Días de trabajo estimados", style = MaterialTheme.typography.titleMedium)
-                        Text("Selecciona los días de trabajo (puedes elegir varios meses). Las horas de esta solicitud son referenciales.")
-                        CalendarioPlan(
-                            referencia = mesPlanificado.atDay(1),
-                            semanal = false,
-                            seleccion = diasPlanificados,
-                            onMover = { delta ->
-                                mesPlanificado = mesPlanificado.plusMonths(delta)
-                            },
-                            onDia = { dia ->
-                                if (dia in diasPlanificados) diasPlanificados = diasPlanificados - dia
-                                else diasPlanificados = diasPlanificados + dia
-                            },
-                            habilitado = { dia ->
-                                if (dia.isBefore(hoy)) {
-                                    false
-                                } else if (dia in diasPlanificados) {
-                                    true
-                                } else {
-                                    val inicioSemana = dia.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                                    val finSemana = inicioSemana.plusDays(6)
-                                    val diasEnSemana = diasPlanificados.count { d -> !d.isBefore(inicioSemana) && !d.isAfter(finSemana) }
-                                    diasEnSemana < 6
+                                // Opción de fotografía en tareas
+                                Surface(
+                                    color = CuidaleThemeExtras.requestSurface,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, CuidaleThemeExtras.requestBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(Icons.Default.CameraAlt, null, tint = MaterialTheme.colorScheme.primary)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                stringResource(R.string.crear_solicitud_pedir_foto),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                stringResource(R.string.crear_solicitud_recomendado),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(checked = exigirFotoTareas, onCheckedChange = { exigirFotoTareas = it })
+                                    }
                                 }
-                            }
-                        )
-                        Text("${diasPlanificados.size} días seleccionados")
-                        val missingFields = mutableListOf<String>()
-                        if (diasPlanificados.isEmpty()) missingFields.add("días de trabajo estimados")
-                        if (!esIndefinido && (startDate == null || endDate == null)) missingFields.add(stringResource(R.string.crear_solicitud_campo_fechas))
-                        val tarifa = MontoUtils.parseMonto(tarifaStr)
-                        val tarifaValida = tarifa?.let { MontoUtils.validarTarifaHora(it) } == true
-                        if (!tarifaValida) missingFields.add(stringResource(R.string.crear_solicitud_campo_valor_hora))
 
-                        val esNegociacion = requestId == null && cuidadorUid != null && tarifaValida &&
-                            (tarifa ?: 0L) != valorReferencial && (tarifa ?: 0L) > 0L
+                                Spacer(modifier = Modifier.height(16.dp))
 
-                        if (missingFields.isNotEmpty()) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
-                            ) {
-                                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Error, stringResource(R.string.crear_solicitud_advertencia), tint = MaterialTheme.colorScheme.error)
-                                    Spacer(Modifier.width(8.dp))
+                                // RESUMEN EJECUTIVO FINAL
+                                val tarifa = MontoUtils.parseMonto(tarifaStr) ?: 0L
+                                val tarifaValida = MontoUtils.validarTarifaHora(tarifa)
+                                val esNegociacion = requestId == null && cuidadorUid != null && tarifaValida &&
+                                    tarifa != valorReferencial && tarifa > 0L
+
+                                HardShadowPanel(
+                                    backgroundColor = MaterialTheme.colorScheme.surface,
+                                    shadowColor = CuidaleThemeExtras.shadows.hardShadowPrimary.copy(alpha = 0.25f)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Icon(Icons.Default.Summarize, null, tint = MaterialTheme.colorScheme.primary)
+                                        Text("Resumen de tu contratación", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                                    Spacer(Modifier.height(10.dp))
+
+                                    ResumenFinancieroRow("Modalidad", HorarioUtils.labelTipoDuracion(tipoDuracion.name))
+                                    ResumenFinancieroRow(
+                                        "Período",
+                                        if (tipoDuracion == TipoDuracion.INDEFINIDO) "Desde ${DateUtils.formatDate(startDate)} (Indefinido)"
+                                        else "${DateUtils.formatDate(startDate)} al ${DateUtils.formatDate(endDate)}"
+                                    )
+                                    ResumenFinancieroRow("Horario por turno", "$hoursStr (${MontoUtils.formatHoras(horasPorTurno)} h)")
+                                    ResumenFinancieroRow("Frecuencia de pago", HorarioUtils.labelFrecuenciaPago(frecuenciaPago.name))
+
+                                    if (tipoDuracion == TipoDuracion.TEMPORAL_CORTO) {
+                                        val diasEfectivos = HorarioUtils.generarDiasPlanificadosIniciales(
+                                            tipo = tipoDuracion,
+                                            inicio = startLocalDate,
+                                            fin = endLocalDate,
+                                            diasPuntuales = diasPlanificados,
+                                            patron = null,
+                                            configuracionFeriados = configuracionFeriados
+                                        ).size
+                                        val totalHoras = diasEfectivos * horasPorTurno
+                                        val costoTotal = Math.round(totalHoras * tarifa)
+                                        ResumenFinancieroRow("Turnos efectivos", "$diasEfectivos día(s) (${MontoUtils.formatHoras(totalHoras)} hrs totales)")
+                                        if (tarifaValida) {
+                                            ResumenFinancieroRow("Valor por turno", MontoUtils.formatClp(Math.round(horasPorTurno * tarifa)))
+                                            ResumenFinancieroRow("Total estimado del período", MontoUtils.formatClp(costoTotal), highlight = true)
+                                        }
+                                    } else {
+                                        val (hSem, hMes, montoMes) = HorarioUtils.estimacionMensualPatron(patronActual, tarifa)
+                                        val montoSem = Math.round(hSem * tarifa)
+                                        ResumenFinancieroRow("Patrón semanal", "${HorarioUtils.formatDiasSemana(diasSemanaPatron)} (${MontoUtils.formatHoras(hSem)} h/sem)")
+                                        if (tarifaValida) {
+                                            ResumenFinancieroRow("Valor por turno", MontoUtils.formatClp(Math.round(horasPorTurno * tarifa)))
+                                            ResumenFinancieroRow("Estimado semanal", MontoUtils.formatClp(montoSem))
+                                            ResumenFinancieroRow("Estimado mensual (~${MontoUtils.formatHoras(hMes)} h)", MontoUtils.formatClp(montoMes), highlight = true)
+                                        }
+                                    }
+
+                                    if (esNegociacion) {
+                                        Spacer(Modifier.height(8.dp))
+                                        Surface(
+                                            color = customColors.warningContainer,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                "Tu tarifa difiere del valor referencial. Se enviará como propuesta de negociación al chat del cuidador.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(8.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(20.dp))
+
+                                if (!tarifaValida) {
                                     Text(
-                                        stringResource(R.string.crear_solicitud_falta_completar, missingFields.joinToString(", ")),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error
+                                        text = "Ingresa un valor por hora válido (mayor a $0).",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
                                     )
                                 }
-                            }
-                        }
 
-                        val canCreate = missingFields.isEmpty() && !isSaving
-
-                        HardShadowButton(
-                            text = if (isSaving) stringResource(R.string.crear_solicitud_procesando) else if (requestId == null && esNegociacion) stringResource(R.string.crear_solicitud_discutir_precio) else if (requestId == null) stringResource(R.string.crear_solicitud_crear_solicitud) else stringResource(R.string.crear_solicitud_guardar_cambios),
-                            containerColor = if (canCreate) MaterialTheme.colorScheme.primary else Color.Gray,
-                            contentColor = Color.White,
-                            shadowColor = if (canCreate) MaterialTheme.colorScheme.primary.copy(alpha = 0.3f) else Color.Transparent,
-                            enabled = canCreate,
-                            onClick = {
-                                isSaving = true
-                                if (requestId == null) {
-                                    viewModel.crearSolicitud(
-                                        pacienteFichaId = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "",
-                                        nombrePaciente = patientName,
-                                        fotoPaciente = patientPhoto,
-                                        fechaInicio = startDate?.let { Timestamp(Date(it)) },
-                                        fechaFin = endDate?.let { Timestamp(Date(it)) },
-                                        esIndefinido = esIndefinido,
-                                        horarioStr = hoursStr,
-                                        periodos = selectedPeriods.toList(),
-                                        exigirFotoTareas = exigirFotoTareas,
-                                        tarifaHora = tarifa ?: 0L,
-                                        cuidadorUid = cuidadorUid,
-                                        cuidadorNombre = cuidadorNombre,
-                                        cuidadorFoto = cuidadorFoto,
-                                        tarifaHoraReferencia = if (valorReferencial > 0L) valorReferencial else null,
-                                        estadoAcuerdo = if (esNegociacion) "negociando" else "acordado",
-                                        propuestaPrecio = if (esNegociacion) tarifa else null,
-                                        diasPlanificados = diasPlanificados.map(LocalDate::toString),
-                                        onSuccess = {
-                                            isSaving = false
-                                            onNavigateBack()
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    OutlinedButton(
+                                        modifier = Modifier.weight(1f).height(48.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        enabled = !isSaving,
+                                        onClick = { currentStep = 2 }
+                                    ) {
+                                        Text("Anterior")
+                                    }
+                                    HardShadowButton(
+                                        modifier = Modifier.weight(1f).height(48.dp),
+                                        text = when {
+                                            isSaving -> stringResource(R.string.crear_solicitud_procesando)
+                                            requestId != null -> stringResource(R.string.crear_solicitud_guardar_cambios)
+                                            esNegociacion -> "Enviar propuesta"
+                                            else -> stringResource(R.string.crear_solicitud_crear_solicitud)
                                         },
-                                        onError = { error ->
-                                            isSaving = false
-                                            scope.launch { snackbarHostState.showSnackbar(ErrorMessages.get(context, error)) }
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        enabled = tarifaValida && !isSaving,
+                                        isLoading = isSaving,
+                                        onClick = {
+                                            isSaving = true
+                                            val patronFinal = if (tipoDuracion == TipoDuracion.TEMPORAL_CORTO) null else patronActual
+                                            val diasFinales = HorarioUtils.generarDiasPlanificadosIniciales(
+                                                tipo = tipoDuracion,
+                                                inicio = startLocalDate,
+                                                fin = endLocalDate,
+                                                diasPuntuales = diasPlanificados,
+                                                patron = patronFinal,
+                                                configuracionFeriados = configuracionFeriados
+                                            )
+                                            val esIndefinidoFinal = tipoDuracion == TipoDuracion.INDEFINIDO
+                                            val fechaFinTs = if (esIndefinidoFinal) null else endDate?.let { Timestamp(Date(it)) }
+
+                                            if (requestId == null) {
+                                                viewModel.crearSolicitud(
+                                                    pacienteFichaId = FirebaseAuth.getInstance().currentUser?.uid ?: "",
+                                                    nombrePaciente = patientName,
+                                                    fotoPaciente = patientPhoto,
+                                                    fechaInicio = startDate?.let { Timestamp(Date(it)) },
+                                                    fechaFin = fechaFinTs,
+                                                    esIndefinido = esIndefinidoFinal,
+                                                    horarioStr = hoursStr,
+                                                    periodos = selectedPeriods,
+                                                    exigirFotoTareas = exigirFotoTareas,
+                                                    tarifaHora = tarifa,
+                                                    cuidadorUid = cuidadorUid,
+                                                    cuidadorNombre = cuidadorNombre,
+                                                    cuidadorFoto = cuidadorFoto,
+                                                    tarifaHoraReferencia = if (valorReferencial > 0L) valorReferencial else null,
+                                                    estadoAcuerdo = if (esNegociacion) "negociando" else "acordado",
+                                                    propuestaPrecio = if (esNegociacion) tarifa else null,
+                                                    diasPlanificados = diasFinales,
+                                                    tipoDuracion = tipoDuracion.name,
+                                                    patronSemanal = patronFinal,
+                                                    frecuenciaPago = frecuenciaPago.name,
+                                                    configuracionFeriados = configuracionFeriados,
+                                                    onSuccess = {
+                                                        isSaving = false
+                                                        onNavigateBack()
+                                                    },
+                                                    onError = { error ->
+                                                        isSaving = false
+                                                        scope.launch { snackbarHostState.showSnackbar(ErrorMessages.get(context, error)) }
+                                                    }
+                                                )
+                                            } else {
+                                                viewModel.actualizarSolicitud(
+                                                    requestId = requestId,
+                                                    horarioStr = hoursStr,
+                                                    periodos = selectedPeriods,
+                                                    esIndefinido = esIndefinidoFinal,
+                                                    fechaInicio = startDate?.let { Timestamp(Date(it)) },
+                                                    fechaFin = fechaFinTs,
+                                                    exigirFotoTareas = exigirFotoTareas,
+                                                    tarifaHora = tarifa,
+                                                    diasPlanificados = diasFinales,
+                                                    tipoDuracion = tipoDuracion.name,
+                                                    patronSemanal = patronFinal,
+                                                    frecuenciaPago = frecuenciaPago.name,
+                                                    configuracionFeriados = configuracionFeriados,
+                                                    onSuccess = {
+                                                        isSaving = false
+                                                        onNavigateBack()
+                                                    },
+                                                    onError = { error ->
+                                                        isSaving = false
+                                                        scope.launch { snackbarHostState.showSnackbar(ErrorMessages.get(context, error)) }
+                                                    }
+                                                )
+                                            }
                                         }
                                     )
-                                } else {
-                                    viewModel.actualizarSolicitud(
-                                        requestId = requestId,
-                                        horarioStr = hoursStr,
-                                        periodos = selectedPeriods.toList(),
-                                        esIndefinido = esIndefinido,
-                                        fechaInicio = startDate?.let { Timestamp(Date(it)) },
-                                        fechaFin = endDate?.let { Timestamp(Date(it)) },
-                                        exigirFotoTareas = exigirFotoTareas,
-                                        tarifaHora = tarifa ?: 0L,
-                                        diasPlanificados = diasPlanificados.map(LocalDate::toString),
-                                        onSuccess = {
-                                            isSaving = false
-                                            onNavigateBack()
-                                        },
-                                        onError = { error ->
-                                            isSaving = false
-                                            scope.launch { snackbarHostState.showSnackbar(ErrorMessages.get(context, error)) }
-                                        }
-                                    )
                                 }
                             }
-                        )
+                        }
 
-                        Spacer(modifier = Modifier.height(16.dp))
-
+                        Spacer(modifier = Modifier.height(12.dp))
                         TextButton(onClick = onNavigateBack, enabled = !isSaving) {
-                            Text(stringResource(R.string.crear_solicitud_cancelar), color = Color.Gray)
+                            Text(stringResource(R.string.crear_solicitud_cancelar), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        Spacer(modifier = Modifier.height(24.dp))
                     }
                     is FichaState.NotFound -> {
                         Text(stringResource(R.string.crear_solicitud_requiere_ficha), textAlign = TextAlign.Center)
                         Spacer(modifier = Modifier.height(16.dp))
                         Button(onClick = onNavigateBack) { Text(stringResource(R.string.crear_solicitud_regresar)) }
                     }
-                    else -> { }
+                    else -> Unit
                 }
             }
         }
     }
 }
-
-
 
 @Composable
 private fun periodLabel(period: String): String = when (period) {
@@ -536,37 +1193,4 @@ private fun periodLabel(period: String): String = when (period) {
     "Tarde" -> stringResource(R.string.crear_solicitud_periodo_tarde)
     "Noche" -> stringResource(R.string.crear_solicitud_periodo_noche)
     else -> period
-}
-
-fun detectPeriodsFromHours(start: String, end: String): Set<String> {
-    val set = mutableSetOf<String>()
-    try {
-        val sH = start.split(":")[0].toInt()
-        val eH = end.split(":")[0].toInt()
-        
-        fun hourInPeriod(h: Int, period: String): Boolean {
-            return when(period) {
-                "Mañana" -> h in 5..11
-                "Tarde" -> h in 12..19
-                "Noche" -> h >= 20 || h < 5
-                else -> false
-            }
-        }
-
-        val hoursToCheck = mutableListOf<Int>()
-        if (sH <= eH) {
-            for (i in sH..eH) hoursToCheck.add(i)
-        } else {
-            for (i in sH..23) hoursToCheck.add(i)
-            for (i in 0..eH) hoursToCheck.add(i)
-        }
-
-        for (h in hoursToCheck) {
-            if (hourInPeriod(h, "Mañana")) set.add("Mañana")
-            if (hourInPeriod(h, "Tarde")) set.add("Tarde")
-            if (hourInPeriod(h, "Noche")) set.add("Noche")
-        }
-
-    } catch (e: Exception) { }
-    return set
 }

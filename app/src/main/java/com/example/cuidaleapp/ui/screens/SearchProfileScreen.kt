@@ -134,7 +134,7 @@ fun SearchProfileScreen(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp)
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
                 ) {
                     items(searchResults) { user ->
                         UserSearchItem(user) { onUserClick(user.uid) }

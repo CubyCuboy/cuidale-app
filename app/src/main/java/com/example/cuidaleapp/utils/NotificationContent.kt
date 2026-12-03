@@ -89,6 +89,21 @@ object NotificationTemplates {
             )
             "turno_iniciado" -> Triple("Turno iniciado", "El cuidador registró su entrada.", "TURNO_CONTRATO")
             "horario_contrato" -> Triple("Horario del contrato", "Revisa los turnos del contrato.", "TURNO_CONTRATO")
+            "modificacion_horario_propuesta" -> Triple(
+                "Cambio de horario propuesto",
+                "Hay una nueva solicitud de modificación de horario con motivo registrado.",
+                "SOLICITUDES"
+            )
+            "modificacion_horario_respuesta" -> Triple(
+                "Respuesta a cambio de horario",
+                "Tu solicitud de modificación de horario fue respondida.",
+                "SOLICITUDES"
+            )
+            "feriado_configurado" -> Triple(
+                "Configuración de feriado",
+                "El representante definió la atención para un próximo día feriado.",
+                "SOLICITUDES"
+            )
             "configuracion_cuenta" -> Triple(
                 "Gestión de Cuenta",
                 "Se realizó una actualización en la configuración de tu cuenta.",

@@ -480,8 +480,8 @@ class MenuActivity : ComponentActivity() {
                                                     Row(
                                                         Modifier.fillMaxWidth()
                                                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                                                            .heightIn(min = 64.dp)
-                                                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                                                            .heightIn(min = 72.dp)
+                                                            .padding(horizontal = 16.dp, vertical = 8.dp),
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
                                                         val backTo = when (val screen = currentScreen) {
@@ -519,7 +519,7 @@ class MenuActivity : ComponentActivity() {
                                                             Column(verticalArrangement = Arrangement.Center) {
                                                                 Text(
                                                                     stringResource(tId),
-                                                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                                                                 )
                                                                 val subtitle = when (screen) {
                                                                     Main -> if (userData.rol == "cuidador") "Pacientes disponibles en tu zona" else "Cuidadores calificados para contratar"
@@ -533,8 +533,8 @@ class MenuActivity : ComponentActivity() {
                                                                 if (subtitle.isNotEmpty()) {
                                                                     Text(
                                                                         subtitle,
-                                                                        style = MaterialTheme.typography.labelSmall,
-                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                                                        style = MaterialTheme.typography.bodySmall,
+                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                                         maxLines = 1,
                                                                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                                                     )
@@ -860,7 +860,8 @@ class MenuActivity : ComponentActivity() {
                                                                 onRedirectToRequests = { currentScreen = Requests },
                                                                 onNavigateToChat = { chatId, otherUid -> 
                                                                     currentScreen = Chat(chatId, otherUid, returnTo = ReviewRequest(cs.solicitud))
-                                                                }
+                                                                },
+                                                                onNavigateToHistorial = { currentScreen = History }
                                                             )
                                                         }
                                                         is Chat -> {
@@ -964,7 +965,8 @@ class MenuActivity : ComponentActivity() {
                                                                 onNavigateBack = { currentScreen = ActiveTasks(cs.solicitud) },
                                                                 onNavigateToChat = { chatId, otherUid, initialMsg ->
                                                                     currentScreen = Chat(chatId, otherUid, returnTo = cs, initialMessage = initialMsg)
-                                                                }
+                                                                },
+                                                                solicitudViewModel = solicitudViewModel
                                                             )
                                                         }
                                                         is ServiceReport -> {
@@ -1023,6 +1025,7 @@ class MenuActivity : ComponentActivity() {
                                                         Transferencias -> {
                                                             TransferenciasScreen(
                                                                 viewModel = billeteraViewModel,
+                                                                esCuidador = userData.rol == "cuidador",
                                                                 onNavigateBack = { currentScreen = Billetera }
                                                             )
                                                         }

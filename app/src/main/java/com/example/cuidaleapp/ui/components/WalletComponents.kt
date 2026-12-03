@@ -186,7 +186,7 @@ fun RecargaDialog(
     val valido = monto?.let { MontoUtils.validarMontoRecarga(it) } == true
     val montosRapidos = listOf(10_000L, 20_000L, 30_000L, 50_000L, 100_000L)
     val vivid = MaterialTheme.colorScheme.primary
-    val blanco = Color.White
+    val blanco = MaterialTheme.colorScheme.onSurface
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -200,29 +200,14 @@ fun RecargaDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFF0B1226), Color(0xFF141D36))
-                    )
-                )
+                .background(MaterialTheme.colorScheme.background)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(420.dp)
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(vivid.copy(alpha = 0.25f), Color.Transparent)
-                        )
-                    )
-            )
-
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(horizontal = 26.dp, vertical = 20.dp)
+                    .padding(horizontal = 24.dp, vertical = 20.dp)
+                    .verticalScroll(rememberScrollState())
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -389,18 +374,15 @@ fun RecargaDialog(
                     )
                 }
 
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.height(24.dp))
 
-                HardShadowButton(
-                    text = stringResource(R.string.billetera_confirmar_pagar),
-                    containerColor = vivid,
-                    contentColor = Color.White,
-                    shadowColor = vivid.copy(alpha = 0.3f),
-                    icon = Icons.Default.AddCircle,
+                Button(
                     enabled = valido,
-                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     onClick = { monto?.let(onConfirm) }
-                )
+                ) {
+                    Text(stringResource(R.string.billetera_confirmar_pagar))
+                }
                 Spacer(Modifier.height(10.dp))
                 OutlinedButton(
                     onClick = onDismiss,
@@ -429,10 +411,6 @@ fun PantallaPagarCobros(
     onDismiss: () -> Unit
 ) {
     val pendientes = cobros.filter { it.estadoCobro == EstadoCobro.PENDIENTE }
-    val vivid = MaterialTheme.colorScheme.primary
-    val isDark = CuidaleThemeExtras.customColors.isDark
-    val bgTop = if (isDark) Color(0xFF0B1226) else Color(0xFFEAF1FB)
-    val bgBottom = if (isDark) Color(0xFF141D36) else Color(0xFFF8FAFD)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -446,11 +424,7 @@ fun PantallaPagarCobros(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(bgTop, bgBottom)
-                    )
-                )
+                .background(MaterialTheme.colorScheme.background)
         ) {
             Column(
                 modifier = Modifier
@@ -610,24 +584,15 @@ private fun MontoRapidoChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val vivid = MaterialTheme.colorScheme.primary
     FilterChip(
         selected = isSelected,
         onClick = onClick,
-        modifier = modifier,
-        shape = RoundedCornerShape(50),
         colors = FilterChipDefaults.filterChipColors(
-            containerColor = Color.Transparent,
-            selectedContainerColor = vivid.copy(alpha = 0.28f),
-            labelColor = Color.White.copy(alpha = 0.85f),
-            selectedLabelColor = Color.White,
-            iconColor = Color.White.copy(alpha = 0.8f),
-            selectedLeadingIconColor = Color.White
+            selectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            selectedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
         ),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isSelected) vivid else Color.White.copy(alpha = 0.35f)
-        ),
+        modifier = modifier,
+        shape = MaterialTheme.shapes.medium,
         label = { Text(MontoUtils.formatClp(monto), fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) }
     )
 }
@@ -652,10 +617,7 @@ private fun OperacionOverlay(
     onCerrar: () -> Unit
 ) {
     val vivid = MaterialTheme.colorScheme.primary
-    val isDark = CuidaleThemeExtras.customColors.isDark
-    val bgTop = if (isDark) Color(0xFF080D1A) else Color(0xFFEDF3FB)
-    val bgBottom = if (isDark) Color(0xFF141D36) else Color(0xFFF7FAFD)
-    val textoPrincipal = if (isDark) Color.White else Color(0xFF0F172A)
+    val textoPrincipal = MaterialTheme.colorScheme.onSurface
 
     Dialog(
         onDismissRequest = {
@@ -675,25 +637,8 @@ private fun OperacionOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(bgTop, bgBottom)
-                    )
-                )
+                .background(MaterialTheme.colorScheme.background)
         ) {
-            // Brillo superior decorativo.
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(460.dp)
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(vivid.copy(alpha = 0.28f), Color.Transparent)
-                        )
-                    )
-            )
-
             val indicePaso = when (ui) {
                 is RecargaUi.Redirigiendo -> 0
                 is RecargaUi.Procesando -> 1
@@ -728,8 +673,10 @@ private fun OperacionOverlay(
                 AnimatedContent(
                     targetState = ui,
                     transitionSpec = {
-                        (fadeIn(tween(300)) + scaleIn(initialScale = 0.94f, animationSpec = tween(300))) togetherWith
-                            (fadeOut(tween(200)) + scaleOut(targetScale = 0.96f, animationSpec = tween(200)))
+                        (fadeIn(tween(220)) + scaleIn(
+                            initialScale = 0.92f,
+                            animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow)
+                        )) togetherWith (fadeOut(tween(180)) + scaleOut(targetScale = 0.96f))
                     },
                     contentKey = { it::class },
                     label = "recargaFases"
@@ -1402,9 +1349,9 @@ fun TransferenciaCard(mov: MovimientoBilletera, modifier: Modifier = Modifier) {
     }
 
     HardShadowPanel(
-        backgroundColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        shadowColor = Color.Black.copy(alpha = if (custom.isDark) 0.18f else 0.06f),
-        cornerRadius = 20.dp,
+        backgroundColor = MaterialTheme.colorScheme.surface,
+        shadowColor = CuidaleThemeExtras.shadows.hardShadowPrimary.copy(alpha = 0.18f),
+        cornerRadius = 16.dp,
         contentPadding = PaddingValues(0.dp),
         modifier = modifier.fillMaxWidth()
     ) {
@@ -1417,11 +1364,7 @@ fun TransferenciaCard(mov: MovimientoBilletera, modifier: Modifier = Modifier) {
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(color.copy(alpha = 0.35f), color.copy(alpha = 0.10f))
-                            )
-                        ),
+                        .background(color.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(icono, null, tint = color, modifier = Modifier.size(26.dp))
