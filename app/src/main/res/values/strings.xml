@@ -203,7 +203,7 @@
     <string name="verification_send_button">Enviar Código</string>
     <string name="verification_verify_button">Verificar</string>
     <string name="verification_verify_phone_button">Verificar Número</string>
-    <string name="verification_cancel_button">Cancelar / Cambiar Correo</string>
+    <string name="verification_cancel_button">Cancelar</string>
     <string name="verification_change_phone_button">Cambiar número de teléfono</string>
     <string name="verification_code_title">Código de Verificación</string>
     <string name="verification_phone_code_title">Código de SMS</string>
@@ -221,7 +221,9 @@
     <string name="verification_failed_title">Proceso fallido</string>
     <string name="verification_failed_desc">Has agotado los intentos permitidos. Se enviará un nuevo código a tu correo para que lo intentes nuevamente.</string>
     <string name="verification_retry">Entendido, reintentar</string>
-    <string name="verification_go_login">Ir al Login</string>
+    <string name="verification_go_login">Volver al Login</string>
+    <string name="verification_back_to_settings">Volver a Configuración</string>
+    <string name="verification_back_to_account">Volver a Gestión de Cuenta</string>
     <string name="verification_retry_button">Reintentar</string>
 
     <!-- Notificaciones in-app -->

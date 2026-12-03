@@ -27,7 +27,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -81,7 +80,6 @@ fun AccountManagementScreen(
     val customColors = CuidaleThemeExtras.customColors
     val shadowPalette = CuidaleThemeExtras.shadows
     val userData by viewModel.userData.collectAsState()
-    val gradient = CuidaleThemeExtras.gradient
 
     val distinctEmailCount = buildSet {
         userData.correo.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -122,7 +120,7 @@ fun AccountManagementScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(colors = listOf(gradient.top, gradient.bottom)))
+                .background(CuidaleThemeExtras.screenBackground)
                 .padding(28.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -665,7 +663,7 @@ fun AccountManagementScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(colors = listOf(gradient.top, gradient.bottom)))
+            .background(CuidaleThemeExtras.screenBackground)
     ) {
         Column(
             modifier = Modifier
@@ -684,18 +682,18 @@ fun AccountManagementScreen(
                     onClick = onBack,
                     modifier = Modifier.background(Color.Black.copy(alpha = 0.15f), CircleShape)
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back), tint = Color.White)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back), tint = CuidaleThemeExtras.customColors.onGradient)
                 }
                 Column(modifier = Modifier.padding(start = 16.dp)) {
                     Text(
                         text = stringResource(R.string.settings_account_management),
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = Color.White
+                        color = CuidaleThemeExtras.customColors.onGradient
                     )
                     Text(
                         text = if (distinctEmailCount > 1) stringResource(R.string.settings_account_management_subtitle_plural) else stringResource(R.string.account_management_subtitle),
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.7f)
+                        color = CuidaleThemeExtras.customColors.onGradient.copy(alpha = 0.7f)
                     )
                 }
             }
@@ -846,6 +844,7 @@ fun AccountManagementScreen(
                                 val resolvedEmail = if (accountName.contains("@")) accountName else userData.correo
                                 val intent = Intent(context, EmailVerificationActivity::class.java).apply {
                                     putExtra("email", resolvedEmail)
+                                    putExtra("origen", "gestion_cuenta")
                                 }
                                 context.startActivity(intent)
                             }
@@ -969,6 +968,7 @@ fun AccountDetailItem(icon: ImageVector, label: String, value: String) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LinkedAccountCard(
     providerId: String,
@@ -1019,10 +1019,9 @@ fun LinkedAccountCard(
             Text(stringResource(R.string.account_management_account_format, accountName), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
             Text(stringResource(R.string.account_management_linked_at_format, dateStr), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.End
             ) {
                 if (!isVerified) {
                     TextButton(
@@ -1031,16 +1030,7 @@ fun LinkedAccountCard(
                     ) {
                         Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(stringResource(R.string.account_management_verify), style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-
-                if (canChange) {
-                    Spacer(modifier = Modifier.width(4.dp))
-                    TextButton(onClick = onChangeAccount) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(stringResource(R.string.account_management_change), style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(R.string.account_management_verify), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                     }
                 }
 
@@ -1052,7 +1042,7 @@ fun LinkedAccountCard(
                     ) {
                         Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(stringResource(R.string.account_management_unlink), style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(R.string.account_management_unlink), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                     }
                 }
             }

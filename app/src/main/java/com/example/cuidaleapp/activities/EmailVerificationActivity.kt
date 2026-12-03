@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.example.cuidaleapp.R
 import com.example.cuidaleapp.ui.screens.EmailVerificationScreen
 import com.example.cuidaleapp.ui.components.CuidaleAppRoot
 import com.example.cuidaleapp.viewmodel.EmailVerificationViewModel
@@ -24,6 +25,7 @@ class EmailVerificationActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val initialEmail = intent.getStringExtra("email") ?: ""
+        val origen = intent.getStringExtra("origen") ?: "login"
 
         setContent {
             val isDark by loginViewModel.isDarkMode.collectAsState()
@@ -33,7 +35,14 @@ class EmailVerificationActivity : ComponentActivity() {
                     isDark = isDark,
                     initialEmail = initialEmail,
                     onNavigateBack = { finish() },
-                    onVerificationSuccess = { finish() }
+                    onVerificationSuccess = { finish() },
+                    finishLabel = getString(
+                        when (origen) {
+                            "configuracion" -> R.string.verification_back_to_settings
+                            "gestion_cuenta" -> R.string.verification_back_to_account
+                            else -> R.string.verification_go_login
+                        }
+                    )
                 )
             }
         }

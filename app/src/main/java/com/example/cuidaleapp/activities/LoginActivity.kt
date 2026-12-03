@@ -134,6 +134,7 @@ class LoginActivity : ComponentActivity() {
                     is LoginUiState.Unverified -> {
                         val intent = Intent(this@LoginActivity, EmailVerificationActivity::class.java)
                         intent.putExtra("email", (uiState as LoginUiState.Unverified).email)
+                        intent.putExtra("origen", "login")
                         startActivity(intent)
                         viewModel.clearError()
                     }
@@ -172,6 +173,7 @@ class LoginActivity : ComponentActivity() {
                             viewModel.resolveEmailForVerification(identifier) { resolvedEmail ->
                                 val intent = Intent(this@LoginActivity, EmailVerificationActivity::class.java)
                                 intent.putExtra("email", resolvedEmail)
+                                intent.putExtra("origen", "login")
                                 startActivity(intent)
                             }
                         },

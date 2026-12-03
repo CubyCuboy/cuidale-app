@@ -16,7 +16,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -53,7 +52,6 @@ fun AddEmailPasswordScreen(
     var isPassVisible by rememberSaveable { mutableStateOf(false) }
     var isConfirmPassVisible by rememberSaveable { mutableStateOf(false) }
 
-    val gradient = CuidaleThemeExtras.gradient
     val typography = MaterialTheme.typography
 
     val error = (uiState as? AddEmailPasswordState.Error)?.message
@@ -82,7 +80,7 @@ fun AddEmailPasswordScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(gradient.top, gradient.bottom)))
+            .background(CuidaleThemeExtras.screenBackground)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
     ) {
         Column(
@@ -108,7 +106,7 @@ fun AddEmailPasswordScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.cd_back),
-                        tint = Color.White
+                        tint = CuidaleThemeExtras.customColors.onGradient
                     )
                 }
             }
@@ -118,7 +116,7 @@ fun AddEmailPasswordScreen(
             Text(
                 text = stringResource(R.string.add_email_title),
                 style = typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                color = Color.White,
+                color = CuidaleThemeExtras.customColors.onGradient,
                 textAlign = TextAlign.Center
             )
 
@@ -222,7 +220,7 @@ private fun EmailStep(
                 text = stringResource(R.string.register_button_next),
                 onClick = onNext,
                 enabled = isEmailValid,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().height(44.dp),
                 containerColor = MaterialTheme.colorScheme.primary,
                 shadowColor = shadowPalette.hardShadowPrimary,
                 cornerRadius = 12.dp
@@ -350,7 +348,7 @@ private fun PasswordStep(
         Spacer(modifier = Modifier.height(24.dp))
 
         if (isLoading) {
-            CircularProgressIndicator(color = MaterialTheme.colorScheme.onPrimary)
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
         } else {
             HardShadowButton(
                 text = stringResource(R.string.add_email_link_finish),
