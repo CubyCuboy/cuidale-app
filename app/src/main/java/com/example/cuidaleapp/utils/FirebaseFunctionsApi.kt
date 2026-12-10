@@ -97,11 +97,95 @@ object FirebaseFunctionsApi {
         val previstas: List<TareaDelDia>
     )
 
-    suspend fun responderCambioDia(solicitudId: String, modificacionId: String, acepta: Boolean) {
-        functions.getHttpsCallable("iniciarCobroTurno").call(mapOf(
-            "solicitudId" to solicitudId, "accion" to "responder_cambio_dia",
-            "modificacionId" to modificacionId, "acepta" to acepta
-        )).await()
+    data class CobroTermino(val id: String, val monto: Long, val estado: String, val vencimiento: String, val pagable: Boolean)
+    data class ResumenTermino(
+        val contratoActivo: Boolean,
+        val finPactado: String?,
+        val turnoEnCurso: Boolean,
+        val ultimoTurno: String,
+        val estado: String,
+        val propuestaId: String,
+        val autorUid: String,
+        val fecha: String,
+        val motivo: String,
+        val motivoRespuesta: String,
+        val pagado: Long,
+        val pendiente: Long,
+        val vencido: Long,
+        val enRevision: Long,
+        val cobros: List<CobroTermino>,
+        val precioGlobal: Boolean
+    )
+
+    suspend fun gestionarTermino(
+        solicitudId: String,
+        accion: String = "consultar_termino",
+        fecha: String = "",
+        motivo: String = "",
+        propuestaId: String = ""
+    ): ResumenTermino? {
+        val datos = functions.getHttpsCallable("iniciarCobroTurno").call(
+            mapOf("solicitudId" to solicitudId, "accion" to accion, "fecha" to fecha, "motivo" to motivo, "propuestaId" to propuestaId)
+        ).await().data as? Map<*, *> ?: return null
+        if (accion != "consultar_termino") return null
+        val termino = datos["termino"] as? Map<*, *>
+        fun texto(clave: String) = termino?.get(clave) as? String ?: ""
+        fun monto(clave: String) = (datos[clave] as? Number)?.toLong() ?: 0L
+        val cobros = (datos["cobros"] as? List<*>).orEmpty().mapNotNull { item ->
+            val cobro = item as? Map<*, *> ?: return@mapNotNull null
+            CobroTermino(
+                id = cobro["id"] as? String ?: return@mapNotNull null,
+                monto = (cobro["monto"] as? Number)?.toLong() ?: 0L,
+                estado = cobro["estado"] as? String ?: "",
+                vencimiento = cobro["vencimiento"] as? String ?: "",
+                pagable = cobro["pagable"] == true
+            )
+        }
+        return ResumenTermino(
+            datos["contratoActivo"] == true, datos["finPactado"] as? String,
+            datos["turnoEnCurso"] == true, datos["ultimoTurno"] as? String ?: "",
+            texto("estado"), texto("id"), texto("autorUid"), texto("fecha"), texto("motivo"), texto("motivoRespuesta"),
+            monto("pagado"), monto("pendiente"), monto("vencido"), monto("enRevision"), cobros, datos["precioGlobal"] == true
+        )
+    }
+
+    suspend fun proponerCambioHorario(
+        solicitudId: String,
+        propuesta: com.example.cuidaleapp.models.ModificacionHorario
+    ) {
+        val datos = mapOf(
+            "tipo" to propuesta.tipo,
+            "fechaAfectada" to propuesta.fechaAfectada,
+            "motivo" to propuesta.motivo,
+            "parentId" to propuesta.parentId,
+            "cancelaTurno" to propuesta.cancelaTurno,
+            "diasSemana" to propuesta.diasSemana,
+            "nuevoHorarioEntrada" to propuesta.nuevoHorarioEntrada,
+            "nuevoHorarioSalida" to propuesta.nuevoHorarioSalida
+        )
+        functions.getHttpsCallable("iniciarCobroTurno").call(
+            mapOf("solicitudId" to solicitudId, "accion" to "proponer_cambio_horario", "propuesta" to datos)
+        ).await()
+    }
+
+    suspend fun responderCambioDia(
+        solicitudId: String,
+        modificacionId: String,
+        acepta: Boolean,
+        motivoRespuesta: String? = null,
+        cerrarHilo: Boolean = false
+    ) {
+        val payload = mutableMapOf<String, Any>(
+            "solicitudId" to solicitudId,
+            "accion" to "responder_cambio_dia",
+            "modificacionId" to modificacionId,
+            "acepta" to acepta,
+            "cerrarHilo" to cerrarHilo
+        )
+        if (!motivoRespuesta.isNullOrBlank()) {
+            payload["motivoRespuesta"] = motivoRespuesta
+        }
+        functions.getHttpsCallable("iniciarCobroTurno").call(payload).await()
     }
 
     suspend fun detalleDia(solicitudId: String, fecha: String): DetalleDia {

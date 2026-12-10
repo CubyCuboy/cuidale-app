@@ -115,6 +115,7 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                 if (error != null) return@addSnapshotListener
                 if (snapshot != null) {
                     val list = snapshot.toObjects(SolicitudCuidado::class.java)
+                        .filter { it.estado != "finalizada" }
                         .sortedByDescending { it.createdAt }
                     _misSolicitudes.value = list
                     cargarFotosRepresentantes(list.map { it.representanteUid })
@@ -847,6 +848,17 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         awaitClose { reg.remove() }
     }
 
+    private data class HistorialCambios(val modificaciones: List<ModificacionHorario> = emptyList())
+
+    fun observarHistorialCambios(solicitudId: String): Flow<List<ModificacionHorario>?> = callbackFlow {
+        val registro = db.collection("solicitudes").document(solicitudId)
+            .collection("cambios_horario").document("historial")
+            .addSnapshotListener { snapshot, error ->
+                if (error == null) trySend(snapshot?.toObject(HistorialCambios::class.java)?.modificaciones)
+            }
+        awaitClose { registro.remove() }
+    }
+
     fun observarTurnosContrato(solicitudId: String): Flow<List<Turno>> = callbackFlow {
         val reg = db.collection("turnos")
             .whereEqualTo("solicitudId", solicitudId)
@@ -864,49 +876,9 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         onSuccess: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
-        val uid = currentUid ?: return
         viewModelScope.launch {
             try {
-                val nuevaMod = modificacion.copy(
-                    id = modificacion.id.ifBlank { UUID.randomUUID().toString() },
-                    solicitadoPorUid = uid,
-                    solicitadoPorRol = if (uid == solicitud.representanteUid) "representante" else "cuidador",
-                    estado = "PENDIENTE",
-                    createdAt = System.currentTimeMillis()
-                )
-                val ref = db.collection("solicitudes").document(solicitud.id)
-                db.runTransaction { transaction ->
-                    val actual = transaction.get(ref).toObject(SolicitudCuidado::class.java)
-                        ?: error("No se encontró el contrato")
-                    check(actual.estado == "cerrada" && (uid == actual.representanteUid || uid == actual.cuidadorUid)) {
-                        "Solo las partes de un contrato activo pueden proponer cambios."
-                    }
-                    check(actual.modificaciones.none {
-                        it.estado == "PENDIENTE" && it.tipo == nuevaMod.tipo &&
-                            it.fechaAfectada == nuevaMod.fechaAfectada && it.solicitadoPorUid == uid
-                    }) { "Ya enviaste una propuesta pendiente para esa fecha." }
-                    transaction.update(ref, "modificaciones", actual.modificaciones + nuevaMod)
-                }.await()
-
-                val otroUid = if (uid == solicitud.representanteUid) solicitud.cuidadorUid else solicitud.representanteUid
-                if (!otroUid.isNullOrBlank()) {
-                    val tipoLabel = HorarioUtils.labelTipoModificacion(nuevaMod.tipo)
-                    enviarNotificacionUsuario(
-                        targetUid = otroUid,
-                        tipo = "modificacion_horario_propuesta",
-                        emisorUid = uid,
-                        data = mapOf(
-                            "solicitudId" to solicitud.id,
-                            "titulo" to "Propuesta de cambio ($tipoLabel)",
-                            "body" to "Fecha: ${nuevaMod.fechaAfectada} · Motivo: ${nuevaMod.motivo}"
-                        )
-                    )
-                    enviarMensajeChatTexto(
-                        emisorUid = uid,
-                        receptorUid = otroUid,
-                        texto = "Propongo un cambio de horario ($tipoLabel para ${nuevaMod.fechaAfectada}). Motivo: ${nuevaMod.motivo}"
-                    )
-                }
+                com.example.cuidaleapp.utils.FirebaseFunctionsApi.proponerCambioHorario(solicitud.id, modificacion)
                 onSuccess()
             } catch (e: Exception) {
                 onError(e.localizedMessage ?: "No se pudo enviar la solicitud de cambio")
@@ -918,78 +890,16 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         solicitud: SolicitudCuidado,
         modificacionId: String,
         acepta: Boolean,
+        motivoRespuesta: String? = null,
+        cerrarHilo: Boolean = false,
         onSuccess: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
-        val uid = currentUid ?: return
         viewModelScope.launch {
             try {
-                val modObjetivo = solicitud.modificaciones.find { it.id == modificacionId }
-                    ?: throw IllegalStateException("Modificación no encontrada")
-                if (modObjetivo.tipo == TipoModificacionHorario.DIA_PUNTUAL.name) {
-                    com.example.cuidaleapp.utils.FirebaseFunctionsApi.responderCambioDia(solicitud.id, modificacionId, acepta)
-                    onSuccess()
-                    return@launch
-                }
-                val nuevoEstado = if (acepta) "ACEPTADO" else "RECHAZADO"
-                val listaActualizada = solicitud.modificaciones.map { mod ->
-                    if (mod.id == modificacionId) mod.copy(estado = nuevoEstado, respondidoPorUid = uid) else mod
-                }
-                val updates = hashMapOf<String, Any>("modificaciones" to listaActualizada)
-
-                var patronActualizado = solicitud.patronSemanal
-                if (acepta && modObjetivo.tipo == TipoModificacionHorario.NUEVO_PATRON_PERMANENTE.name) {
-                    val diasFinales = modObjetivo.diasSemana.ifEmpty { solicitud.patronSemanal?.diasSemana.orEmpty() }
-                    val entradaFinal = modObjetivo.nuevoHorarioEntrada ?: solicitud.patronSemanal?.horaEntrada ?: "09:00"
-                    val salidaFinal = modObjetivo.nuevoHorarioSalida ?: solicitud.patronSemanal?.horaSalida ?: "18:00"
-                    val nuevoPatron = PatronSemanal(diasSemana = diasFinales, horaEntrada = entradaFinal, horaSalida = salidaFinal)
-                    patronActualizado = nuevoPatron
-                    updates["patronSemanal"] = nuevoPatron
-                    updates["horarioStr"] = HorarioUtils.formatearHorarioStr(entradaFinal, salidaFinal)
-                    updates["periodos"] = HorarioUtils.detectarPeriodos(entradaFinal, salidaFinal)
-                }
-
-                // Solo el representante tiene permiso en firestore.rules para actualizar diasPlanificados
-                if (acepta && uid == solicitud.representanteUid) {
-                    val tipoDur = solicitud.resolvedTipoDuracion()
-                    val inicio = HorarioUtils.timestampToLocalDate(solicitud.fechaInicio) ?: HorarioUtils.hoyChile()
-                    val fin = HorarioUtils.timestampToLocalDate(solicitud.fechaFin)
-                    val diasBase = solicitud.diasPlanificados.mapNotNull { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }.toMutableSet()
-                    if (tipoDur == TipoDuracion.TEMPORAL_CORTO && modObjetivo.tipo == TipoModificacionHorario.DIA_PUNTUAL.name) {
-                        runCatching { java.time.LocalDate.parse(modObjetivo.fechaAfectada) }.getOrNull()?.let { fechaMod ->
-                            if (modObjetivo.cancelaTurno) diasBase.remove(fechaMod) else diasBase.add(fechaMod)
-                        }
-                    }
-                    val nuevosDias = HorarioUtils.generarDiasPlanificadosIniciales(
-                        tipo = tipoDur,
-                        inicio = inicio,
-                        fin = fin,
-                        diasPuntuales = diasBase,
-                        patron = patronActualizado,
-                        configuracionFeriados = solicitud.configuracionFeriados,
-                        modificaciones = listaActualizada
-                    )
-                    if (nuevosDias.isNotEmpty()) {
-                        updates["diasPlanificados"] = nuevosDias
-                    }
-                }
-
-                db.collection("solicitudes").document(solicitud.id).update(updates).await()
-
-                val otroUid = if (uid == solicitud.representanteUid) solicitud.cuidadorUid else solicitud.representanteUid
-                if (!otroUid.isNullOrBlank()) {
-                    val accionTxt = if (acepta) "aceptó" else "rechazó"
-                    enviarNotificacionUsuario(
-                        targetUid = otroUid,
-                        tipo = "modificacion_horario_respuesta",
-                        emisorUid = uid,
-                        data = mapOf(
-                            "solicitudId" to solicitud.id,
-                            "titulo" to "Cambio de horario ${if (acepta) "aceptado" else "rechazado"}",
-                            "body" to "Se $accionTxt la solicitud para ${modObjetivo.fechaAfectada}."
-                        )
-                    )
-                }
+                com.example.cuidaleapp.utils.FirebaseFunctionsApi.responderCambioDia(
+                    solicitud.id, modificacionId, acepta, motivoRespuesta, cerrarHilo
+                )
                 onSuccess()
             } catch (e: Exception) {
                 onError(e.localizedMessage ?: "No se pudo responder la modificación")

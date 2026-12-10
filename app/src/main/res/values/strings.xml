@@ -1,6 +1,8 @@
 ﻿<resources>
     <string name="app_name">Cuidale App</string>
     <string name="title_activity_menu">Menú Principal</string>
+    <string name="chat_view_schedule_change">Ver propuesta</string>
+    <string name="chat_schedule_change_unavailable">No se pudo abrir la propuesta de horario.</string>
 
     <!-- Login Screen -->
     <string name="login_title">Iniciar Sesión</string>

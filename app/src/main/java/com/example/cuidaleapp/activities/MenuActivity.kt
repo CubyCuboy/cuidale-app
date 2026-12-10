@@ -56,13 +56,20 @@ sealed class MenuNavigation {
     object Chats : MenuNavigation()
     object Notifications : MenuNavigation()
     object Requests : MenuNavigation()
-    data class CreateRequest(val requestId: String? = null, val cuidadorUid: String? = null, val cuidadorNombre: String = "", val cuidadorFoto: String = "", val valorReferencial: Long = 0L) : MenuNavigation()
+    data class CreateRequest(
+        val requestId: String? = null,
+        val cuidadorUid: String? = null,
+        val cuidadorNombre: String = "",
+        val cuidadorFoto: String = "",
+        val valorReferencial: Long = 0L,
+        val returnTo: MenuNavigation = Requests
+    ) : MenuNavigation()
     data class Cuentas(val returnTo: MenuNavigation = Main) : MenuNavigation()
     data class ManageApplications(val solicitudId: String) : MenuNavigation()
     data class ReviewRequest(val solicitud: SolicitudCuidado, val returnTo: MenuNavigation = Requests) : MenuNavigation()
     data class ActiveTasks(val solicitud: SolicitudCuidado) : MenuNavigation()
     data class ServiceReport(val informe: com.example.cuidaleapp.models.InformeTurno) : MenuNavigation()
-    object History : MenuNavigation()
+    data class History(val returnTo: MenuNavigation = Requests) : MenuNavigation()
     object Billetera : MenuNavigation()
     object Transferencias : MenuNavigation()
     data class CobroDetalle(val cobroId: String, val returnTo: MenuNavigation = Main) : MenuNavigation()
@@ -72,8 +79,11 @@ sealed class MenuNavigation {
     data class Chat(val chatId: String, val otherUid: String, val otherUser: UserData? = null, val returnTo: MenuNavigation = Chats, val initialMessage: String? = null) : MenuNavigation()
     data class Horarios(
         val solicitud: SolicitudCuidado,
-        val returnTo: MenuNavigation = ActiveTasks(solicitud),
-        val fechaInicial: java.time.LocalDate? = null
+        val returnTo: MenuNavigation,
+        val fechaInicial: java.time.LocalDate? = null,
+        val initialTab: Int = 0,
+        val modificacionId: String? = null,
+        val abrirTermino: Boolean = false
     ) : MenuNavigation()
 }
 
@@ -200,8 +210,14 @@ class MenuActivity : ComponentActivity() {
 
             var currentScreen by remember { mutableStateOf<MenuNavigation>(Main) }
             var cameFromMenu by remember { mutableStateOf(false) }
-            fun abrirTurnoDesdeAviso(solicitudId: String?) {
-                currentScreen = Requests
+            fun abrirTurnoDesdeAviso(
+                solicitudId: String?,
+                initialTab: Int = 0,
+                modificacionId: String? = null,
+                volverA: MenuNavigation = Requests,
+                abrirTermino: Boolean = false
+            ) {
+                if (volverA == Requests) currentScreen = Requests
                 if (solicitudId.isNullOrBlank() || '/' in solicitudId) return
                 scope.launch {
                     val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return@launch
@@ -209,12 +225,24 @@ class MenuActivity : ComponentActivity() {
                         val solicitud = com.google.firebase.firestore.FirebaseFirestore.getInstance()
                             .collection("solicitudes").document(solicitudId).get().await()
                             .toObject(SolicitudCuidado::class.java)
-                        if (currentScreen == Requests && solicitud?.estado == "cerrada" &&
-                            (solicitud.representanteUid == uid || solicitud.cuidadorUid == uid)) {
-                            currentScreen = ActiveTasks(solicitud)
+                        if (currentScreen != volverA) return@launch
+                        if (solicitud != null && (solicitud.representanteUid == uid || solicitud.cuidadorUid == uid)) {
+                            if (abrirTermino) {
+                                currentScreen = Horarios(solicitud, returnTo = volverA, abrirTermino = true)
+                            } else if (initialTab == 1) {
+                                currentScreen = Horarios(solicitud, returnTo = volverA, initialTab = 1, modificacionId = modificacionId)
+                            } else if (solicitud.estado == "cerrada") {
+                                currentScreen = ActiveTasks(solicitud)
+                            } else {
+                                currentScreen = Horarios(solicitud, returnTo = Requests)
+                            }
+                        } else if (volverA is Chat) {
+                            android.widget.Toast.makeText(this@MenuActivity, R.string.chat_schedule_change_unavailable, android.widget.Toast.LENGTH_SHORT).show()
                         }
                     } catch (_: com.google.firebase.firestore.FirebaseFirestoreException) {
-                        // La lista de solicitudes sigue disponible si falla la apertura directa.
+                        if (volverA is Chat && currentScreen == volverA) {
+                            android.widget.Toast.makeText(this@MenuActivity, R.string.chat_schedule_change_unavailable, android.widget.Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
             }
@@ -239,7 +267,7 @@ class MenuActivity : ComponentActivity() {
                     Chats -> "CHATS"
                     Notifications -> "NOTIFICATIONS"
                     is SocialManagement -> "SOCIAL"
-                    History -> "HISTORY"
+                    is History -> "HISTORY"
                     MapaCuidadores -> "MAPA_CUIDADORES"
                     is OtherFicha -> "OTHER_FICHA"
                     is Chat -> "CHAT"
@@ -269,7 +297,11 @@ class MenuActivity : ComponentActivity() {
                     "CHATS" -> currentScreen = Chats
                     "NOTIFICATIONS" -> currentScreen = Notifications
                     "SOLICITUDES" -> currentScreen = Requests
-                    "TURNO_CONTRATO" -> abrirTurnoDesdeAviso(intent.getStringExtra("solicitudId"))
+                    "TURNO_CONTRATO" -> abrirTurnoDesdeAviso(
+                        intent.getStringExtra("solicitudId"),
+                        abrirTermino = intent.getStringExtra("abrirTermino") == "true"
+                    )
+                    "CAMBIOS_HORARIO" -> abrirTurnoDesdeAviso(intent.getStringExtra("solicitudId"), 1, intent.getStringExtra("modificacionId"))
                     "BILLETERA" -> {
                         val pagoEstado = intent.getStringExtra("PAGO_ESTADO")
                         if (!pagoEstado.isNullOrBlank()) AppNavigationState.setPagoEstado(pagoEstado)
@@ -329,8 +361,8 @@ class MenuActivity : ComponentActivity() {
                     Chats -> Main
                     Notifications -> Main
                     Requests -> Main
-                    History -> Requests
-                    is CreateRequest -> Requests
+                    is History -> cs.returnTo
+                    is CreateRequest -> cs.returnTo
                     is Cuentas -> cs.returnTo
                     is ManageApplications -> Requests
                     is ReviewRequest -> cs.returnTo
@@ -775,8 +807,13 @@ class MenuActivity : ComponentActivity() {
                                                                         "recordatorio_tarea", "tarea_atrasada", "tarea_finalizada", "tarea_postergada" -> {
                                                                             currentScreen = Requests
                                                                         }
+                                                                        "modificacion_horario_propuesta", "modificacion_horario_respuesta" ->
+                                                                            abrirTurnoDesdeAviso(notification.data["solicitudId"], 1, notification.data["modificacionId"])
                                                                         "horario_contrato", "turno_iniciado" ->
-                                                                            abrirTurnoDesdeAviso(notification.data["solicitudId"])
+                                                                            abrirTurnoDesdeAviso(
+                                                                                notification.data["solicitudId"],
+                                                                                abrirTermino = notification.data["abrirTermino"] == "true"
+                                                                            )
                                                                         "turno_finalizado" -> {
                                                                             val cobroId = notification.data["cobroId"]
                                                                             if (cobroId.isNullOrBlank()) abrirTurnoDesdeAviso(notification.data["solicitudId"])
@@ -830,8 +867,8 @@ class MenuActivity : ComponentActivity() {
                                                                 },
                                                                 onViewCaregiverProfile = { uid -> currentScreen = OtherFicha(uid, returnTo = Requests) },
                                                                 onViewTasks = { sol -> currentScreen = ActiveTasks(sol) },
-                                                                onNavigateToHistory = { currentScreen = History },
-                                                                onNavigateToHorarios = { sol -> currentScreen = Horarios(sol) }
+                                                                onNavigateToHistory = { currentScreen = History() },
+                                                                onNavigateToHorarios = { sol -> currentScreen = Horarios(sol, returnTo = Requests) }
                                                             )
                                                         }
                                                         is CreateRequest -> {
@@ -843,7 +880,8 @@ class MenuActivity : ComponentActivity() {
                                                                 valorReferencial = cs.valorReferencial,
                                                                 viewModel = solicitudViewModel,
                                                                 fichaViewModel = fichaViewModel,
-                                                                onNavigateBack = { currentScreen = Requests }
+                                                                onNavigateBack = { currentScreen = cs.returnTo },
+                                                                onSaved = { currentScreen = Requests }
                                                             )
                                                         }
                                                         is ManageApplications -> {
@@ -859,13 +897,13 @@ class MenuActivity : ComponentActivity() {
                                                                 solicitud = cs.solicitud,
                                                                 viewModel = solicitudViewModel,
                                                                 isAccepted = (userData.rol == "cuidador" && cs.solicitud.cuidadorUid == userData.uid && cs.solicitud.estado == "cerrada") || (userData.rol == "representante" && cs.solicitud.estado == "cerrada"),
-                                                                onNavigateBack = { currentScreen = Requests },
-                                                                onViewFullFicha = { uid -> currentScreen = OtherFicha(uid, returnTo = ReviewRequest(cs.solicitud)) },
+                                                                onNavigateBack = { currentScreen = cs.returnTo },
+                                                                onViewFullFicha = { uid -> currentScreen = OtherFicha(uid, returnTo = cs) },
                                                                 onRedirectToRequests = { currentScreen = Requests },
                                                                 onNavigateToChat = { chatId, otherUid -> 
-                                                                    currentScreen = Chat(chatId, otherUid, returnTo = ReviewRequest(cs.solicitud))
+                                                                    currentScreen = Chat(chatId, otherUid, returnTo = cs)
                                                                 },
-                                                                onNavigateToHistorial = { currentScreen = History },
+                                                                onNavigateToHistorial = { currentScreen = History(returnTo = cs) },
                                                                 onNavigateToTurnos = { currentScreen = Horarios(cs.solicitud, returnTo = cs) }
                                                             )
                                                         }
@@ -903,6 +941,9 @@ class MenuActivity : ComponentActivity() {
                                                                             } catch (e: Exception) {}
                                                                         }
                                                                     },
+                                                                    onViewScheduleChange = { solicitudId, modificacionId ->
+                                                                        abrirTurnoDesdeAviso(solicitudId, 1, modificacionId, volverA = cs)
+                                                                    },
                                                                     onAceptarPrecio = { solicitudId, rol ->
                                                                         solicitudViewModel.aceptarPrecio(solicitudId, rol)
                                                                     },
@@ -935,7 +976,7 @@ class MenuActivity : ComponentActivity() {
                                                                 },
                                                                 onReviewRequest = { sol -> currentScreen = ReviewRequest(sol, returnTo = cs) },
                                                                 onCrearSolicitud = { uid, nombre, foto, valor ->
-                                                                    currentScreen = CreateRequest(null, uid, nombre, foto, valor)
+                                                                    currentScreen = CreateRequest(null, uid, nombre, foto, valor, returnTo = cs)
                                                                 }
                                                             )
                                                         }
@@ -958,7 +999,7 @@ class MenuActivity : ComponentActivity() {
                                                                     currentScreen = Chat(chatId, otherUid, returnTo = cs, initialMessage = initialMsg)
                                                                 },
                                                                 onNavigateToHorarios = { sol ->
-                                                                    currentScreen = Horarios(sol)
+                                                                    currentScreen = Horarios(sol, returnTo = cs)
                                                                 }
                                                             )
                                                         }
@@ -972,7 +1013,13 @@ class MenuActivity : ComponentActivity() {
                                                                     currentScreen = Chat(chatId, otherUid, returnTo = cs, initialMessage = initialMsg)
                                                                 },
                                                                 solicitudViewModel = solicitudViewModel,
-                                                                fechaInicial = cs.fechaInicial
+                                                                fechaInicial = cs.fechaInicial,
+                                                                initialTab = cs.initialTab,
+                                                                modificacionInicialId = cs.modificacionId,
+                                                                abrirTerminoInicial = cs.abrirTermino,
+                                                                onVerCobroTermino = { id ->
+                                                                    currentScreen = CobroDetalle(id, returnTo = cs.copy(abrirTermino = true))
+                                                                }
                                                             )
                                                         }
                                                         is ServiceReport -> {
@@ -981,14 +1028,16 @@ class MenuActivity : ComponentActivity() {
                                                                 onNavigateBack = { currentScreen = Requests }
                                                             )
                                                         }
-                                                        History -> {
+                                                        is History -> {
                                                             HistorialScreen(
                                                                 viewModel = solicitudViewModel,
                                                                 userData = userData,
-                                                                onNavigateBack = { currentScreen = Requests },
-                                                                onViewProfile = { uid -> currentScreen = OtherFicha(uid, returnTo = History) },
+                                                                onNavigateBack = { currentScreen = cs.returnTo },
+                                                                onViewProfile = { uid -> currentScreen = OtherFicha(uid, returnTo = cs) },
                                                                 onViewAgenda = { item ->
-                                                                    val fecha = com.example.cuidaleapp.utils.HorarioUtils.timestampToLocalDate(item.fechaTermino)
+                                                                    val fecha = item.fechaEfectivaTermino?.let {
+                                                                        runCatching { java.time.LocalDate.parse(it) }.getOrNull()
+                                                                    } ?: com.example.cuidaleapp.utils.HorarioUtils.timestampToLocalDate(item.fechaTermino)
                                                                     val contrato = SolicitudCuidado(
                                                                         id = item.solicitudId,
                                                                         representanteUid = item.representanteUid,
@@ -998,7 +1047,7 @@ class MenuActivity : ComponentActivity() {
                                                                         fechaFin = item.fechaTermino,
                                                                         estado = "finalizada"
                                                                     )
-                                                                    currentScreen = Horarios(contrato, returnTo = History, fechaInicial = fecha)
+                                                                    currentScreen = Horarios(contrato, returnTo = cs, fechaInicial = fecha)
                                                                 }
                                                             )
                                                         }
@@ -1094,7 +1143,11 @@ class MenuActivity : ComponentActivity() {
                                     "CHATS" -> currentScreen = Chats
                                     "NOTIFICATIONS" -> currentScreen = Notifications
                                     "SOLICITUDES" -> currentScreen = Requests
-                                    "TURNO_CONTRATO" -> abrirTurnoDesdeAviso(notification.payload["solicitudId"])
+                                    "TURNO_CONTRATO" -> abrirTurnoDesdeAviso(
+                                        notification.payload["solicitudId"],
+                                        abrirTermino = notification.payload["abrirTermino"] == "true"
+                                    )
+                                    "CAMBIOS_HORARIO" -> abrirTurnoDesdeAviso(notification.payload["solicitudId"], 1, notification.payload["modificacionId"])
                                     "BILLETERA" -> {
                                         val cobroId = notification.payload["cobroId"] ?: ""
                                         if (cobroId.isNotBlank()) currentScreen = CobroDetalle(cobroId, returnTo = Billetera)

@@ -65,6 +65,7 @@
             android:name=".activities.MenuActivity"
             android:exported="false"
             android:label="Menú Principal"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.CuidaleApp"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
 

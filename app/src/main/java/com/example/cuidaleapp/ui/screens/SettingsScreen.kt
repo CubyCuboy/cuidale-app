@@ -78,6 +78,32 @@ fun SettingsScreen(
     val context = LocalContext.current
     val userData by viewModel.userData.collectAsState()
     val darkTheme by viewModel.isDarkMode.collectAsState()
+    var mostrarTerminos by remember { mutableStateOf(false) }
+    if (mostrarTerminos) {
+        AlertDialog(
+            onDismissRequest = { mostrarTerminos = false },
+            title = { Text("Términos y condiciones") },
+            text = {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 500.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Borrador para revisión legal", style = MaterialTheme.typography.labelLarge)
+                    Text("Acuerdos de cuidado", style = MaterialTheme.typography.titleSmall)
+                    Text("Las partes deben acordar el servicio, su duración, el horario, el precio, la frecuencia de pago y quién asume el cuidado al terminar.")
+                    Text("Término del servicio", style = MaterialTheme.typography.titleSmall)
+                    Text("Cualquiera de las partes puede proponer una fecha de término. El mutuo acuerdo requiere aceptación de la otra parte. En un contrato de plazo fijo, la agenda se cierra al vencer el plazo pactado, una vez registrado el cierre de cualquier turno en curso.")
+                    Text("Turnos en curso", style = MaterialTheme.typography.titleSmall)
+                    Text("Si el término coincide con un turno, se debe registrar el trabajo realizado, la salida y la entrega del cuidado. Una diferencia entre las partes puede registrarse para revisión.")
+                    Text("Pagos y diferencias", style = MaterialTheme.typography.titleSmall)
+                    Text("El término conserva los cobros, sus vencimientos y las diferencias pendientes. Los servicios por hora o turno se calculan según lo efectivamente registrado y las condiciones acordadas. Los precios globales, prorrateos, compensaciones y otros montos de cierre se determinan según el acuerdo y la normativa aplicable.")
+                    Text("Derechos y trámites formales", style = MaterialTheme.typography.titleSmall)
+                    Text("Los registros de Cuídale documentan la actividad de la plataforma. Cuando exista una relación laboral, las partes deben cumplir las formalidades aplicables, incluidos los avisos y el finiquito cuando corresponda. Se conservan los derechos irrenunciables y las vías de reclamo.")
+                }
+            },
+            confirmButton = { TextButton(onClick = { mostrarTerminos = false }) { Text("Cerrar") } }
+        )
+    }
     var showCacheMenu by remember { mutableStateOf(false) }
     var showAccountMenu by remember { mutableStateOf(false) }
     var showDeviceMenu by remember { mutableStateOf(false) }
@@ -220,6 +246,16 @@ fun SettingsScreen(
                         subtitle = stringResource(R.string.settings_device_options_subtitle),
                         tint = MaterialTheme.colorScheme.primary,
                         onClick = { showDeviceMenu = true }
+                    )
+                }
+
+                SettingsSection {
+                    SettingsRow(
+                        icon = Icons.Default.Settings,
+                        title = "Términos y condiciones",
+                        subtitle = "Término de contratos, turnos y pagos",
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = { mostrarTerminos = true }
                     )
                 }
 

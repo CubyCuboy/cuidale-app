@@ -96,15 +96,35 @@ service cloud.firestore {
     match /solicitudes/{solicitudId} {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() && request.resource.data.representanteUid == request.auth.uid &&
-        calendarioSolicitudValido();
+        request.resource.data.estado in ['abierta', 'cerrada'] &&
+        request.resource.data.get('fechaEfectivaTermino', null) == null &&
+        calendarioSolicitudValido() && request.resource.data.get('modificaciones', []) == [];
       allow update: if isAuthenticated() &&
         (resource.data.representanteUid == request.auth.uid || resource.data.cuidadorUid == request.auth.uid) &&
+        resource.data.estado != 'finalizada' && request.resource.data.estado in ['abierta', 'cerrada'] &&
+        (!('cuidadorUid' in resource.data) || resource.data.estado != 'cerrada' ||
+          request.resource.data.cuidadorUid == resource.data.cuidadorUid) &&
+        (resource.data.estado != 'cerrada' ||
+          (request.resource.data.estado == 'cerrada' &&
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['fechaFin', 'esIndefinido', 'tipoDuracion']))) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'modificaciones', 'fechaEfectivaTermino', 'representanteUid'
+        ]) &&
         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['diasPlanificados']) ||
           (resource.data.representanteUid == request.auth.uid && calendarioSolicitudValido()));
-      allow delete: if isAuthenticated() && (
-        resource.data.representanteUid == request.auth.uid ||
-        resource.data.cuidadorUid == request.auth.uid
-      );
+      allow delete: if isAuthenticated() && resource.data.estado == 'abierta' &&
+        resource.data.representanteUid == request.auth.uid;
+
+      // La propuesta, sus motivos y el cierre se consultan mediante Cloud Functions.
+      match /termino_contrato/{documento=**} {
+        allow read, write: if false;
+      }
+
+
+      // El historial incluye los motivos escritos por las partes.
+      match /cambios_horario/{historialId} {
+        allow read: if esParteDeSolicitud(solicitudId);
+      }
 
       match /tareas_servicio/{taskId} {
         allow read: if esParteDeSolicitud(solicitudId);

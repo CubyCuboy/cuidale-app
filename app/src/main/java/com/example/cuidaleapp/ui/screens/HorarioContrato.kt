@@ -6,6 +6,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -86,7 +89,7 @@ internal fun CalendarioPlan(
     diasCancelados: Set<LocalDate> = emptySet(),
     mostrarFeriadosChile: Boolean = true,
     configuracionFeriados: Map<String, FeriadoConfig> = emptyMap(),
-    minMes: YearMonth? = null
+    primeraFecha: LocalDate? = null
 ) {
     val inicio = inicioCalendario(referencia, semanal)
     val dias = if (semanal) 7 else YearMonth.from(inicio).lengthOfMonth()
@@ -94,21 +97,16 @@ internal fun CalendarioPlan(
     val celdas = (0 until (vacios + dias + 6) / 7 * 7).map { indice ->
         (indice - vacios).takeIf { it in 0 until dias }?.let { inicio.plusDays(it.toLong()) }
     }
-    val currentYM = YearMonth.from(inicio)
-    val puedeRetroceder = minMes == null || currentYM.isAfter(minMes)
+    val puedeRetroceder = primeraFecha == null || inicio.isAfter(primeraFecha)
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = { if (puedeRetroceder) onMover(-1) },
-                enabled = puedeRetroceder,
-                modifier = Modifier.size(40.dp)
-            ) {
-                Text(
-                    "‹",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = if (puedeRetroceder) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
-                )
+            if (puedeRetroceder) {
+                IconButton(onClick = { onMover(-1) }) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Período anterior")
+                }
+            } else {
+                Spacer(Modifier.size(48.dp))
             }
             Text(
                 if (semanal) "${inicio.format(formatoDia)} – ${inicio.plusDays(6).format(formatoDia)}"
@@ -118,8 +116,8 @@ internal fun CalendarioPlan(
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            IconButton(onClick = { onMover(1) }, modifier = Modifier.size(40.dp)) {
-                Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+            IconButton(onClick = { onMover(1) }) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Período siguiente")
             }
         }
         Row(Modifier.fillMaxWidth()) {

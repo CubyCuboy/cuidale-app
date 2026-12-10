@@ -69,7 +69,8 @@ fun CreateSolicitudScreen(
     valorReferencial: Long = 0L,
     viewModel: SolicitudViewModel,
     fichaViewModel: FichaViewModel,
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onSaved: () -> Unit = onNavigateBack
 ) {
     val context = LocalContext.current
     val fichaState by fichaViewModel.state.collectAsState()
@@ -104,21 +105,15 @@ fun CreateSolicitudScreen(
     var configuracionFeriados by remember { mutableStateOf<Map<String, FeriadoConfig>>(emptyMap()) }
 
     // Tarifa, frecuencia de pago y evidencia
-    var tarifaStr by remember { mutableStateOf("") }
-    var tarifaTextFieldValue by remember {
-        mutableStateOf(TextFieldValue(text = tarifaStr, selection = TextRange(tarifaStr.length)))
-    }
-    LaunchedEffect(tarifaStr) {
-        if (tarifaTextFieldValue.text != tarifaStr) {
-            tarifaTextFieldValue = TextFieldValue(tarifaStr, TextRange(tarifaStr.length))
-        }
-    }
+    var tarifaTextFieldValue by remember { mutableStateOf(TextFieldValue()) }
+    val tarifaStr = tarifaTextFieldValue.text
     var frecuenciaPago by remember { mutableStateOf(FrecuenciaPago.SEMANAL) }
     var exigirFotoTareas by remember { mutableStateOf(false) }
 
     LaunchedEffect(cuidadorUid, valorReferencial) {
         if (requestId == null && tarifaStr.isBlank() && valorReferencial > 0L) {
-            tarifaStr = valorReferencial.toString()
+            val texto = valorReferencial.toString()
+        tarifaTextFieldValue = TextFieldValue(texto, TextRange(texto.length))
         }
     }
 
@@ -129,6 +124,7 @@ fun CreateSolicitudScreen(
 
     var isLoadingExisting by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = currentStep > 1 && !isSaving) { currentStep-- }
 
     // Cargar datos si es edición
     LaunchedEffect(requestId) {
@@ -149,7 +145,8 @@ fun CreateSolicitudScreen(
                     }
                     configuracionFeriados = sol.configuracionFeriados
                     exigirFotoTareas = sol.exigirFotoTareas
-                    tarifaStr = if (sol.tarifaHora > 0) sol.tarifaHora.toString() else ""
+                    val tarifaGuardada = if (sol.tarifaHora > 0) sol.tarifaHora.toString() else ""
+                tarifaTextFieldValue = TextFieldValue(tarifaGuardada, TextRange(tarifaGuardada.length))
                     frecuenciaPago = FrecuenciaPago.fromString(sol.frecuenciaPago)
                     startDate = sol.fechaInicio?.toDate()?.time ?: minDateMillis
                     endDate = if (tipoDuracion == TipoDuracion.INDEFINIDO) null else sol.fechaFin?.toDate()?.time
@@ -297,6 +294,7 @@ fun CreateSolicitudScreen(
             .fillMaxSize()
             .background(CuidaleThemeExtras.screenBackground),
         containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets.safeDrawing,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
@@ -341,6 +339,7 @@ fun CreateSolicitudScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
                     .verticalScroll(scrollState)
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -712,6 +711,7 @@ fun CreateSolicitudScreen(
                                         CalendarioPlan(
                                             referencia = mesPlanificado.atDay(1),
                                             semanal = false,
+                                            primeraFecha = maxOf(startLocalDate, hoy),
                                             seleccion = diasPlanificados,
                                             onMover = { delta ->
                                                 val nuevoMes = mesPlanificado.plusMonths(delta)
@@ -865,6 +865,7 @@ fun CreateSolicitudScreen(
                                                 CalendarioPlan(
                                                     referencia = inicioMes,
                                                     semanal = false,
+                                                    primeraFecha = startLocalDate,
                                                     seleccion = seleccionPreview,
                                                     diasCancelados = bloqueadosPreview,
                                                     onMover = { delta ->
@@ -979,8 +980,8 @@ fun CreateSolicitudScreen(
                                                         }
                                                     }
                                                 }
-                                                tarifaTextFieldValue = TextFieldValue(formatted, TextRange(newCursor.coerceIn(0, formatted.length)))
-                                                tarifaStr = formatted
+                                                tarifaTextFieldValue = if (formatted == newValue.text) newValue
+                                                else TextFieldValue(formatted, TextRange(newCursor.coerceIn(0, formatted.length)))
                                             }
                                         },
                                         modifier = Modifier.fillMaxWidth(),
@@ -1211,7 +1212,7 @@ fun CreateSolicitudScreen(
                                                     configuracionFeriados = configuracionFeriados,
                                                     onSuccess = {
                                                         isSaving = false
-                                                        onNavigateBack()
+                                                        onSaved()
                                                     },
                                                     onError = { error ->
                                                         isSaving = false
@@ -1235,7 +1236,7 @@ fun CreateSolicitudScreen(
                                                     configuracionFeriados = configuracionFeriados,
                                                     onSuccess = {
                                                         isSaving = false
-                                                        onNavigateBack()
+                                                        onSaved()
                                                     },
                                                     onError = { error ->
                                                         isSaving = false

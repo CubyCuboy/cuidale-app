@@ -176,6 +176,13 @@ fun HistorialCard(
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
+    val estadoFinal = item.estadoFinal ?: if (item.montoPagado != null || item.cobroId != null) "pagada" else "finalizada"
+    val (estado, indicador, fondoEstado) = when (estadoFinal) {
+        "pagada", "pagado" -> Triple("Pagada", CuidaleThemeExtras.customColors.success, CuidaleThemeExtras.successContainer)
+        "cancelada", "rechazada" -> Triple(estadoFinal.replaceFirstChar { it.uppercase() }, colors.error, colors.errorContainer)
+        "finalizada", "completada" -> Triple("Finalizada", colors.primary, colors.primaryContainer)
+        else -> Triple(estadoFinal.replaceFirstChar { it.uppercase() }, colors.onSurfaceVariant, colors.surfaceVariant)
+    }
     val currentRating = if (role == "representante") item.calificacion else item.calificacionCuidador
     val currentObs = if (role == "representante") item.observacionCalificacion else item.observacionCuidador
     var showRatingDialog by remember { mutableStateOf(false) }
@@ -221,10 +228,19 @@ fun HistorialCard(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.TaskAlt, null, tint = Color(0xFF4CAF50), modifier = Modifier.size(24.dp))
+                Icon(
+                    if (estadoFinal == "cancelada" || estadoFinal == "rechazada") Icons.Default.Cancel else Icons.Default.TaskAlt,
+                    null,
+                    tint = indicador,
+                    modifier = Modifier.size(24.dp)
+                )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    val dateTermino = DateUtils.formatDate(item.fechaTermino?.toDate()?.time)
+                    val dateTermino = item.fechaEfectivaTermino?.let { fecha ->
+                        runCatching {
+                            java.time.LocalDate.parse(fecha).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+                        }.getOrNull()
+                    } ?: DateUtils.formatDate(item.fechaTermino?.toDate()?.time)
                     val dateInicio = DateUtils.formatDate(item.fechaInicio?.toDate()?.time)
                     
                     Text("Inicio de Contrato: $dateInicio", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
@@ -235,7 +251,9 @@ fun HistorialCard(
                 }
             }
             
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+            CuidaleStatusBadge(text = estado, indicator = indicador, container = fondoEstado)
+            Spacer(modifier = Modifier.height(8.dp))
             HorizontalDivider(color = colors.onSurface.copy(alpha = 0.05f))
             Spacer(modifier = Modifier.height(16.dp))
 

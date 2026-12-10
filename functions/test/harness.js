@@ -106,6 +106,9 @@ const firestore = {
   }
 };
 const admin = {
+  database: () => ({
+    ref: (path) => ({ set: async (message) => store.set(path, message) })
+  }),
   firestore: Object.assign(() => firestore, {
     FieldValue: {
       serverTimestamp: () => SERVER_TS,

@@ -287,7 +287,8 @@ object HorarioUtils {
         if (hasta.isBefore(desde)) return emptyList()
         val tipo = solicitud.resolvedTipoDuracion()
         val inicioContrato = timestampToLocalDate(solicitud.fechaInicio)
-        val finContrato = if (tipo == TipoDuracion.INDEFINIDO) null else timestampToLocalDate(solicitud.fechaFin)
+        val finContrato = solicitud.fechaEfectivaTermino?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?: if (tipo == TipoDuracion.INDEFINIDO) null else timestampToLocalDate(solicitud.fechaFin)
         val (defEntrada, defSalida) = extraerHorasDeHorarioStr(solicitud.horarioStr)
         val patronBase = solicitud.patronSemanal ?: PatronSemanal(emptyList(), defEntrada, defSalida)
         val modsAceptadas = solicitud.modificaciones.filter { it.estado == "ACEPTADO" }
