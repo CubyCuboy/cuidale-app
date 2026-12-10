@@ -92,12 +92,12 @@ object NotificationTemplates {
             "modificacion_horario_propuesta" -> Triple(
                 "Cambio de horario propuesto",
                 "Hay una nueva solicitud de modificación de horario con motivo registrado.",
-                "SOLICITUDES"
+                "CAMBIOS_HORARIO"
             )
             "modificacion_horario_respuesta" -> Triple(
                 "Respuesta a cambio de horario",
                 "Tu solicitud de modificación de horario fue respondida.",
-                "SOLICITUDES"
+                "CAMBIOS_HORARIO"
             )
             "feriado_configurado" -> Triple(
                 "Configuración de feriado",

@@ -113,6 +113,7 @@ fun ChatScreen(
     onViewOtherProfile: (String) -> Unit,
     onRedirectToRequests: () -> Unit,
     onViewRequest: ((String) -> Unit)? = null,
+    onViewScheduleChange: ((String, String) -> Unit)? = null,
     onAceptarPrecio: ((String, String) -> Unit)? = null,
     onProponerPrecio: ((String, Long, String) -> Unit)? = null,
     favoritosViewModel: com.example.cuidaleapp.viewmodel.FavoritosViewModel? = null,
@@ -1140,6 +1141,7 @@ fun ChatScreen(
                                                                 galleryStartUrl = url
                                                             },
                                                             onViewPostulacion = { solId -> onViewRequest?.invoke(solId) ?: onRedirectToRequests() },
+                                                            onViewScheduleChange = onViewScheduleChange,
                                                             onAceptarPrecio = onAceptarPrecio?.let { cb -> { solId, _ -> cb(solId, myRole) } },
                                                             onProponerPrecio = onProponerPrecio?.let { cb -> { solId, monto, _ -> cb(solId, monto, myRole) } },
                                                             onDoubleClick = {
@@ -2276,6 +2278,7 @@ fun ChatBubble(
     onExpandVideo: (String) -> Unit,
     onOpenBatchImage: ((String) -> Unit) = {},
     onViewPostulacion: (String) -> Unit,
+    onViewScheduleChange: ((String, String) -> Unit)? = null,
     onAceptarPrecio: ((String, String) -> Unit)? = null,
     onProponerPrecio: ((String, Long, String) -> Unit)? = null,
     onDoubleClick: () -> Unit
@@ -2433,6 +2436,35 @@ fun ChatBubble(
                             }
                             msg.type == "aviso_postulacion" || msg.type == "solicitud_compartida" -> {
                                 RequestAlertBubble(msg, onViewClick = { onViewPostulacion(msg.metadata["solicitudId"] ?: "") })
+                            }
+                            msg.type == "propuesta_cambio_horario" -> {
+                                val solicitudId = msg.metadata["solicitudId"]
+                                val modificacionId = msg.metadata["modificacionId"]
+                                val colors = MaterialTheme.colorScheme
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = colors.primaryContainer,
+                                    contentColor = colors.onPrimaryContainer,
+                                    border = BorderStroke(1.5.dp, colors.primary.copy(alpha = 0.65f))
+                                ) {
+                                    Column(
+                                        Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Default.EditCalendar, contentDescription = null, modifier = Modifier.size(20.dp))
+                                            Text(msg.text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        if (onViewScheduleChange != null && !solicitudId.isNullOrBlank() && !modificacionId.isNullOrBlank()) {
+                                            TextButton(onClick = { onViewScheduleChange(solicitudId, modificacionId) }) {
+                                                Text(stringResource(R.string.chat_view_schedule_change))
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             msg.type == "negociacion_precio" -> {
                                 PriceNegotiationBubble(

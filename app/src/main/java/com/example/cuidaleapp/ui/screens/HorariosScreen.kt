@@ -64,12 +64,25 @@ fun HorariosScreen(
     onNavigateToChat: (chatId: String, otherUid: String, initialMessage: String?) -> Unit,
     solicitudViewModel: SolicitudViewModel = viewModel(),
     fechaInicial: LocalDate? = null,
+    initialTab: Int = 0,
+    modificacionInicialId: String? = null,
+    abrirTerminoInicial: Boolean = false,
+    onVerCobroTermino: (String) -> Unit = {},
     abrirPropuesta: Boolean = false
 ) {
     val solicitudViva by remember(solicitud.id) {
         solicitudViewModel.observarSolicitud(solicitud.id)
     }.collectAsState(initial = solicitud)
-    val sol = solicitudViva ?: solicitud
+    val contrato = solicitudViva ?: solicitud
+    val historialCambios by remember(contrato.id) {
+        solicitudViewModel.observarHistorialCambios(contrato.id)
+    }.collectAsState(initial = null)
+    val sol = historialCambios?.let { contrato.copy(modificaciones = it) } ?: contrato
+
+    var mostrarTermino by remember(sol.id, abrirTerminoInicial) { mutableStateOf(abrirTerminoInicial) }
+    if (mostrarTermino) {
+        TerminoContratoDialog(sol.id, currentUserId, sol.estado, { mostrarTermino = false }, onVerCobroTermino)
+    }
 
     val horario by observarHorarioContrato(sol.id)
     val turnosReales by remember(sol.id) {
@@ -81,7 +94,8 @@ fun HorariosScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val customColors = CuidaleThemeExtras.customColors
 
-    var selectedTab by remember { mutableIntStateOf(if (abrirPropuesta) 1 else 0) } // 0: Agenda, 1: Cambios, 2: Resumen
+    var selectedTab by remember(initialTab, abrirPropuesta) { mutableIntStateOf(if (abrirPropuesta) 1 else initialTab) } // 0: Agenda, 1: Cambios, 2: Resumen
+    var modificacionEnfocada by remember(sol.id, modificacionInicialId) { mutableStateOf(modificacionInicialId) }
     var referencia by remember(sol.id, fechaInicial) { mutableStateOf(fechaInicial ?: hoy) }
     var semanal by remember { mutableStateOf(false) }
     var ocupado by remember { mutableStateOf(false) }
@@ -105,6 +119,9 @@ fun HorariosScreen(
             showProponerModDialog = true
         }
     }
+    var modARechazar by remember { mutableStateOf<ModificacionHorario?>(null) }
+    var cerrarHilo by remember { mutableStateOf(false) }
+    var modAContraproponer by remember { mutableStateOf<ModificacionHorario?>(null) }
 
     val tipoDur = sol.resolvedTipoDuracion()
     val (defEntrada, defSalida) = remember(sol.horarioStr, sol.patronSemanal) {
@@ -267,6 +284,14 @@ fun HorariosScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        if (sol.estado in listOf("cerrada", "finalizada") &&
+                            (currentUserId == sol.representanteUid || currentUserId == sol.cuidadorUid)) {
+                            item {
+                                OutlinedButton(onClick = { mostrarTermino = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (sol.estado == "cerrada") "Terminar contrato" else "Ver cierre y pagos")
+                                }
+                            }
+                        }
                         // Tarjeta de resumen del contrato
                         item {
                             HardShadowPanel(
@@ -393,7 +418,6 @@ fun HorariosScreen(
                                 CalendarioLeyenda()
                                 Spacer(Modifier.height(10.dp))
                                 val startLocalDateCal = HorarioUtils.timestampToLocalDate(sol.fechaInicio) ?: hoy
-                                val minMonthCal = YearMonth.from(startLocalDateCal)
                                 CalendarioPlan(
                                     referencia = referencia,
                                     semanal = semanal,
@@ -403,14 +427,11 @@ fun HorariosScreen(
                                     turnosPasadosRealizados = turnosPasadosRealizados,
                                     hoy = hoy,
                                     onMover = { delta ->
-                                        val nuevaRef = if (semanal) referencia.plusWeeks(delta) else referencia.plusMonths(delta)
-                                        if (delta > 0 || !YearMonth.from(nuevaRef).isBefore(minMonthCal)) {
-                                            referencia = nuevaRef
-                                        }
+                                        referencia = if (semanal) referencia.plusWeeks(delta) else referencia.plusMonths(delta)
                                     },
                                     onDia = { dia -> diaInspeccionado = dia },
                                     habilitado = { true },
-                                    minMes = minMonthCal
+                                    primeraFecha = startLocalDateCal
                                 )
                             }
                         }
@@ -547,7 +568,33 @@ fun HorariosScreen(
                 // PESTAÑA 1: MODIFICACIONES CON MOTIVO Y ACUERDO DE FRECUENCIA DE PAGO
                 // =========================================================================
                 1 -> {
+                    val hilosModificacion = remember(sol.modificaciones, modificacionEnfocada) {
+                        val porId = sol.modificaciones.associateBy { it.id }
+                        sol.modificaciones.groupBy { mod ->
+                            var raiz = mod
+                            val visitados = mutableSetOf(mod.id)
+                            while (true) {
+                                val padre = porId[raiz.parentId] ?: break
+                                if (!visitados.add(padre.id)) break
+                                raiz = padre
+                            }
+                            raiz.id
+                        }.values.map { hilo -> hilo.sortedBy { it.createdAt } }.sortedWith(
+                            compareByDescending<List<ModificacionHorario>> { hilo ->
+                                modificacionEnfocada != null && hilo.any { it.id == modificacionEnfocada }
+                            }.thenByDescending { it.last().estado == "PENDIENTE" }
+                                .thenByDescending { it.last().createdAt }
+                        )
+                    }
+                    val listaCambios = androidx.compose.foundation.lazy.rememberLazyListState()
+                    val hiloEnfocado = hilosModificacion.firstOrNull()?.takeIf { hilo ->
+                        modificacionEnfocada != null && hilo.any { it.id == modificacionEnfocada }
+                    }?.first()?.id
+                    LaunchedEffect(hiloEnfocado, modificacionEnfocada) {
+                        if (hiloEnfocado != null) listaCambios.scrollToItem(3)
+                    }
                     LazyColumn(
+                        state = listaCambios,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -626,7 +673,7 @@ fun HorariosScreen(
                             }
                         }
 
-                        // Lista de modificaciones solicitadas
+                        // Lista de modificaciones solicitadas en Hilos de negociación
                         item {
                             Text(
                                 text = "Solicitudes de cambio y ajustes (${sol.modificaciones.size})",
@@ -636,7 +683,9 @@ fun HorariosScreen(
                             )
                         }
 
-                        if (sol.modificaciones.isEmpty()) {
+
+
+                        if (hilosModificacion.isEmpty()) {
                             item {
                                 CuidaleEmptyState(
                                     title = "Sin modificaciones registradas",
@@ -646,16 +695,13 @@ fun HorariosScreen(
                                 )
                             }
                         } else {
-                            val ordenadas = sol.modificaciones.sortedWith(
-                                compareBy<ModificacionHorario> { it.estado != "PENDIENTE" }
-                                    .thenBy { it.solicitadoPorRol != "representante" }
-                                    .thenByDescending { it.createdAt }
-                            )
-                            items(ordenadas, key = { it.id }) { mod ->
-                                ModificacionItemCard(
-                                    mod = mod,
+                            items(hilosModificacion, key = { hilo -> hilo.first().id }) { hilo ->
+                                ModificacionThreadCard(
+                                    hilo = hilo,
                                     currentUserId = currentUserId,
-                                    onAceptar = {
+                                    esParticipante = sol.estado == "cerrada" &&
+                                        (currentUserId == sol.representanteUid || currentUserId == sol.cuidadorUid),
+                                    onAceptar = { mod ->
                                         solicitudViewModel.responderModificacionHorario(
                                             solicitud = sol,
                                             modificacionId = mod.id,
@@ -664,14 +710,16 @@ fun HorariosScreen(
                                             onError = { err -> scope.launch { snackbarHostState.showSnackbar(err) } }
                                         )
                                     },
-                                    onRechazar = {
-                                        solicitudViewModel.responderModificacionHorario(
-                                            solicitud = sol,
-                                            modificacionId = mod.id,
-                                            acepta = false,
-                                            onSuccess = { scope.launch { snackbarHostState.showSnackbar("Cambio rechazado.") } },
-                                            onError = { err -> scope.launch { snackbarHostState.showSnackbar(err) } }
-                                        )
+                                    onContraproponer = { mod ->
+                                        modAContraproponer = mod
+                                    },
+                                    onCancelar = { mod ->
+                                        cerrarHilo = false
+                                        modARechazar = mod
+                                    },
+                                    onCerrar = { mod ->
+                                        cerrarHilo = true
+                                        modARechazar = mod
                                     }
                                 )
                             }
@@ -749,14 +797,8 @@ fun HorariosScreen(
 
                                 if (tipoResumen != ResumenPeriodoTipo.CONTRATO) {
                                     val startLocalDateRes = HorarioUtils.timestampToLocalDate(sol.fechaInicio) ?: hoy
-                                    val minMonthResumen = YearMonth.from(startLocalDateRes)
-                                    val anteriorRef = when (tipoResumen) {
-                                        ResumenPeriodoTipo.SEMANA -> refResumen.minusWeeks(1)
-                                        ResumenPeriodoTipo.QUINCENA -> refResumen.minusDays(15)
-                                        ResumenPeriodoTipo.MES -> refResumen.minusMonths(1)
-                                        ResumenPeriodoTipo.CONTRATO -> refResumen
-                                    }
-                                    val puedeRetrocederResumen = !YearMonth.from(anteriorRef).isBefore(minMonthResumen)
+                                    val anteriorRef = desdeRes.minusDays(1)
+                                    val puedeRetrocederResumen = anteriorRef >= startLocalDateRes
 
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
@@ -768,26 +810,16 @@ fun HorariosScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            IconButton(
-                                                onClick = { if (puedeRetrocederResumen) refResumen = anteriorRef },
-                                                enabled = puedeRetrocederResumen
-                                            ) {
-                                                Text(
-                                                    "‹",
-                                                    style = MaterialTheme.typography.titleLarge,
-                                                    color = if (puedeRetrocederResumen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
-                                                )
+                                            if (puedeRetrocederResumen) {
+                                                IconButton(onClick = { refResumen = anteriorRef }) {
+                                                    Icon(Icons.Default.ChevronLeft, contentDescription = "Período anterior")
+                                                }
+                                            } else {
+                                                Spacer(Modifier.size(48.dp))
                                             }
                                             Text(tituloRes, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                                            IconButton(onClick = {
-                                                refResumen = when (tipoResumen) {
-                                                    ResumenPeriodoTipo.SEMANA -> refResumen.plusWeeks(1)
-                                                    ResumenPeriodoTipo.QUINCENA -> refResumen.plusDays(15)
-                                                    ResumenPeriodoTipo.MES -> refResumen.plusMonths(1)
-                                                    ResumenPeriodoTipo.CONTRATO -> refResumen
-                                                }
-                                            }) {
-                                                Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                                            IconButton(onClick = { refResumen = hastaRes.plusDays(1) }) {
+                                                Icon(Icons.Default.ChevronRight, contentDescription = "Período siguiente")
                                             }
                                         }
                                     }
@@ -932,8 +964,8 @@ fun HorariosScreen(
         val listDiasPager: List<LocalDate> = remember(sol.id, diaInicial) {
             val start = HorarioUtils.timestampToLocalDate(sol.fechaInicio) ?: hoy.minusDays(30)
             val end = HorarioUtils.timestampToLocalDate(sol.fechaFin) ?: hoy.plusDays(90)
-            val minD = if (diaInicial.isBefore(start)) diaInicial else start
-            val maxD = if (diaInicial.isAfter(end)) diaInicial else end
+            val minD = maxOf(minOf(start, diaInicial), diaInicial.minusDays(182))
+            val maxD = maxOf(end, diaInicial)
             (0..ChronoUnit.DAYS.between(minD, maxD).toInt().coerceIn(0, 365))
                 .map { minD.plusDays(it.toLong()) }
         }
@@ -964,19 +996,14 @@ fun HorariosScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        IconButton(
-                            onClick = {
-                                if (pagerState.currentPage > 0) {
-                                    coroutineScope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
-                                }
-                            },
-                            enabled = pagerState.currentPage > 0
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ChevronLeft,
-                                contentDescription = "Día anterior",
-                                tint = if (pagerState.currentPage > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
-                            )
+                        if (pagerState.currentPage > 0) {
+                            IconButton(onClick = {
+                                coroutineScope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                            }) {
+                                Icon(Icons.Default.ChevronLeft, contentDescription = "Día anterior")
+                            }
+                        } else {
+                            Spacer(Modifier.size(48.dp))
                         }
 
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
@@ -1019,7 +1046,12 @@ fun HorariosScreen(
                     ) { page ->
                         val colors = MaterialTheme.colorScheme
                         val dia: LocalDate = listDiasPager[page]
-                        val proy = proyPorFecha[dia]
+                        val cambioAplicado = remember(sol.modificaciones, dia) {
+                            cambioAplicadoDelDia(sol.modificaciones, dia)
+                        }
+                        val proy = remember(sol, dia, proyPorFecha) {
+                            proyPorFecha[dia] ?: HorarioUtils.proyectarTurnos(sol, dia, dia).firstOrNull()
+                        }
                         val feriado = HorarioUtils.getFeriadoInfo(dia)
                         val aprobado = horario.turnos[dia.toString()]
                         val tieneTurno = !horario.esDiaLibre(sol, dia)
@@ -1089,8 +1121,24 @@ fun HorariosScreen(
                                 }
                             }
 
-                            proy?.motivoModificacion?.takeIf { it.isNotBlank() }?.let {
-                                Text("Ajuste acordado: $it", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                            if (cambioAplicado != null) {
+                                ResultadoCambioDia(
+                                    resultado = when {
+                                        tieneTurno -> {
+                                            val entrada = aprobado?.entrada ?: proy?.horaEntrada
+                                            val salida = aprobado?.salida ?: proy?.horaSalida
+                                            if (entrada != null && salida != null) "Horario vigente: $entrada a $salida"
+                                            else "Turno agendado"
+                                        }
+                                        cambioAplicado.cancelaTurno -> "Turno suspendido"
+                                        else -> "Sin turno programado"
+                                    },
+                                    onVerDetalle = {
+                                        diaInspeccionado = null
+                                        modificacionEnfocada = cambioAplicado.id
+                                        selectedTab = 1
+                                    }
+                                )
                             }
 
                             when {
@@ -1111,11 +1159,15 @@ fun HorariosScreen(
                                 }
                                 else -> {
                                     CuidaleEmptyState(
-                                        title = if (dia.isBefore(hoy)) "Sin registro de turno" else "Turno agendado (Pendiente)",
-                                        subtitle = if (dia.isBefore(hoy)) {
-                                            "No se registraron tareas ni marcaciones de entrada o salida para este día en el sistema."
-                                        } else {
-                                            "Este turno se realizará el ${dia.format(DateTimeFormatter.ofPattern("d 'de' MMMM", Locale.forLanguageTag("es-CL")))}. Cuando el cuidador inicie y cierre la jornada, las tareas y fotos aparecerán aquí."
+                                        title = when {
+                                            cambioAplicado != null -> "Sin marcaciones de turno"
+                                            dia.isBefore(hoy) -> "Sin registro de turno"
+                                            else -> "Turno agendado (Pendiente)"
+                                        },
+                                        subtitle = when {
+                                            !tieneTurno -> "No hay un turno programado para este día."
+                                            dia.isBefore(hoy) -> "No se registraron tareas ni marcaciones de entrada o salida para este día."
+                                            else -> "Las marcaciones y las tareas aparecerán cuando se registre la jornada."
                                         },
                                         icon = if (dia.isBefore(hoy)) Icons.Default.EventBusy else Icons.Default.EventAvailable,
                                         tint = if (dia.isBefore(hoy)) colors.onSurfaceVariant else colors.primary,
@@ -1185,6 +1237,57 @@ fun HorariosScreen(
 
     // =========================================================================
     // =========================================================================
+    if (modARechazar != null) {
+        val targetMod = modARechazar!!
+        MotivoCambioDialog(
+            cerrar = cerrarHilo,
+            onDismiss = { modARechazar = null },
+            onConfirm = { motivoRechazo ->
+                solicitudViewModel.responderModificacionHorario(
+                    solicitud = sol,
+                    modificacionId = targetMod.id,
+                    acepta = false,
+                    motivoRespuesta = motivoRechazo,
+                    cerrarHilo = cerrarHilo,
+                    onSuccess = {
+                        modARechazar = null
+                        scope.launch { snackbarHostState.showSnackbar(if (cerrarHilo) "Hilo cerrado definitivamente." else "Propuesta cancelada.") }
+                    },
+                    onError = { err ->
+                        scope.launch { snackbarHostState.showSnackbar(err) }
+                    }
+                )
+            }
+        )
+    }
+
+    if (modAContraproponer != null) {
+        val targetMod = modAContraproponer!!
+        ProponerModificacionDialog(
+            fechaInicial = runCatching { LocalDate.parse(targetMod.fechaAfectada) }.getOrDefault(hoy),
+            soloDia = false,
+            tipoContrato = tipoDur,
+            diasPatronActual = sol.patronSemanal?.diasSemana.orEmpty(),
+            entradaActual = defEntrada,
+            salidaActual = defSalida,
+            modificacionBase = targetMod,
+            onDismiss = { modAContraproponer = null },
+            onSubmit = { contraMod ->
+                solicitudViewModel.proponerModificacionHorario(
+                    solicitud = sol,
+                    modificacion = contraMod,
+                    onSuccess = {
+                        modAContraproponer = null
+                        scope.launch { snackbarHostState.showSnackbar("Propuesta enviada al hilo.") }
+                    },
+                    onError = { err ->
+                        scope.launch { snackbarHostState.showSnackbar(err) }
+                    }
+                )
+            }
+        )
+    }
+
     // DIALOG: CAMBIAR FRECUENCIA DE PAGO
     // =========================================================================
     if (showProponerFrecuenciaDialog) {
@@ -1216,6 +1319,174 @@ fun HorariosScreen(
                 TextButton(onClick = { showProponerFrecuenciaDialog = false }) { Text("Cancelar") }
             }
         )
+    }
+}
+
+private fun cambioAplicadoDelDia(cambios: List<ModificacionHorario>, dia: LocalDate): ModificacionHorario? {
+    val aceptados = cambios.filter { it.estado == "ACEPTADO" }
+    val fecha = dia.toString()
+    val lunes = dia.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString()
+    return aceptados.lastOrNull { it.tipo == TipoModificacionHorario.DIA_PUNTUAL.name && it.fechaAfectada == fecha }
+        ?: aceptados.lastOrNull { it.tipo == TipoModificacionHorario.SEMANA_ESPECIAL.name && it.fechaAfectada == lunes }
+        ?: aceptados.filter { it.tipo == TipoModificacionHorario.NUEVO_PATRON_PERMANENTE.name }
+            .mapNotNull { cambio ->
+                val inicio = runCatching {
+                    LocalDate.parse(cambio.fechaAplicacionNuevoPatron ?: cambio.fechaAfectada)
+                }.getOrNull() ?: return@mapNotNull null
+                if (inicio <= dia) inicio to cambio else null
+            }
+            .sortedBy { it.first }
+            .lastOrNull()?.second
+}
+
+@Composable
+private fun TerminoContratoDialog(
+    solicitudId: String,
+    currentUserId: String,
+    estadoContrato: String,
+    onDismiss: () -> Unit,
+    onVerCobro: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val hoy = HorarioUtils.hoyChile().toString()
+    var resumen by remember { mutableStateOf<FirebaseFunctionsApi.ResumenTermino?>(null) }
+    var fecha by remember { mutableStateOf(hoy) }
+    var motivo by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var ocupado by remember { mutableStateOf(false) }
+
+    suspend fun consultar() {
+        resumen = checkNotNull(FirebaseFunctionsApi.gestionarTermino(solicitudId)) {
+            "No se pudo obtener el resumen."
+        }
+    }
+    fun ejecutar(accion: String) {
+        if (ocupado) return
+        ocupado = true
+        error = null
+        scope.launch {
+            try {
+                if (accion != "consultar_termino") {
+                    FirebaseFunctionsApi.gestionarTermino(solicitudId, accion, fecha, motivo, resumen?.propuestaId.orEmpty())
+                    motivo = ""
+                }
+                consultar()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.localizedMessage ?: "No se pudo actualizar el término."
+            } finally {
+                ocupado = false
+            }
+        }
+    }
+    LaunchedEffect(solicitudId, estadoContrato) { ejecutar("consultar_termino") }
+
+    AlertDialog(
+        onDismissRequest = { if (!ocupado) onDismiss() },
+        title = { Text("Término del contrato") },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (ocupado) LinearProgressIndicator(Modifier.fillMaxWidth())
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                    if (resumen == null) TextButton(onClick = { ejecutar("consultar_termino") }) { Text("Reintentar") }
+                }
+                resumen?.let { info ->
+                    Text(
+                        when (info.estado) {
+                            "propuesto" -> "Propuesta pendiente"
+                            "en_revision" -> "Término en revisión"
+                            "acordado" -> "Término acordado"
+                            "finalizado" -> if (info.pendiente > 0 || info.vencido > 0 || info.enRevision > 0)
+                                "Finalizado · Cobros pendientes" else "Contrato finalizado"
+                            else -> if (info.contratoActivo) "Contrato activo" else "Contrato finalizado"
+                        },
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    info.finPactado?.let { Text("Fin pactado: $it") }
+                    if (info.fecha.isNotBlank()) Text("Último día de servicio: ${info.fecha}")
+                    if (info.turnoEnCurso) Text("Hay un turno en curso. Registra la salida y la entrega del cuidado antes del cierre.")
+                    else if (info.ultimoTurno.isNotBlank()) Text("Último turno registrado: ${info.ultimoTurno}")
+                    if (info.motivo.isNotBlank()) Text("Motivo: ${info.motivo}")
+                    if (info.motivoRespuesta.isNotBlank()) Text("Respuesta: ${info.motivoRespuesta}")
+                    HorizontalDivider()
+                    Text("Resumen de cobros registrados", fontWeight = FontWeight.SemiBold)
+                    Text("Pagado: ${MontoUtils.formatClp(info.pagado)}")
+                    Text("Pendiente: ${MontoUtils.formatClp(info.pendiente)}")
+                    Text("Vencido: ${MontoUtils.formatClp(info.vencido)}")
+                    Text("En revisión: ${MontoUtils.formatClp(info.enRevision)}")
+                    if (info.precioGlobal) {
+                        Text("Precio global: revisen el importe pactado y los abonos antes de liquidar el saldo.")
+                    }
+                    info.cobros.filter { it.estado != "pagado" }.forEach { cobro ->
+                        val etiqueta = when (cobro.estado) {
+                            "vencido" -> "Vencido"
+                            "enRevision" -> "En revisión"
+                            else -> "Pendiente"
+                        }
+                        Text(listOf(etiqueta, MontoUtils.formatClp(cobro.monto), cobro.vencimiento).filter { it.isNotBlank() }.joinToString(" · "))
+                        TextButton(onClick = { onVerCobro(cobro.id) }) { Text("Ver cobro") }
+                    }
+                    if (info.contratoActivo && info.estado != "acordado") {
+                        HorizontalDivider()
+                        val puedeResponder = info.estado == "propuesto" && info.autorUid != currentUserId
+                        OutlinedTextField(
+                            value = fecha,
+                            onValueChange = { fecha = it.take(10) },
+                            label = { Text("Último día (AAAA-MM-DD)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = motivo,
+                            onValueChange = { motivo = it.take(300) },
+                            label = { Text("Motivo") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (puedeResponder) {
+                            Button(enabled = !ocupado, onClick = { ejecutar("aceptar_termino") }) { Text("Aceptar término") }
+                            TextButton(enabled = !ocupado && motivo.trim().length >= 5, onClick = { ejecutar("revisar_termino") }) {
+                                Text("Solicitar revisión")
+                            }
+                        }
+                        OutlinedButton(enabled = !ocupado && motivo.trim().length >= 5, onClick = { ejecutar("proponer_termino") }) {
+                            Text(if (puedeResponder) "Proponer otra fecha" else "Proponer término")
+                        }
+                    }
+                    Text(
+                        "Los cobros conservan sus vencimientos. Si existe una relación laboral, tramiten el término y el finiquito por la vía que corresponda.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = !ocupado, onClick = onDismiss) { Text("Cerrar") } }
+    )
+}
+
+@Composable
+private fun ResultadoCambioDia(resultado: String, onVerDetalle: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val acento = CuidaleThemeExtras.customColors.success
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = androidx.compose.ui.graphics.lerp(colors.surface, CuidaleThemeExtras.successContainer, 0.35f),
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.5.dp, acento.copy(alpha = 0.75f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = acento, modifier = Modifier.size(20.dp))
+                Text("Cambio aplicado", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            }
+            Text(resultado, style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onVerDetalle) { Text("Ver en detalle") }
+        }
     }
 }
 
@@ -1324,105 +1595,7 @@ private fun TurnoProyectadoRow(
     }
 }
 
-@Composable
-private fun ModificacionItemCard(
-    mod: ModificacionHorario,
-    currentUserId: String,
-    onAceptar: () -> Unit,
-    onRechazar: () -> Unit
-) {
-    val colors = MaterialTheme.colorScheme
-    val customColors = CuidaleThemeExtras.customColors
-    val esPendiente = mod.estado == "PENDIENTE"
-    val esDeContraparte = mod.solicitadoPorUid != currentUserId
 
-    val statusColor = when (mod.estado) {
-        "ACEPTADO" -> customColors.success
-        "RECHAZADO" -> colors.error
-        else -> customColors.warning
-    }
-    val statusBg = when (mod.estado) {
-        "ACEPTADO" -> CuidaleThemeExtras.successContainer
-        "RECHAZADO" -> colors.errorContainer
-        else -> customColors.warningContainer
-    }
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, if (esPendiente) statusColor.copy(alpha = 0.6f) else colors.outline.copy(alpha = 0.4f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = HorarioUtils.labelTipoModificacion(mod.tipo),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.primary
-                )
-                CuidaleStatusBadge(
-                    text = mod.estado.lowercase().replaceFirstChar { it.uppercase() },
-                    indicator = statusColor,
-                    container = statusBg
-                )
-            }
-
-            val rolSolicitante = if (mod.solicitadoPorRol == "representante") "Representante" else "Cuidador"
-            Text(
-                text = "Solicitado por: $rolSolicitante · Fecha ref.: ${mod.fechaAfectada}",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.onSurfaceVariant
-            )
-
-            val detalleCambio = when (TipoModificacionHorario.fromString(mod.tipo)) {
-                TipoModificacionHorario.DIA_PUNTUAL -> {
-                    if (mod.cancelaTurno) "Suspender / cancelar turno de ese día"
-                    else "Horario propuesto: ${mod.nuevoHorarioEntrada ?: "--"} a ${mod.nuevoHorarioSalida ?: "--"}"
-                }
-                TipoModificacionHorario.SEMANA_ESPECIAL -> {
-                    "Días esa semana: ${HorarioUtils.formatDiasSemana(mod.diasSemana)} · ${mod.nuevoHorarioEntrada ?: "--"} a ${mod.nuevoHorarioSalida ?: "--"}"
-                }
-                TipoModificacionHorario.NUEVO_PATRON_PERMANENTE -> {
-                    "Nuevo patrón desde ${mod.fechaAplicacionNuevoPatron ?: mod.fechaAfectada}: ${HorarioUtils.formatDiasSemana(mod.diasSemana)} · ${mod.nuevoHorarioEntrada ?: "--"} a ${mod.nuevoHorarioSalida ?: "--"}"
-                }
-            }
-            Text(detalleCambio, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = colors.surfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(Modifier.padding(10.dp)) {
-                    Text("Motivo / Justificación:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant)
-                    Text(mod.motivo, style = MaterialTheme.typography.bodySmall, color = colors.onSurface)
-                }
-            }
-
-            if (esPendiente && esDeContraparte) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    Button(onClick = onAceptar, modifier = Modifier.weight(1f)) {
-                        Text("Aceptar")
-                    }
-                    OutlinedButton(onClick = onRechazar, modifier = Modifier.weight(1f)) {
-                        Text("Rechazar")
-                    }
-                }
-            } else if (esPendiente) {
-                Text(
-                    "Esperando aprobación de la otra parte.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1434,16 +1607,32 @@ private fun ProponerModificacionDialog(
     entradaActual: String,
     salidaActual: String,
     tipoInicial: TipoModificacionHorario = TipoModificacionHorario.DIA_PUNTUAL,
+    modificacionBase: ModificacionHorario? = null,
     onDismiss: () -> Unit,
     onSubmit: (ModificacionHorario) -> Unit
 ) {
     val hoy = remember { HorarioUtils.hoyChile() }
-    var tipoMod by remember { mutableStateOf(tipoInicial) }
-    var fechaSeleccionada by remember { mutableStateOf(if (fechaInicial.isBefore(hoy)) hoy else fechaInicial) }
-    var cancelaTurno by remember { mutableStateOf(false) }
-    var diasSemana by remember { mutableStateOf(diasPatronActual) }
-    var entrada by remember { mutableStateOf(entradaActual) }
-    var salida by remember { mutableStateOf(salidaActual) }
+    var tipoMod by remember(modificacionBase) {
+        mutableStateOf(
+            modificacionBase?.let { TipoModificacionHorario.fromString(it.tipo) } ?: tipoInicial
+        )
+    }
+    var fechaSeleccionada by remember(modificacionBase, fechaInicial) {
+        mutableStateOf(
+            modificacionBase?.let { runCatching { LocalDate.parse(it.fechaAfectada) }.getOrNull() }
+                ?: (if (fechaInicial.isBefore(hoy)) hoy else fechaInicial)
+        )
+    }
+    var cancelaTurno by remember(modificacionBase) { mutableStateOf(modificacionBase?.cancelaTurno ?: false) }
+    var diasSemana by remember(modificacionBase, diasPatronActual) {
+        mutableStateOf(modificacionBase?.diasSemana?.ifEmpty { diasPatronActual } ?: diasPatronActual)
+    }
+    var entrada by remember(modificacionBase, entradaActual) {
+        mutableStateOf(modificacionBase?.nuevoHorarioEntrada ?: entradaActual)
+    }
+    var salida by remember(modificacionBase, salidaActual) {
+        mutableStateOf(modificacionBase?.nuevoHorarioSalida ?: salidaActual)
+    }
     var motivo by remember { mutableStateOf("") }
 
     var showDatePicker by remember { mutableStateOf(false) }
@@ -1517,14 +1706,14 @@ private fun ProponerModificacionDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier
+            .widthIn(max = 592.dp)
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 20.dp)
-            .heightIn(max = 640.dp),
+            .padding(horizontal = 16.dp, vertical = 20.dp),
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-        title = { Text("Proponer cambio de horario", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface) },
+        title = { Text(if (modificacionBase == null) "Proponer cambio de horario" else "Contrapropuesta de horario", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface) },
         text = {
             Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (!soloDia) Text("Tipo de modificación", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -1633,13 +1822,7 @@ private fun ProponerModificacionDialog(
                     minLines = 2,
                     maxLines = 4,
                     isError = motivo.isNotEmpty() && !motivoValido,
-                    supportingText = {
-                        Text(
-                            if (motivo.isNotEmpty() && !motivoValido) "Escribe al menos 5 caracteres explicando el motivo."
-                            else "${motivo.length}/250 caracteres · Visible para ambas partes.",
-                            textAlign = TextAlign.Start
-                        )
-                    },
+                    supportingText = { Text("Entre 5 y 250 caracteres") },
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1686,7 +1869,8 @@ private fun ProponerModificacionDialog(
                             diasSemana = if (tipoMod == TipoModificacionHorario.DIA_PUNTUAL) emptyList() else diasSemana,
                             nuevoHorarioEntrada = if (tipoMod == TipoModificacionHorario.DIA_PUNTUAL && cancelaTurno) null else entrada,
                             nuevoHorarioSalida = if (tipoMod == TipoModificacionHorario.DIA_PUNTUAL && cancelaTurno) null else salida,
-                            fechaAplicacionNuevoPatron = if (tipoMod == TipoModificacionHorario.NUEVO_PATRON_PERMANENTE) fechaSeleccionada.toString() else null
+                            fechaAplicacionNuevoPatron = if (tipoMod == TipoModificacionHorario.NUEVO_PATRON_PERMANENTE) fechaSeleccionada.toString() else null,
+                            parentId = modificacionBase?.id
                         )
                     )
                 }
@@ -1695,5 +1879,200 @@ private fun ProponerModificacionDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancelar") }
         }
+    )
+}
+
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModificacionThreadCard(
+    hilo: List<ModificacionHorario>,
+    currentUserId: String,
+    esParticipante: Boolean,
+    onAceptar: (ModificacionHorario) -> Unit,
+    onContraproponer: (ModificacionHorario) -> Unit,
+    onCancelar: (ModificacionHorario) -> Unit,
+    onCerrar: (ModificacionHorario) -> Unit
+) {
+    val ultima = hilo.last()
+    val cerrado = ultima.cerradoPorUid != null
+    val pendiente = ultima.estado == "PENDIENTE"
+    val cancelado = ultima.estado == "RECHAZADO"
+    val puedeResponder = esParticipante && pendiente && ultima.solicitadoPorUid != currentUserId
+    val puedeCerrar = esParticipante && cancelado && !cerrado &&
+        (ultima.respondidoPorUid ?: ultima.solicitadoPorUid) != currentUserId
+    val colors = MaterialTheme.colorScheme
+    val customColors = CuidaleThemeExtras.customColors
+    val (estado, indicador, fondoEstado) = when {
+        cerrado -> Triple("Hilo cerrado", colors.outline, colors.surfaceVariant)
+        pendiente -> Triple("Pendiente", customColors.warning, customColors.warningContainer)
+        cancelado -> Triple("Cancelada", colors.error, colors.errorContainer)
+        ultima.estado == "ACEPTADO" -> Triple("Aceptada", customColors.success, CuidaleThemeExtras.successContainer)
+        else -> Triple("Con contrapropuesta", colors.primary, colors.primaryContainer)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = androidx.compose.ui.graphics.lerp(colors.surface, fondoEstado, 0.3f),
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.5.dp, indicador.copy(alpha = 0.75f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.Start),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = HorarioUtils.labelTipoModificacion(ultima.tipo),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.primary,
+                    modifier = Modifier.weight(1f, fill = true).widthIn(min = 112.dp).align(Alignment.CenterVertically)
+                )
+                CuidaleStatusBadge(text = estado, indicator = indicador, container = fondoEstado)
+            }
+            DetallePropuestaHorario(ultima, currentUserId)
+
+            if (pendiente && !puedeResponder) {
+                Text(
+                    "Esperando respuesta de la otra parte.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant
+                )
+            }
+            if (puedeResponder) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Button(onClick = { onAceptar(ultima) }) { Text("Aceptar cambio") }
+                    OutlinedButton(onClick = { onContraproponer(ultima) }) { Text("Contraproponer") }
+                }
+                TextButton(onClick = { onCancelar(ultima) }) { Text("Cancelar propuesta") }
+            }
+            if (esParticipante && cancelado && !cerrado) {
+                OutlinedButton(onClick = { onContraproponer(ultima) }) {
+                    Text("Retomar con otra propuesta")
+                }
+            }
+            if (puedeCerrar) {
+                TextButton(onClick = { onCerrar(ultima) }) {
+                    Text("Cerrar hilo definitivamente", color = colors.error)
+                }
+            }
+
+            if (hilo.size > 1) {
+                HorizontalDivider(color = colors.outlineVariant)
+                Text("Historial del hilo", style = MaterialTheme.typography.titleSmall)
+                hilo.dropLast(1).forEach { propuesta ->
+                    val estadoAnterior = when (propuesta.estado) {
+                        "REEMPLAZADO" -> "Con contrapropuesta"
+                        "RECHAZADO" -> "Cancelada"
+                        "ACEPTADO" -> "Aceptada"
+                        else -> "Pendiente"
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "${HorarioUtils.labelTipoModificacion(propuesta.tipo)} · $estadoAnterior",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.onSurfaceVariant
+                        )
+                        DetallePropuestaHorario(propuesta, currentUserId)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetallePropuestaHorario(propuesta: ModificacionHorario, currentUserId: String) {
+    val colors = MaterialTheme.colorScheme
+    val autor = when {
+        propuesta.solicitadoPorUid == currentUserId -> "Tú"
+        propuesta.solicitadoPorRol == "representante" -> "Representante"
+        else -> "Cuidador"
+    }
+    val fecha = runCatching {
+        LocalDate.parse(propuesta.fechaAfectada)
+            .format(DateTimeFormatter.ofPattern("d 'de' MMMM yyyy", Locale.forLanguageTag("es-CL")))
+    }.getOrDefault(propuesta.fechaAfectada)
+    Text(
+        "$autor · $fecha",
+        style = MaterialTheme.typography.labelMedium,
+        color = colors.onSurfaceVariant
+    )
+
+    val horario = listOfNotNull(propuesta.nuevoHorarioEntrada, propuesta.nuevoHorarioSalida).joinToString(" a ")
+    val dias = propuesta.diasSemana.takeIf { it.isNotEmpty() }?.let(HorarioUtils::formatDiasSemana)
+    val detalle = if (propuesta.cancelaTurno) "Suspender el turno" else listOfNotNull(
+        dias,
+        horario.takeIf { it.isNotBlank() }
+    ).joinToString(" · ")
+    if (detalle.isNotBlank()) {
+        Text(detalle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    }
+
+    val motivos = listOfNotNull(
+        propuesta.motivo.takeIf { it.isNotBlank() }?.let { "Motivo de la propuesta" to it },
+        propuesta.motivoRespuesta?.takeIf { it.isNotBlank() }?.let { "Motivo de la respuesta" to it },
+        propuesta.motivoCierre?.takeIf { it.isNotBlank() }?.let { "Motivo del cierre" to it }
+    )
+    if (motivos.isNotEmpty()) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = colors.surfaceVariant.copy(alpha = 0.5f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                motivos.forEach { (titulo, motivo) ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(titulo, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                        Text(motivo, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MotivoCambioDialog(
+    cerrar: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var motivo by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (cerrar) "Cerrar hilo definitivamente" else "Cancelar propuesta") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(if (cerrar) "El historial seguirá visible. El cierre es definitivo."
+                    else "Ambas partes podrán retomar el hilo con una nueva propuesta.")
+                OutlinedTextField(
+                    value = motivo,
+                    onValueChange = { if (it.length <= 250) motivo = it },
+                    label = { Text("Motivo") },
+                    supportingText = { Text("Entre 5 y 250 caracteres") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(enabled = motivo.trim().length >= 5, onClick = { onConfirm(motivo.trim()) }) {
+                Text(if (cerrar) "Cerrar hilo" else "Cancelar propuesta")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Volver") } }
     )
 }

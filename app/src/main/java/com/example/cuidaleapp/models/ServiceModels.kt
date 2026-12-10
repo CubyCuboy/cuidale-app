@@ -88,7 +88,13 @@ data class ModificacionHorario(
     val nuevoHorarioSalida: String? = null,
     val fechaAplicacionNuevoPatron: String? = null,
     val createdAt: Long = 0L,
-    val respondidoPorUid: String? = null
+    val respondidoPorUid: String? = null,
+    val respondidoAt: Long? = null,
+    val motivoRespuesta: String? = null, // Explicación / motivo al responder o rechazar
+    val parentId: String? = null,
+    val cerradoPorUid: String? = null,
+    val cerradoAt: Long? = null,
+    val motivoCierre: String? = null
 )
 
 @Immutable
@@ -144,7 +150,8 @@ data class SolicitudCuidado(
     val frecuenciaPago: String = FrecuenciaPago.SEMANAL.name,
     val frecuenciaPagoPropuesta: String? = null,
     val frecuenciaPagoAceptadaRepresentante: Boolean = true,
-    val frecuenciaPagoAceptadaCuidador: Boolean = false
+    val frecuenciaPagoAceptadaCuidador: Boolean = false,
+    val fechaEfectivaTermino: String? = null
 ) {
     fun resolvedTipoDuracion(): TipoDuracion = when {
         esIndefinido -> TipoDuracion.INDEFINIDO
@@ -189,5 +196,7 @@ data class HistorialServicio(
     val cobroId: String? = null,
     val turnoId: String? = null,
     val eliminadoPorRepresentante: Boolean = false,
-    val eliminadoPorCuidador: Boolean = false
+    val eliminadoPorCuidador: Boolean = false,
+    val estadoFinal: String? = null,
+    val fechaEfectivaTermino: String? = null
 )

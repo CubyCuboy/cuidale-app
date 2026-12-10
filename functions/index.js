@@ -451,6 +451,16 @@ function buildNotificationContent(type, data) {
       body: body || "Tu postulación de cuidado fue aceptada.",
       target: "SOLICITUDES"
     },
+    modificacion_horario_propuesta: {
+      title: title || "Cambio de horario propuesto",
+      body: body || "Abre Cambios para revisar el hilo.",
+      target: "CAMBIOS_HORARIO"
+    },
+    modificacion_horario_respuesta: {
+      title: title || "Respuesta a cambio de horario",
+      body: body || "Abre Cambios para revisar el hilo.",
+      target: "CAMBIOS_HORARIO"
+    },
     servicio_finalizado: {
       title: title || "Servicio Finalizado",
       body: body || "El servicio de cuidado ha sido finalizado.",
@@ -683,6 +693,7 @@ exports.cleanupTrashScheduler = onSchedule(
 
 const {
   iniciarCobroTurno,
+  revisarTerminosContrato,
   webhookMercadoPago,
   retornoPago,
   crearRecarga,
@@ -702,6 +713,7 @@ const {
 } = require("./pagos");
 
 exports.iniciarCobroTurno = iniciarCobroTurno;
+exports.revisarTerminosContrato = revisarTerminosContrato;
 exports.webhookMercadoPago = webhookMercadoPago;
 exports.retornoPago = retornoPago;
 exports.crearRecarga = crearRecarga;

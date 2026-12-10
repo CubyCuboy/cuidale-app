@@ -27,6 +27,38 @@ beforeEach(() => {
   store.set(`billetera/${REP}`, { uid: REP, saldo: 50000, movimientos: [] });
 });
 
+test("Término: requiere contraparte y conserva cobros, historial y un turno abierto", async () => {
+  const gestionar = (uid, accion, extra = {}) =>
+    call(P.iniciarCobroTurno, uid, { solicitudId: SOL, accion, ...extra });
+  const hoy = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Santiago", year: "numeric", month: "2-digit", day: "2-digit"
+  }).format(new Date());
+  const jornada = `turnos_en_curso/${SOL}`;
+  const contrato = `solicitudes/${SOL}`;
+  const propuesta = await gestionar(CUI, "proponer_termino", { fecha: hoy, motivo: "Fin del servicio acordado" });
+  await assert.rejects(gestionar(CUI, "aceptar_termino", { propuestaId: propuesta.termino.id }), { code: "failed-precondition" });
+  await assert.rejects(gestionar("tercero", "consultar_termino"), { code: "permission-denied" });
+  await gestionar(REP, "aceptar_termino", { propuestaId: propuesta.termino.id });
+  assert.equal(store.get(contrato).estado, "cerrada");
+
+  const vencido = new Date(Date.now() - 3 * 86400000);
+  store.set(contrato, { ...store.get(contrato), fechaFin: vencido });
+  store.set(jornada, { fecha: "2000-01-01", cerradoMs: null });
+  store.set("cobros/deuda", { solicitudId: SOL, estado: "pendiente", monto: 12000, fechaVencimiento: "2000-01-01" });
+  store.set("cobros/revision", { solicitudId: SOL, estado: "en_disputa", monto: 3000 });
+  await P.revisarTerminosContrato();
+  assert.equal(store.get(contrato).estado, "cerrada");
+  store.set(jornada, { ...store.get(jornada), cerradoMs: Date.now() });
+  await P.revisarTerminosContrato();
+  await P.revisarTerminosContrato();
+  assert.equal(store.get(contrato).estado, "finalizada");
+  assert.equal(store.get(`historial_servicios/${SOL}`).estadoFinal, "finalizada");
+  const resumen = await gestionar(CUI, "consultar_termino");
+  assert.equal(resumen.vencido, 12000);
+  assert.equal(resumen.enRevision, 3000);
+  assert.equal(resumen.termino.causal, "vencimiento");
+});
+
 test("C20-51: el cuidador inicia el cobro y queda pendiente para el representante", async () => {
   const r = await call(P.iniciarCobro, CUI, { solicitudId: SOL });
   assert.equal(r.estado, "pendiente");
@@ -60,11 +92,8 @@ test("C20-55: pago exitoso transfiere el saldo, notifica y finaliza el servicio"
   assert.equal(saldo(CUI), 30000);
   assert.equal(saldo(REP) + saldo(CUI), 50000, "la suma de saldos se conserva");
   assert.equal(store.get(`cobros/${SOL}`).estado, "pagado");
-  assert.equal(store.has(`solicitudes/${SOL}`), false, "el servicio queda finalizado");
-  assert.ok(movimientos(REP).some((m) => m.tipoMovimiento === "pago" && m.monto === -30000));
-  assert.ok(movimientos(CUI).some((m) => m.tipoMovimiento === "pago" && m.monto === 30000));
-  const hist = [...store.entries()].find(([k]) => k.startsWith("historial_servicios/"))[1];
-  assert.equal(hist.montoPagado, 30000);
+  assert.equal(store.get(`solicitudes/${SOL}`).estado, "cerrada");
+  assert.equal([...store.keys()].some((k) => k.startsWith("historial_servicios/")), false);
   assert.ok(notifs("hashCui").includes("pago_realizado"));
   assert.ok(notifs("hashRep").includes("pago_realizado"));
 });
@@ -456,41 +485,56 @@ test("Retiro: si Mercado Pago rechaza el payout, se revierte el saldo al instant
   assert.ok(m.detalle.includes("verificada"), "detalle amigable para cuenta no verificada");
 });
 
-test("Cancelar contrato: el representante cancela, queda en historial y se notifica al cuidador", async () => {
-  store.set("postulaciones/p1", { solicitudId: SOL, cuidadorUid: CUI });
-  store.set(`horarios_contrato/${SOL}`, { turnos: [] });
-  store.set("cobros/c_pagado", { solicitudId: SOL, estado: "pagado", monto: 12000 });
-  const r = await call(P.iniciarCobroTurno, REP, { solicitudId: SOL, accion: "cancelar_contrato", motivo: "Cambio de ciudad" });
-  assert.equal(r.estado, "cancelado");
-  assert.equal(store.has(`solicitudes/${SOL}`), false, "la solicitud deja de estar activa");
-  assert.equal(store.has("postulaciones/p1"), false);
-  assert.equal(store.get(`horarios_contrato/${SOL}`).estado, "cancelado");
-  const hist = [...store.entries()].find(([k]) => k.startsWith("historial_servicios/"))[1];
-  assert.equal(hist.estadoFinal, "cancelado");
-  assert.equal(hist.canceladoPor, "representante");
-  assert.equal(hist.motivoCancelacion, "Cambio de ciudad");
-  assert.equal(hist.montoPagado, 12000);
-  assert.ok(notifs("hashCui").includes("servicio_finalizado"));
+test("Cambios: notifica, conserva contrapropuestas y bloquea un hilo cerrado", async () => {
+  const proponer = (uid, parentId = null) => call(P.iniciarCobroTurno, uid, {
+    solicitudId: SOL, accion: "proponer_cambio_horario",
+    propuesta: {
+      parentId, tipo: "DIA_PUNTUAL", fechaAfectada: "2099-06-15",
+      motivo: "Necesito ajustar el turno", nuevoHorarioEntrada: "10:00", nuevoHorarioSalida: "18:00"
+    }
+  });
+  const responder = (uid, modificacionId, extra = {}) => call(P.iniciarCobroTurno, uid, {
+    solicitudId: SOL, accion: "responder_cambio_dia", modificacionId,
+    acepta: false, motivoRespuesta: "No tengo disponibilidad", ...extra
+  });
+  const cambios = () => store.get(`solicitudes/${SOL}/cambios_horario/historial`).modificaciones;
+  await proponer(REP);
+  const inicial = cambios()[0];
+  const aviso = [...store.entries()].find(([ruta]) => ruta.startsWith("usuarios/hashCui/notificaciones/"))[1];
+  assert.equal(aviso.data.modificacionId, inicial.id);
+  const mensajeChat = store.get(`messages/${[REP, CUI].sort().join("_")}/${inicial.id}`);
+  assert.equal(mensajeChat.type, "propuesta_cambio_horario");
+  assert.equal(mensajeChat.senderId, REP);
+  assert.deepEqual(mensajeChat.metadata, { solicitudId: SOL, modificacionId: inicial.id });
+  assert.equal(mensajeChat.text.includes(inicial.motivo), false);
+  await assert.rejects(responder(REP, inicial.id), { code: "failed-precondition" });
+  await assert.rejects(responder("tercero", inicial.id), { code: "permission-denied" });
+  await proponer(CUI, inicial.id);
+  const contra = cambios()[1];
+  assert.equal(cambios()[0].estado, "REEMPLAZADO");
+  assert.equal(contra.parentId, inicial.id);
+  await responder(REP, contra.id);
+  await proponer(REP, contra.id);
+  const retoma = cambios()[2];
+  await responder(CUI, retoma.id);
+  await responder(REP, retoma.id, { cerrarHilo: true, motivoRespuesta: "Prefiero mantener el horario original" });
+  assert.equal(cambios()[2].cerradoPorUid, REP);
+  assert.ok(cambios()[2].cerradoAt >= cambios()[2].respondidoAt);
+  assert.equal(cambios()[2].motivoRespuesta, "No tengo disponibilidad");
+  await assert.rejects(proponer(CUI, retoma.id), { code: "failed-precondition" });
+  const resumen = store.get(`solicitudes/${SOL}`).modificaciones[2];
+  assert.equal(resumen.motivo, undefined);
+  assert.equal(resumen.motivoRespuesta, undefined);
+  assert.equal(resumen.motivoCierre, undefined);
+
+  await proponer(CUI);
+  const independiente = cambios()[3];
+  assert.equal(independiente.parentId, null);
+  await responder(REP, independiente.id, { acepta: true, motivoRespuesta: "" });
+  assert.equal(cambios()[3].estado, "ACEPTADO");
+  assert.ok(cambios()[3].respondidoAt >= independiente.createdAt);
+  assert.equal(cambios()[3].fechaAfectada, independiente.fechaAfectada);
+  assert.equal(store.has(`turnos_en_curso/${SOL}`), false);
+  await assert.rejects(proponer(CUI, independiente.id), { code: "failed-precondition" });
 });
 
-test("Cancelar contrato: el cuidador también puede cancelar y se notifica al representante", async () => {
-  await call(P.iniciarCobroTurno, CUI, { solicitudId: SOL, accion: "cancelar_contrato", motivo: "Motivos personales" });
-  const hist = [...store.entries()].find(([k]) => k.startsWith("historial_servicios/"))[1];
-  assert.equal(hist.canceladoPor, "cuidador");
-  assert.ok(notifs("hashRep").includes("servicio_finalizado"));
-});
-
-test("Cancelar contrato: exige motivo y rechaza a terceros", async () => {
-  await assert.rejects(call(P.iniciarCobroTurno, REP, { solicitudId: SOL, accion: "cancelar_contrato", motivo: "" }), (e) => e.code === "invalid-argument");
-  await assert.rejects(call(P.iniciarCobroTurno, "otro", { solicitudId: SOL, accion: "cancelar_contrato", motivo: "No me sirve" }), (e) => e.code === "failed-precondition");
-  assert.equal(store.has(`solicitudes/${SOL}`), true);
-});
-
-test("Cancelar contrato: bloquea con turno en curso o cobros sin resolver", async () => {
-  store.set(`turnos_en_curso/${SOL}`, { cuidadorUid: CUI, cerradoMs: null });
-  await assert.rejects(call(P.iniciarCobroTurno, REP, { solicitudId: SOL, accion: "cancelar_contrato", motivo: "Cambio de planes" }), /turno en curso/);
-  store.delete(`turnos_en_curso/${SOL}`);
-  store.set("cobros/c1", { solicitudId: SOL, estado: "pendiente_confirmacion_rep", monto: 9000 });
-  await assert.rejects(call(P.iniciarCobroTurno, REP, { solicitudId: SOL, accion: "cancelar_contrato", motivo: "Cambio de planes" }), /cobros de turnos sin resolver/);
-  assert.equal(store.has(`solicitudes/${SOL}`), true);
-});

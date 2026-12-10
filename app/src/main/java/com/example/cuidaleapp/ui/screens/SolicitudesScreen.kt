@@ -217,15 +217,20 @@ private fun RepresentanteRequestsLayout(
                         title = HorarioUtils.labelTipoDuracion(sol.resolvedTipoDuracion().name),
                         subtitle = sol.horarioStr,
                         imageUrl = "",
-                        status = when(sol.estado) {
-                            "abierta" -> stringResource(R.string.solicitudes_estado_pendiente)
-                            "cerrada" -> if (diaLibre) "Día libre" else stringResource(R.string.solicitudes_estado_activa)
-                            else -> sol.estado.uppercase()
+                        status = when {
+                            sol.estado == "abierta" -> stringResource(R.string.solicitudes_estado_pendiente)
+                            sol.estado == "cerrada" && sol.estadoAcuerdo.isNotBlank() && sol.estadoAcuerdo != "acordado" -> "Acuerdo pendiente"
+                            sol.estado == "cerrada" && diaLibre -> "Día libre"
+                            sol.estado == "cerrada" -> stringResource(R.string.solicitudes_estado_activa)
+                            else -> sol.estado.replaceFirstChar { it.uppercase() }
                         },
                         statusColor = when {
-                            sol.estado == "abierta" -> Color(0xFFFF9800)
-                            diaLibre -> Color(0xFF2196F3)
-                            else -> Color(0xFF4CAF50)
+                            sol.estado == "abierta" || (sol.estado == "cerrada" &&
+                                sol.estadoAcuerdo.isNotBlank() && sol.estadoAcuerdo != "acordado") -> CuidaleThemeExtras.customColors.warning
+                            sol.estado == "cerrada" && diaLibre -> MaterialTheme.colorScheme.onSurfaceVariant
+                            sol.estado == "cerrada" -> MaterialTheme.colorScheme.primary
+                            sol.estado in setOf("cancelada", "rechazada") -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     ) {
                         if (sol.estado == "cerrada" && sol.cuidadorNombre.isNotEmpty()) {
@@ -305,8 +310,16 @@ fun CuidadorRequestsContent(
                     subtitle = sol.horarioStr,
                     imageUrl = sol.fotoPaciente,
                     representanteFoto = representantesFotos[sol.representanteUid] ?: "",
-                    status = if (diaLibre) "Día libre" else stringResource(R.string.solicitudes_estado_en_curso),
-                    statusColor = CuidaleThemeExtras.customColors.success
+                    status = when {
+                        sol.estadoAcuerdo.isNotBlank() && sol.estadoAcuerdo != "acordado" -> "Acuerdo pendiente"
+                        diaLibre -> "Día libre"
+                        else -> stringResource(R.string.solicitudes_estado_en_curso)
+                    },
+                    statusColor = when {
+                        sol.estadoAcuerdo.isNotBlank() && sol.estadoAcuerdo != "acordado" -> CuidaleThemeExtras.customColors.warning
+                        diaLibre -> MaterialTheme.colorScheme.onSurfaceVariant
+                        else -> MaterialTheme.colorScheme.primary
+                    }
                 ) {
                     SolicitudHorarioResumenBadges(solicitud = sol)
                     val acuerdoOk = sol.estadoAcuerdo.isBlank() || sol.estadoAcuerdo == "acordado"
@@ -480,8 +493,13 @@ fun BaseSolicitudCard(
                 com.example.cuidaleapp.ui.components.CuidaleStatusBadge(
                     text = status,
                     indicator = statusColor,
-                    container = if (statusColor == CuidaleThemeExtras.customColors.warning)
-                        CuidaleThemeExtras.customColors.warningContainer else CuidaleThemeExtras.successContainer
+                    container = when (statusColor) {
+                        CuidaleThemeExtras.customColors.warning -> CuidaleThemeExtras.customColors.warningContainer
+                        CuidaleThemeExtras.customColors.success -> CuidaleThemeExtras.successContainer
+                        MaterialTheme.colorScheme.primary -> MaterialTheme.colorScheme.primaryContainer
+                        MaterialTheme.colorScheme.error -> MaterialTheme.colorScheme.errorContainer
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    }
                 )
             }
             content()
