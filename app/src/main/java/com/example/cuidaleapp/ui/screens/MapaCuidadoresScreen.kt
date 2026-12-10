@@ -23,7 +23,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
@@ -39,19 +38,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
+import com.example.cuidaleapp.R
 import com.example.cuidaleapp.data.ChileData
 import com.example.cuidaleapp.models.Cuidador
 import com.example.cuidaleapp.ui.components.CuidaleSearchContent
 import com.example.cuidaleapp.ui.components.HardShadowButton
 import com.example.cuidaleapp.ui.components.HardShadowPanel
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
-import com.example.cuidaleapp.R
-import com.example.cuidaleapp.utils.ErrorCodes
-import com.example.cuidaleapp.utils.ErrorMessages
 import com.example.cuidaleapp.utils.LocationUtils
-import com.example.cuidaleapp.utils.ConnectivityObserver
 import com.example.cuidaleapp.utils.SugerenciaUbicacion
-import com.example.cuidaleapp.viewmodel.FavoritosViewModel
 import com.example.cuidaleapp.viewmodel.MapaCuidadoresViewModel
 import com.example.cuidaleapp.viewmodel.MapaUiState
 import com.google.accompanist.systemuicontroller.rememberSystemUiController
@@ -81,6 +76,7 @@ import com.mapbox.maps.plugin.animation.MapAnimationOptions
 import com.mapbox.maps.plugin.animation.flyTo
 import com.mapbox.maps.plugin.compass.compass
 import com.mapbox.maps.plugin.gestures.addOnMapClickListener
+import com.mapbox.maps.plugin.scalebar.scalebar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -90,8 +86,7 @@ fun MapaCuidadoresScreen(
     onNavigateBack: () -> Unit,
     onUserClick: (String) -> Unit,
     onNavigateToFicha: () -> Unit = {},
-    viewModel: MapaCuidadoresViewModel = viewModel(),
-    favoritosViewModel: FavoritosViewModel = viewModel()
+    viewModel: MapaCuidadoresViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -104,40 +99,41 @@ fun MapaCuidadoresScreen(
     val useProfilePreferences by viewModel.useProfilePreferences.collectAsState()
     val sinComunasEnFicha by viewModel.sinComunasEnFicha.collectAsState()
 
-    val isOnline by ConnectivityObserver.isOnline.collectAsState()
-    val favoritos by favoritosViewModel.favoritos.collectAsState()
-
     val hasActiveFilters = selectedRegion.isNotEmpty() || selectedCommunes.isNotEmpty() || useProfilePreferences
-
-    val systemUiController = rememberSystemUiController()
-    SideEffect {
-        systemUiController.setStatusBarColor(
-            color = Color.Transparent,
-            darkIcons = false
-        )
-    }
 
     var textoBusqueda by remember { mutableStateOf("") }
     var sugerenciasUbicacion by remember { mutableStateOf<List<SugerenciaUbicacion>>(emptyList()) }
     var resetNorthTrigger by remember { mutableLongStateOf(0L) }
-    var modoMapaDeCalor by remember { mutableStateOf(false) }
+    var modoMapaDeCalor by remember { mutableStateOf(true) } // Por defecto modo mapa de calor
     var showFilterSheet by remember { mutableStateOf(false) }
-    var cuidadorBurbuja by remember { mutableStateOf<Cuidador?>(null) }
+    var cuidadorBurbuja by remember { mutableStateOf<Cuidador?>(null) } // Burbuja informativa sobre el punto tocado
+
+    // Configurar el color de la barra del sistema (batería, hora, notificaciones) con compatibilidad 100% universal
+    val systemUiController = rememberSystemUiController()
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val darkGreyColor = Color(0xFF212121)
+
+    SideEffect {
+        systemUiController.setStatusBarColor(
+            color = if (modoMapaDeCalor) darkGreyColor else primaryColor,
+            darkIcons = false // Iconos blancos compatibles con 100% de dispositivos
+        )
+    }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     val filterSheetState = rememberModalBottomSheetState()
     var showBottomSheet by remember { mutableStateOf(false) }
 
+    // Lista completa de comunas de Chile como respaldo local offline
     val todasLasComunas = remember {
         ChileData.regions.flatMap { it.comunas }.distinct().sorted()
     }
 
-    val subtituloSugerencia = stringResource(R.string.mapa_subtitulo_sugerencia)
-
+    // Consulta de sugerencias en vivo mediante Mapbox Places API
     LaunchedEffect(textoBusqueda) {
         val q = textoBusqueda.trim()
         if (q.length >= 2) {
-            delay(250)
+            delay(250) // Debounce 250 ms
             val sugerenciasApi = LocationUtils.buscarSugerenciasMapbox(context, q)
             if (sugerenciasApi.isNotEmpty()) {
                 sugerenciasUbicacion = sugerenciasApi
@@ -147,7 +143,7 @@ fun MapaCuidadoresScreen(
                 }.take(5).map { comuna ->
                     SugerenciaUbicacion(
                         titulo = comuna,
-                        subtitulo = subtituloSugerencia,
+                        subtitulo = "Región Metropolitana, Chile",
                         punto = viewModel.puntoGeneralRM
                     )
                 }
@@ -158,6 +154,7 @@ fun MapaCuidadoresScreen(
         }
     }
 
+    // Launcher de Permisos de Ubicación (UH1)
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
@@ -232,14 +229,14 @@ fun MapaCuidadoresScreen(
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = ErrorMessages.get(context, state.mensaje),
+                            text = state.mensaje,
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodyLarge,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(24.dp))
                         HardShadowButton(
-                            text = stringResource(R.string.action_retry),
+                            text = stringResource(R.string.login_button_retry).uppercase(),
                             onClick = { viewModel.cargarCuidadoresFirestore() },
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = Color.White
@@ -254,6 +251,7 @@ fun MapaCuidadoresScreen(
                 val centroBusqueda = state.centroBusqueda ?: viewModel.puntoGeneralRM
                 val cameraEventId = state.cameraEventId
 
+                // Mapbox HeatmapView con filtro gris uniforme de fondo y puntos de calor vibrantes
                 MapboxHeatmapView(
                     geoJsonData = geoJson,
                     centro = centroBusqueda,
@@ -279,6 +277,7 @@ fun MapaCuidadoresScreen(
                     }
                 )
 
+                // Barra Superior Flotante de Búsqueda y Sugerencias en Vivo (Blanca)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -291,6 +290,7 @@ fun MapaCuidadoresScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        // Botón Volver Blanco
                         IconButton(
                             onClick = onNavigateBack,
                             modifier = Modifier
@@ -299,11 +299,12 @@ fun MapaCuidadoresScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.mapa_volver),
+                                contentDescription = "Volver",
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
 
+                        // Input para búsqueda manual Blanco
                         OutlinedTextField(
                             value = textoBusqueda,
                             onValueChange = { textoBusqueda = it },
@@ -332,10 +333,11 @@ fun MapaCuidadoresScreen(
                                             sugerenciasUbicacion = emptyList()
                                             viewModel.limpiarTextoBusquedaSinMoverCamara()
                                         }) {
-                                            Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.mapa_limpiar))
+                                            Icon(Icons.Default.Clear, contentDescription = "Limpiar")
                                         }
                                     }
 
+                                    // Botón de Filtros Estilizado (Pill Container)
                                     Surface(
                                         onClick = { showFilterSheet = true },
                                         color = if (hasActiveFilters) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
@@ -349,7 +351,7 @@ fun MapaCuidadoresScreen(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Tune,
-                                                contentDescription = stringResource(R.string.mapa_filtros_desc),
+                                                contentDescription = "Filtros de Búsqueda",
                                                 tint = if (hasActiveFilters) Color.White else MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -371,10 +373,12 @@ fun MapaCuidadoresScreen(
                             )
                         )
 
+                        // Columna de Botones Flotantes de Acción: GPS, Norte y Modo Zonas de Calor (Ícono de Fuego)
                         Column(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            // 1. Botón de GPS rápido
                             IconButton(
                                 onClick = {
                                     sugerenciasUbicacion = emptyList()
@@ -395,12 +399,13 @@ fun MapaCuidadoresScreen(
                                 } else {
                                     Icon(
                                         imageVector = Icons.Default.MyLocation,
-                                        contentDescription = stringResource(R.string.mapa_gps_desc),
+                                        contentDescription = "GPS Rápido",
                                         tint = Color.White
                                     )
                                 }
                             }
 
+                            // 2. Botón Orientar Mapa al Norte (debajo del GPS)
                             IconButton(
                                 onClick = { resetNorthTrigger = System.currentTimeMillis() },
                                 modifier = Modifier
@@ -409,13 +414,31 @@ fun MapaCuidadoresScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Explore,
-                                    contentDescription = stringResource(R.string.mapa_orientar_norte_desc),
+                                    contentDescription = "Orientar al Norte",
                                     tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+
+                            // 3. Botón para Alternar Modo Zonas de Calor (Ícono de Fuego)
+                            IconButton(
+                                onClick = { modoMapaDeCalor = !modoMapaDeCalor },
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (modoMapaDeCalor) MaterialTheme.colorScheme.secondaryContainer
+                                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocalFireDepartment,
+                                    contentDescription = "Modo Zona de Calor",
+                                    tint = if (modoMapaDeCalor) Color(0xFFFF6D00) else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
 
+                    // Sugerencias de Calles/Lugares/Comunas en Vivo desde Mapbox Places API
                     AnimatedVisibility(
                         visible = sugerenciasUbicacion.isNotEmpty(),
                         enter = fadeIn() + expandVertically(),
@@ -477,6 +500,7 @@ fun MapaCuidadoresScreen(
                     }
                 }
 
+                // BURBUJA INFORMATIVA FLOTANTE AL TOCAR UN CUIDADOR ESPECÍFICO
                 AnimatedVisibility(
                     visible = cuidadorBurbuja != null,
                     enter = fadeIn() + scaleIn(initialScale = 0.85f),
@@ -518,7 +542,7 @@ fun MapaCuidadoresScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Close,
-                                            contentDescription = stringResource(R.string.mapa_cerrar),
+                                            contentDescription = "Cerrar",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
@@ -570,21 +594,6 @@ fun MapaCuidadoresScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
 
-                                        if (!cuidador.verificado) {
-                                            Surface(
-                                                color = Color(0xFFFFF3E0),
-                                                shape = RoundedCornerShape(50)
-                                            ) {
-                                                Text(
-                                                    stringResource(R.string.caregiver_profile_sin_verificacion),
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = Color(0xFFE65100),
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                        }
-
                                         Spacer(modifier = Modifier.height(2.dp))
 
                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -620,6 +629,7 @@ fun MapaCuidadoresScreen(
                     }
                 }
 
+                // Botón flotante para desplegar el BottomSheet con la lista de cuidadores
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -638,6 +648,7 @@ fun MapaCuidadoresScreen(
                     )
                 }
 
+                // ModalBottomSheet con los Filtros de Búsqueda Embebidos
                 if (showFilterSheet) {
                     ModalBottomSheet(
                         onDismissRequest = { showFilterSheet = false },
@@ -645,6 +656,7 @@ fun MapaCuidadoresScreen(
                         containerColor = CuidaleThemeExtras.customColors.panelBackground
                     ) {
                         Column {
+                            // Aviso si el usuario activó la preferencia pero no tiene comunas guardadas en la ficha
                             if (sinComunasEnFicha) {
                                 Surface(
                                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.95f),
@@ -709,6 +721,7 @@ fun MapaCuidadoresScreen(
                     }
                 }
 
+                // BottomSheet desplegable con la lista de Cuidadores Filtrados
                 if (showBottomSheet) {
                     ModalBottomSheet(
                         onDismissRequest = { showBottomSheet = false },
@@ -795,12 +808,14 @@ fun MapboxHeatmapView(
 
     LaunchedEffect(mapView) {
         mapView.compass.enabled = false
+        mapView.scalebar.enabled = false
 
         mapView.mapboxMap.loadStyle(Style.MAPBOX_STREETS) { style ->
             val sourceId = "cuidadores-geojson-source"
             val userSourceId = "user-location-geojson-source"
             val worldSourceId = "world-grey-mask-source"
 
+            // 1. Fuente y Capa de Máscara Gris Global sobre Todo el Mapa (Carreteras, Verdes, Aguas)
             val worldRing = listOf(
                 Point.fromLngLat(-180.0, -85.0),
                 Point.fromLngLat(180.0, -85.0),
@@ -820,12 +835,13 @@ fun MapboxHeatmapView(
 
             if (style.getLayer("world-grey-mask-layer") == null) {
                 val greyMaskLayer = fillLayer("world-grey-mask-layer", worldSourceId) {
-                    fillColor("#424242")
-                    fillOpacity(0.82)
+                    fillColor("#424242") // Gris neutro uniforme que cubre carreteras, áreas verdes y mares
+                    fillOpacity(0.82) // 82% de opacidad para que todo el mapa sea un lienzo gris
                 }
                 style.addLayer(greyMaskLayer)
             }
 
+            // 2. Fuente GeoJSON de Cuidadores
             if (style.getSource(sourceId) == null) {
                 val source = geoJsonSource(sourceId) {
                     geoJsonData?.let { featureCollection(it) }
@@ -836,6 +852,7 @@ fun MapboxHeatmapView(
                 style.addSource(source)
             }
 
+            // 3. Capa de Puntos de Calor Térmicos Vibrantes (Cyan -> Amarillo -> Naranja -> Rojo Fuego)
             if (style.getLayer("cuidadores-heat-points-layer") == null) {
                 val heatPoints = heatmapLayer("cuidadores-heat-points-layer", sourceId) {
                     heatmapWeight(1.0)
@@ -845,23 +862,23 @@ fun MapboxHeatmapView(
                             heatmapDensity()
                             stop {
                                 literal(0.0)
-                                color(Color(0x00000000).toArgb())
+                                color(Color(0x00000000).toArgb()) // Transparente afuera
                             }
                             stop {
                                 literal(0.15)
-                                color(Color(0xDD00E5FF).toArgb())
+                                color(Color(0xDD00E5FF).toArgb()) // Cyan brillante de alto impacto
                             }
                             stop {
                                 literal(0.45)
-                                color(Color(0xE6FFEB3B).toArgb())
+                                color(Color(0xE6FFEB3B).toArgb()) // Amarillo brillante
                             }
                             stop {
                                 literal(0.75)
-                                color(Color(0xF1FF6D00).toArgb())
+                                color(Color(0xF1FF6D00).toArgb()) // Naranja fuego
                             }
                             stop {
                                 literal(1.00)
-                                color(Color(0xFFD50000).toArgb())
+                                color(Color(0xFFD50000).toArgb()) // Rojo intenso
                             }
                         }
                     )
@@ -888,6 +905,7 @@ fun MapboxHeatmapView(
                 style.addLayer(heatPoints)
             }
 
+            // 4. Capa Puntos Individuales Sólidos de Cuidadores (para Modo Normal)
             if (style.getLayer("unclustered-caregivers-layer") == null) {
                 val unclusteredPoints = circleLayer("unclustered-caregivers-layer", sourceId) {
                     filter(Expression.not(Expression.has("point_count")))
@@ -899,6 +917,7 @@ fun MapboxHeatmapView(
                 style.addLayer(unclusteredPoints)
             }
 
+            // 5. Capa Círculos Agrupados (Clusters para Modo Normal)
             if (style.getLayer("cluster-circles-layer") == null) {
                 val clusterCircles = circleLayer("cluster-circles-layer", sourceId) {
                     filter(Expression.has("point_count"))
@@ -944,6 +963,7 @@ fun MapboxHeatmapView(
                 style.addLayer(clusterCircles)
             }
 
+            // 6. Capa Conteo Numérico de Agrupaciones
             if (style.getLayer("cluster-count-layer") == null) {
                 val clusterCountText = symbolLayer("cluster-count-layer", sourceId) {
                     filter(Expression.has("point_count"))
@@ -956,6 +976,7 @@ fun MapboxHeatmapView(
                 style.addLayer(clusterCountText)
             }
 
+            // 7. Indicación de Posición Actual del Usuario / Centro de Búsqueda
             val userPointFeature = Feature.fromGeometry(centro)
             val userFeatureCollection = FeatureCollection.fromFeatures(listOf(userPointFeature))
 
@@ -992,20 +1013,24 @@ fun MapboxHeatmapView(
         }
     }
 
+    // Alternar Visibilidad entre Modo Zona de Calor (Filtro Gris + Puntos de Calor) y Modo Estándar
     LaunchedEffect(modoMapaDeCalor) {
         mapView.mapboxMap.getStyle { style ->
             val heatVis = if (modoMapaDeCalor) Visibility.VISIBLE else Visibility.NONE
             val normalVis = if (!modoMapaDeCalor) Visibility.VISIBLE else Visibility.NONE
 
+            // Máscara gris global y puntos de calor
             style.getLayer("world-grey-mask-layer")?.visibility(heatVis)
             style.getLayer("cuidadores-heat-points-layer")?.visibility(heatVis)
 
+            // Puntos sólidos y clusters estándar
             style.getLayer("unclustered-caregivers-layer")?.visibility(normalVis)
             style.getLayer("cluster-circles-layer")?.visibility(normalVis)
             style.getLayer("cluster-count-layer")?.visibility(normalVis)
         }
     }
 
+    // Actualizar reactivamente la fuente GeoJSON de cuidadores
     LaunchedEffect(geoJsonData) {
         if (geoJsonData != null) {
             mapView.mapboxMap.getStyle { style ->
@@ -1015,6 +1040,7 @@ fun MapboxHeatmapView(
         }
     }
 
+    // Actualizar reactivamente el punto indicador de la posición del usuario
     LaunchedEffect(centro) {
         mapView.mapboxMap.getStyle { style ->
             val userSource = style.getSource("user-location-geojson-source") as? GeoJsonSource
@@ -1023,6 +1049,7 @@ fun MapboxHeatmapView(
         }
     }
 
+    // Centrado suave de la cámara sólo cuando cameraEventId se modifica
     LaunchedEffect(centro, cameraEventId) {
         mapView.mapboxMap.flyTo(
             CameraOptions.Builder()
@@ -1035,6 +1062,7 @@ fun MapboxHeatmapView(
         )
     }
 
+    // Reset Orientación al Norte
     LaunchedEffect(resetNorthTrigger) {
         if (resetNorthTrigger > 0L) {
             mapView.mapboxMap.flyTo(
@@ -1057,7 +1085,6 @@ fun MapboxHeatmapView(
 
 /**
  * Tarjeta individual de Cuidador para el ModalBottomSheet.
- * Diseño vertical expandable: foto arriba, datos, acciones y área expandible.
  */
 @Composable
 fun CuidadorCardItem(
@@ -1124,6 +1151,7 @@ fun CuidadorCardItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+
                 Text(
                     text = cuidador.especialidad,
                     style = MaterialTheme.typography.bodySmall,
@@ -1131,7 +1159,9 @@ fun CuidadorCardItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+
                 Spacer(modifier = Modifier.height(4.dp))
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Default.LocationOn,
@@ -1145,9 +1175,10 @@ fun CuidadorCardItem(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
                     if (distanciaTexto.isNotEmpty()) {
                         Text(
-                            text = stringResource(R.string.mapa_separador_distancia, distanciaTexto),
+                            text = " • $distanciaTexto",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.primary
                         )
