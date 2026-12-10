@@ -58,6 +58,13 @@ object FirebaseFunctionsApi {
         )).await()
     }
 
+    /** Cancela un contrato activo (cualquiera de las dos partes). El backend valida turnos y cobros pendientes. */
+    suspend fun cancelarContrato(solicitudId: String, motivo: String) {
+        functions.getHttpsCallable("iniciarCobroTurno").call(mapOf(
+            "solicitudId" to solicitudId, "accion" to "cancelar_contrato", "motivo" to motivo
+        )).await()
+    }
+
     suspend fun cotizarPeriodo(cobroId: String): Pair<Long, Int> {
         val resultado = functions.getHttpsCallable("pagarCobro")
             .call(mapOf("cobroId" to cobroId, "accion" to "cotizar_periodo")).await()

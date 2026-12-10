@@ -207,8 +207,15 @@ object HorarioUtils {
         return Math.round(horas * 10.0) / 10.0
     }
 
-    fun esHorarioTurnoValido(entrada: String, salida: String): Boolean =
-        calcularHorasTurno(entrada, salida) >= 1.0
+    /**
+     * Un turno nuevo es válido si la salida es posterior a la entrada el mismo día
+     * y dura al menos 1 hora (ej: 12:00 a 11:59 no es válido).
+     */
+    fun esHorarioTurnoValido(entrada: String, salida: String): Boolean {
+        val minIn = parseMinutos(entrada) ?: return false
+        val minOut = parseMinutos(salida) ?: return false
+        return minOut - minIn >= 60
+    }
 
     fun formatearHorarioStr(entrada: String, salida: String): String =
         "De $entrada a $salida"

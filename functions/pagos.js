@@ -1205,6 +1205,97 @@ async function finalizarServicio(c) {
   }
 }
 
+// Cobros que aún no terminan su ciclo: impiden cancelar el contrato hasta resolverlos.
+const COBRO_SIN_CERRAR = [
+  "pendiente", "requiere_confirmacion", "pendiente_confirmacion_rep",
+  "pendiente_confirmacion_cui", "acordado", "en_disputa"
+];
+
+// Cancela un contrato activo a petición de cualquiera de las dos partes.
+// Deja registro en historial_servicios, elimina la solicitud y sus postulaciones,
+// marca el horario como cancelado y notifica a la contraparte.
+async function cancelarContrato(uid, solicitudId, datos) {
+  const motivo = String(datos.motivo || "").trim().slice(0, 300);
+  if (motivo.length < 5) {
+    throw new HttpsError("invalid-argument", "Escribe el motivo de la cancelación (al menos 5 caracteres).");
+  }
+  const solRef = db().collection("solicitudes").doc(solicitudId);
+  const horarioRef = db().collection("horarios_contrato").doc(solicitudId);
+  const jornadaRef = db().collection("turnos_en_curso").doc(solicitudId);
+
+  const previo = (await solRef.get()).data();
+  const [cuiFicha, pacFicha] = previo ? await Promise.all([
+    db().collection("fichas").doc(String(previo.cuidadorUid || "-")).get(),
+    db().collection("fichas").doc(String(previo.pacienteFichaId || "-")).get()
+  ]) : [null, null];
+
+  const resultado = await db().runTransaction(async (tx) => {
+    const solSnap = await tx.get(solRef);
+    const sol = solSnap.data();
+    if (!solSnap.exists || sol.estado !== "cerrada" || ![sol.representanteUid, sol.cuidadorUid].includes(uid)) {
+      throw new HttpsError("failed-precondition", "No existe un contrato activo que te vincule a este servicio.");
+    }
+    const jornada = (await tx.get(jornadaRef)).data();
+    if (jornada && !jornada.cerradoMs) {
+      throw new HttpsError("failed-precondition", "Hay un turno en curso. Debe finalizarse antes de cancelar el contrato.");
+    }
+    const cobros = await tx.get(db().collection("cobros").where("solicitudId", "==", solicitudId));
+    if (cobros.docs.some((d) => COBRO_SIN_CERRAR.includes(d.get("estado")))) {
+      throw new HttpsError("failed-precondition", "Hay cobros de turnos sin resolver. Págalos o resuélvelos antes de cancelar el contrato.");
+    }
+    const posts = await tx.get(db().collection("postulaciones").where("solicitudId", "==", solicitudId));
+    const horario = await tx.get(horarioRef);
+
+    const esRepresentante = uid === sol.representanteUid;
+    const montoPagado = cobros.docs
+      .filter((d) => d.get("estado") === "pagado")
+      .reduce((s, d) => s + Number(d.get("monto") || 0), 0);
+    const histRef = db().collection("historial_servicios").doc();
+    tx.set(histRef, {
+      id: histRef.id,
+      solicitudId,
+      representanteUid: sol.representanteUid || "",
+      representanteNombre: sol.representanteNombre || "",
+      representanteTelefono: sol.representanteTelefono || "",
+      pacienteNombre: sol.nombrePaciente || "",
+      pacienteEdad: pacFicha && pacFicha.exists && pacFicha.get("edad") != null ? String(pacFicha.get("edad")) : "",
+      cuidadorUid: sol.cuidadorUid || "",
+      cuidadorNombre: sol.cuidadorNombre || "",
+      cuidadorEspecialidad: (cuiFicha && cuiFicha.exists && cuiFicha.get("especializacion")) || "No especificada",
+      fechaInicio: sol.fechaInicio || null,
+      fechaTermino: admin.firestore.Timestamp.now(),
+      aceptadoAt: sol.aceptadoAt || null,
+      montoPagado,
+      cobroId: "",
+      calificacion: null,
+      observacionCalificacion: "",
+      eliminadoPorRepresentante: false,
+      eliminadoPorCuidador: false,
+      estadoFinal: "cancelado",
+      canceladoPor: esRepresentante ? "representante" : "cuidador",
+      canceladoPorUid: uid,
+      motivoCancelacion: motivo
+    });
+    if (horario.exists) {
+      tx.set(horarioRef, { estado: "cancelado", canceladoPorUid: uid, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    }
+    posts.docs.forEach((d) => tx.delete(d.ref));
+    tx.delete(solRef);
+    return {
+      receptor: esRepresentante ? sol.cuidadorUid : sol.representanteUid,
+      quien: esRepresentante ? (sol.representanteNombre || "El representante") : (sol.cuidadorNombre || "El cuidador"),
+      paciente: sol.nombrePaciente || "el paciente"
+    };
+  });
+
+  await notificar(resultado.receptor, "servicio_finalizado", uid, {
+    titulo: "Contrato cancelado",
+    texto: `${resultado.quien} canceló el contrato de cuidado de ${resultado.paciente}. Motivo: ${motivo}`,
+    solicitudId
+  });
+  return { estado: "cancelado" };
+}
+
 exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
   const uid = requireAuth(req);
   const d = req.data || {};
@@ -1213,6 +1304,7 @@ exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
   if (d.accion) {
     if (d.accion === "detalle_dia") return detalleDiaTurno(uid, solicitudId, d.fecha);
     if (d.accion === "responder_cambio_dia") return responderCambioDia(uid, solicitudId, d);
+    if (d.accion === "cancelar_contrato") return cancelarContrato(uid, solicitudId, d);
     if (["proponer_horario", "responder_horario"].includes(d.accion)) return gestionarHorario(uid, solicitudId, d);
     if (!["consultar", "iniciar", "cerrar"].includes(d.accion)) {
       throw new HttpsError("invalid-argument", "Acción de turno inválida.");

@@ -62,6 +62,14 @@ class HorarioUtilsTest {
     }
 
     @Test
+    fun `esHorarioTurnoValido rechaza salida igual o anterior a la entrada`() {
+        assertFalse(HorarioUtils.esHorarioTurnoValido("12:00", "11:59"))
+        assertFalse(HorarioUtils.esHorarioTurnoValido("12:00", "12:00"))
+        assertFalse(HorarioUtils.esHorarioTurnoValido("20:00", "08:00"))
+        assertTrue(HorarioUtils.esHorarioTurnoValido("12:00", "20:00"))
+    }
+
+    @Test
     fun `validarPatronMax6Dias respeta regla de descanso obligatorio`() {
         assertFalse(HorarioUtils.validarPatronMax6Dias(emptyList()))
         assertTrue(HorarioUtils.validarPatronMax6Dias(listOf(1, 2, 3, 4, 5, 6)))

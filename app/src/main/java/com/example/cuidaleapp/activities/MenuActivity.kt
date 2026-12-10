@@ -73,7 +73,8 @@ sealed class MenuNavigation {
     data class Horarios(
         val solicitud: SolicitudCuidado,
         val returnTo: MenuNavigation = ActiveTasks(solicitud),
-        val fechaInicial: java.time.LocalDate? = null
+        val fechaInicial: java.time.LocalDate? = null,
+        val abrirPropuesta: Boolean = false
     ) : MenuNavigation()
 }
 
@@ -814,7 +815,17 @@ class MenuActivity : ComponentActivity() {
                                                                 viewModel = solicitudViewModel,
                                                                 userData = userData,
                                                                 onCreateRequest = { currentScreen = CreateRequest(null) },
-                                                                onEditRequest = { id -> currentScreen = CreateRequest(id) },
+                                                                onEditRequest = { id ->
+                                                                    // Una solicitud activa (con cuidador) no se edita directo:
+                                                                    // el cambio de horario se propone y la otra parte lo acepta.
+                                                                    val activa = solicitudViewModel.misSolicitudes.value
+                                                                        .find { it.id == id && it.estado == "cerrada" }
+                                                                    currentScreen = if (activa != null) {
+                                                                        Horarios(activa, returnTo = Requests, abrirPropuesta = true)
+                                                                    } else {
+                                                                        CreateRequest(id)
+                                                                    }
+                                                                },
                                                                 onViewPatientDetails = { uid ->
                                                                     val solAceptada = solicitudesAceptadas.find { it.pacienteFichaId == uid }
                                                                     if (solAceptada != null) currentScreen = ReviewRequest(solAceptada, returnTo = Requests)
@@ -831,7 +842,8 @@ class MenuActivity : ComponentActivity() {
                                                                 onViewCaregiverProfile = { uid -> currentScreen = OtherFicha(uid, returnTo = Requests) },
                                                                 onViewTasks = { sol -> currentScreen = ActiveTasks(sol) },
                                                                 onNavigateToHistory = { currentScreen = History },
-                                                                onNavigateToHorarios = { sol -> currentScreen = Horarios(sol) }
+                                                                onNavigateToHorarios = { sol -> currentScreen = Horarios(sol) },
+                                                                onViewActiveService = { sol -> currentScreen = ReviewRequest(sol, returnTo = Requests) }
                                                             )
                                                         }
                                                         is CreateRequest -> {
@@ -972,7 +984,8 @@ class MenuActivity : ComponentActivity() {
                                                                     currentScreen = Chat(chatId, otherUid, returnTo = cs, initialMessage = initialMsg)
                                                                 },
                                                                 solicitudViewModel = solicitudViewModel,
-                                                                fechaInicial = cs.fechaInicial
+                                                                fechaInicial = cs.fechaInicial,
+                                                                abrirPropuesta = cs.abrirPropuesta
                                                             )
                                                         }
                                                         is ServiceReport -> {

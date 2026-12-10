@@ -63,7 +63,8 @@ fun HorariosScreen(
     onNavigateBack: () -> Unit,
     onNavigateToChat: (chatId: String, otherUid: String, initialMessage: String?) -> Unit,
     solicitudViewModel: SolicitudViewModel = viewModel(),
-    fechaInicial: LocalDate? = null
+    fechaInicial: LocalDate? = null,
+    abrirPropuesta: Boolean = false
 ) {
     val solicitudViva by remember(solicitud.id) {
         solicitudViewModel.observarSolicitud(solicitud.id)
@@ -80,7 +81,7 @@ fun HorariosScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val customColors = CuidaleThemeExtras.customColors
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: Agenda, 1: Cambios, 2: Resumen
+    var selectedTab by remember { mutableIntStateOf(if (abrirPropuesta) 1 else 0) } // 0: Agenda, 1: Cambios, 2: Resumen
     var referencia by remember(sol.id, fechaInicial) { mutableStateOf(fechaInicial ?: hoy) }
     var semanal by remember { mutableStateOf(false) }
     var ocupado by remember { mutableStateOf(false) }
@@ -93,6 +94,17 @@ fun HorariosScreen(
     var modFechaInicial by remember { mutableStateOf(hoy) }
     var proponerSoloDia by remember { mutableStateOf(false) }
     var showProponerFrecuenciaDialog by remember { mutableStateOf(false) }
+    var proponerPatron by remember { mutableStateOf(false) }
+
+    // Al llegar desde "Editar horario" de una solicitud activa, se abre directo la propuesta de cambio.
+    LaunchedEffect(sol.id, abrirPropuesta) {
+        if (abrirPropuesta && sol.estado == "cerrada") {
+            modFechaInicial = hoy
+            proponerSoloDia = false
+            proponerPatron = true
+            showProponerModDialog = true
+        }
+    }
 
     val tipoDur = sol.resolvedTipoDuracion()
     val (defEntrada, defSalida) = remember(sol.horarioStr, sol.patronSemanal) {
@@ -1146,9 +1158,15 @@ fun HorariosScreen(
             diasPatronActual = sol.patronSemanal?.diasSemana.orEmpty().ifEmpty { listOf(1, 2, 3, 4, 5) },
             entradaActual = defEntrada,
             salidaActual = defSalida,
-            onDismiss = { showProponerModDialog = false },
+            tipoInicial = if (proponerPatron && tipoDur != TipoDuracion.TEMPORAL_CORTO) {
+                TipoModificacionHorario.NUEVO_PATRON_PERMANENTE
+            } else {
+                TipoModificacionHorario.DIA_PUNTUAL
+            },
+            onDismiss = { showProponerModDialog = false; proponerPatron = false },
             onSubmit = { mod ->
                 showProponerModDialog = false
+                proponerPatron = false
                 solicitudViewModel.proponerModificacionHorario(
                     solicitud = sol,
                     modificacion = mod,
@@ -1415,11 +1433,12 @@ private fun ProponerModificacionDialog(
     diasPatronActual: List<Int>,
     entradaActual: String,
     salidaActual: String,
+    tipoInicial: TipoModificacionHorario = TipoModificacionHorario.DIA_PUNTUAL,
     onDismiss: () -> Unit,
     onSubmit: (ModificacionHorario) -> Unit
 ) {
     val hoy = remember { HorarioUtils.hoyChile() }
-    var tipoMod by remember { mutableStateOf(TipoModificacionHorario.DIA_PUNTUAL) }
+    var tipoMod by remember { mutableStateOf(tipoInicial) }
     var fechaSeleccionada by remember { mutableStateOf(if (fechaInicial.isBefore(hoy)) hoy else fechaInicial) }
     var cancelaTurno by remember { mutableStateOf(false) }
     var diasSemana by remember { mutableStateOf(diasPatronActual) }
@@ -1597,6 +1616,13 @@ private fun ProponerModificacionDialog(
                             }
                         }
                     }
+                }
+                if (!horasValidas) {
+                    Text(
+                        text = "La hora de salida debe ser posterior a la de entrada (turno de al menos 1 hora dentro del mismo día).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
 
                 OutlinedTextField(

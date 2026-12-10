@@ -183,6 +183,18 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun cancelarContrato(solicitudId: String, motivo: String, onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            try {
+                com.example.cuidaleapp.utils.FirebaseFunctionsApi.cancelarContrato(solicitudId, motivo.trim())
+                onResult(null)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                onResult(e.message ?: "No se pudo cancelar el contrato. Intenta nuevamente.")
+            }
+        }
+    }
+
     fun eliminarPostulacionPorId(postulacionId: String) {
         viewModelScope.launch {
             try {

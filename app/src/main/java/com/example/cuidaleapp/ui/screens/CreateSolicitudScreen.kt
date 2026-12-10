@@ -137,6 +137,13 @@ fun CreateSolicitudScreen(
             try {
                 val doc = FirebaseFirestore.getInstance().collection("solicitudes").document(requestId).get().await()
                 val sol = doc.toObject(SolicitudCuidado::class.java)
+                if (sol != null && sol.estado == "cerrada") {
+                    // Contrato activo: el horario no se edita aquí, se propone a la otra parte
+                    // desde "Horarios y turnos".
+                    android.widget.Toast.makeText(context, "Esta solicitud ya tiene cuidador: el horario se cambia desde Horarios y turnos.", android.widget.Toast.LENGTH_LONG).show()
+                    onNavigateBack()
+                    return@LaunchedEffect
+                }
                 if (sol != null) {
                     tipoDuracion = sol.resolvedTipoDuracion()
                     val (hIn, hOut) = HorarioUtils.extraerHorasDeHorarioStr(sol.horarioStr)
@@ -256,6 +263,7 @@ fun CreateSolicitudScreen(
 
     val hoursStr = remember(startHourStr, endHourStr) { HorarioUtils.formatearHorarioStr(startHourStr, endHourStr) }
     val horasPorTurno = remember(startHourStr, endHourStr) { HorarioUtils.calcularHorasTurno(startHourStr, endHourStr) }
+    val horarioTurnoValido = remember(startHourStr, endHourStr) { HorarioUtils.esHorarioTurnoValido(startHourStr, endHourStr) }
     val selectedPeriods = remember(startHourStr, endHourStr) { HorarioUtils.detectarPeriodos(startHourStr, endHourStr) }
     val patronActual = remember(diasSemanaPatron, startHourStr, endHourStr) {
         PatronSemanal(diasSemana = diasSemanaPatron.distinct().sorted(), horaEntrada = startHourStr, horaSalida = endHourStr)
@@ -634,7 +642,7 @@ fun CreateSolicitudScreen(
                                             text = "$hoursStr · ${MontoUtils.formatHoras(horasPorTurno)} h/turno",
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (horasPorTurno >= 1.0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                            color = if (horarioTurnoValido) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             selectedPeriods.forEach { periodo ->
@@ -652,9 +660,9 @@ fun CreateSolicitudScreen(
                                             }
                                         }
                                     }
-                                    if (horasPorTurno < 1.0) {
+                                    if (!horarioTurnoValido) {
                                         Text(
-                                            text = "Cada turno debe durar al menos 1 hora.",
+                                            text = "La hora de salida debe ser posterior a la de entrada (turno de al menos 1 hora dentro del mismo día).",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.error,
                                             modifier = Modifier.padding(top = 4.dp)
@@ -775,7 +783,7 @@ fun CreateSolicitudScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            "Elige plantillas rápidas o marca los días de la semana. Los turnos se proyectarán automáticamente.",
+                                            "Tú eliges los días de trabajo según lo que necesites: puedes usar una plantilla o marcar cualquier combinación de lunes a domingo, con un máximo de 6 días por semana (1 día de descanso obligatorio). Los turnos se proyectan automáticamente.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -909,12 +917,12 @@ fun CreateSolicitudScreen(
                                 } else {
                                     HorarioUtils.validarPatronMax6Dias(diasSemanaPatron)
                                 }
-                                val step2Valid = agendaValida && horasPorTurno >= 1.0
+                                val step2Valid = agendaValida && horarioTurnoValido
 
                                 if (!step2Valid) {
                                     Text(
                                         text = when {
-                                            horasPorTurno < 1.0 -> "Define un horario de turno de al menos 1 hora."
+                                            !horarioTurnoValido -> "Revisa el horario: la salida debe ser posterior a la entrada."
                                             tipoDuracion == TipoDuracion.TEMPORAL_CORTO -> "Selecciona al menos 1 día de trabajo en el calendario."
                                             else -> "Selecciona al menos 1 día de la semana en el patrón."
                                         },

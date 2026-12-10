@@ -230,14 +230,15 @@ fun DiaSemanaSelector(
                 }
             }
         }
+        val cantidad = diasSeleccionados.distinct().size
         Text(
-            text = if (diasSeleccionados.isEmpty()) {
-                "Selecciona al menos 1 día laboral (máx. 6 días por semana; 1 día de descanso obligatorio)."
-            } else {
-                "${diasSeleccionados.distinct().size} día(s)/semana: ${HorarioUtils.formatDiasSemana(diasSeleccionados)}"
+            text = when {
+                cantidad == 0 -> "Selecciona al menos 1 día de trabajo (máximo 6 por semana; 1 día de descanso obligatorio)."
+                cantidad >= 6 -> "6 de 6 días: ${HorarioUtils.formatDiasSemana(diasSeleccionados)}. Llegaste al máximo; el día restante queda como descanso."
+                else -> "$cantidad de 6 días: ${HorarioUtils.formatDiasSemana(diasSeleccionados)}"
             },
             style = MaterialTheme.typography.labelSmall,
-            color = if (diasSeleccionados.isEmpty()) colors.error else colors.primary
+            color = if (cantidad == 0) colors.error else colors.primary
         )
     }
 }

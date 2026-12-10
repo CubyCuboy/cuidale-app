@@ -54,7 +54,8 @@ fun SolicitudesScreen(
     onViewCaregiverProfile: (String) -> Unit,
     onViewTasks: (SolicitudCuidado) -> Unit,
     onNavigateToHistory: () -> Unit,
-    onNavigateToHorarios: (SolicitudCuidado) -> Unit
+    onNavigateToHorarios: (SolicitudCuidado) -> Unit,
+    onViewActiveService: (SolicitudCuidado) -> Unit = {}
 ) {
     val isOnline by ConnectivityObserver.isOnline.collectAsState()
     val misSolicitudes by viewModel.misSolicitudes.collectAsState()
@@ -127,7 +128,8 @@ fun SolicitudesScreen(
                         onViewCaregiverProfile = onViewCaregiverProfile,
                         onViewPatientDetails = onViewPatientDetails,
                         onViewTasks = onViewTasks,
-                        onNavigateToHorarios = onNavigateToHorarios
+                        onNavigateToHorarios = onNavigateToHorarios,
+                        onViewActiveService = onViewActiveService
                     )
                 } else {
                     CuidadorRequestsContent(
@@ -197,7 +199,8 @@ private fun RepresentanteRequestsLayout(
     onViewCaregiverProfile: (String) -> Unit,
     onViewPatientDetails: (String) -> Unit,
     onViewTasks: (SolicitudCuidado) -> Unit,
-    onNavigateToHorarios: (SolicitudCuidado) -> Unit
+    onNavigateToHorarios: (SolicitudCuidado) -> Unit,
+    onViewActiveService: (SolicitudCuidado) -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (onCreateRequest != null) CreateRequestButton(isOnline, onCreateRequest)
@@ -240,10 +243,10 @@ private fun RepresentanteRequestsLayout(
                                 val acuerdoOk = sol.estadoAcuerdo.isBlank() || sol.estadoAcuerdo == "acordado"
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     CompactRequestAction(text = stringResource(R.string.solicitudes_tareas), modifier = Modifier.weight(1f), icon = Icons.AutoMirrored.Filled.Assignment, primary = true, enabled = isOnline && acuerdoOk && !diaLibre) { onViewTasks(sol) }
-                                    CompactRequestAction(text = stringResource(R.string.solicitudes_detalles), modifier = Modifier.weight(1f), icon = Icons.Default.Info, containerColor = CuidaleThemeExtras.buttonDetallesContainer, contentColor = CuidaleThemeExtras.buttonDetallesContent) { onViewPatientDetails(sol.pacienteFichaId) }
+                                    CompactRequestAction(text = stringResource(R.string.solicitudes_detalles), modifier = Modifier.weight(1f), icon = Icons.Default.Info, containerColor = CuidaleThemeExtras.buttonDetallesContainer, contentColor = CuidaleThemeExtras.buttonDetallesContent) { onViewActiveService(sol) }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    CompactRequestAction(text = stringResource(R.string.solicitudes_editar), modifier = Modifier.weight(1f), icon = Icons.Default.Edit, enabled = isOnline, containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant) { onEdit(sol.id) }
+                                    CompactRequestAction(text = stringResource(R.string.solicitudes_editar_horario), modifier = Modifier.weight(1f), icon = Icons.Default.Edit, enabled = isOnline, containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant) { onEdit(sol.id) }
                                     CompactRequestAction(text = "Horarios y turnos", modifier = Modifier.weight(1f), icon = Icons.Default.Schedule, containerColor = CuidaleThemeExtras.buttonHorariosContainer, contentColor = CuidaleThemeExtras.buttonHorariosContent) {
                                         onNavigateToHorarios(sol)
                                     }

@@ -455,3 +455,42 @@ test("Retiro: si Mercado Pago rechaza el payout, se revierte el saldo al instant
   assert.equal(m.estado, "rechazada");
   assert.ok(m.detalle.includes("verificada"), "detalle amigable para cuenta no verificada");
 });
+
+test("Cancelar contrato: el representante cancela, queda en historial y se notifica al cuidador", async () => {
+  store.set("postulaciones/p1", { solicitudId: SOL, cuidadorUid: CUI });
+  store.set(`horarios_contrato/${SOL}`, { turnos: [] });
+  store.set("cobros/c_pagado", { solicitudId: SOL, estado: "pagado", monto: 12000 });
+  const r = await call(P.iniciarCobroTurno, REP, { solicitudId: SOL, accion: "cancelar_contrato", motivo: "Cambio de ciudad" });
+  assert.equal(r.estado, "cancelado");
+  assert.equal(store.has(`solicitudes/${SOL}`), false, "la solicitud deja de estar activa");
+  assert.equal(store.has("postulaciones/p1"), false);
+  assert.equal(store.get(`horarios_contrato/${SOL}`).estado, "cancelado");
+  const hist = [...store.entries()].find(([k]) => k.startsWith("historial_servicios/"))[1];
+  assert.equal(hist.estadoFinal, "cancelado");
+  assert.equal(hist.canceladoPor, "representante");
+  assert.equal(hist.motivoCancelacion, "Cambio de ciudad");
+  assert.equal(hist.montoPagado, 12000);
+  assert.ok(notifs("hashCui").includes("servicio_finalizado"));
+});
+
+test("Cancelar contrato: el cuidador también puede cancelar y se notifica al representante", async () => {
+  await call(P.iniciarCobroTurno, CUI, { solicitudId: SOL, accion: "cancelar_contrato", motivo: "Motivos personales" });
+  const hist = [...store.entries()].find(([k]) => k.startsWith("historial_servicios/"))[1];
+  assert.equal(hist.canceladoPor, "cuidador");
+  assert.ok(notifs("hashRep").includes("servicio_finalizado"));
+});
+
+test("Cancelar contrato: exige motivo y rechaza a terceros", async () => {
+  await assert.rejects(call(P.iniciarCobroTurno, REP, { solicitudId: SOL, accion: "cancelar_contrato", motivo: "" }), (e) => e.code === "invalid-argument");
+  await assert.rejects(call(P.iniciarCobroTurno, "otro", { solicitudId: SOL, accion: "cancelar_contrato", motivo: "No me sirve" }), (e) => e.code === "failed-precondition");
+  assert.equal(store.has(`solicitudes/${SOL}`), true);
+});
+
+test("Cancelar contrato: bloquea con turno en curso o cobros sin resolver", async () => {
+  store.set(`turnos_en_curso/${SOL}`, { cuidadorUid: CUI, cerradoMs: null });
+  await assert.rejects(call(P.iniciarCobroTurno, REP, { solicitudId: SOL, accion: "cancelar_contrato", motivo: "Cambio de planes" }), /turno en curso/);
+  store.delete(`turnos_en_curso/${SOL}`);
+  store.set("cobros/c1", { solicitudId: SOL, estado: "pendiente_confirmacion_rep", monto: 9000 });
+  await assert.rejects(call(P.iniciarCobroTurno, REP, { solicitudId: SOL, accion: "cancelar_contrato", motivo: "Cambio de planes" }), /cobros de turnos sin resolver/);
+  assert.equal(store.has(`solicitudes/${SOL}`), true);
+});

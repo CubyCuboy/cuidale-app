@@ -995,6 +995,7 @@
     <string name="solicitudes_tareas">TAREAS</string>
     <string name="solicitudes_detalles">DETALLES</string>
     <string name="solicitudes_editar">EDITAR</string>
+    <string name="solicitudes_editar_horario">Editar horario</string>
     <string name="solicitudes_finalizar_servicio">FINALIZAR SERVICIO</string>
     <string name="solicitudes_eliminar">ELIMINAR</string>
     <string name="solicitudes_postulantes_count">POSTULANTES (%1$d)</string>
