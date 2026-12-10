@@ -32,6 +32,7 @@ import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 import com.example.cuidaleapp.utils.FeriadoInfo
 import com.example.cuidaleapp.utils.HorarioUtils
 import com.example.cuidaleapp.utils.MontoUtils
+import androidx.compose.ui.platform.LocalContext
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -200,10 +201,10 @@ fun DiaSemanaSelector(
                             }
                         },
                     shape = RoundedCornerShape(12.dp),
-                    color = if (isSelected) colors.primary else colors.surface,
+                    color = if (isSelected) colors.primary else (if (customColors.isDark) colors.surfaceVariant else Color.White),
                     border = BorderStroke(
-                        width = if (isSelected) 2.dp else 1.dp,
-                        color = if (isSelected) colors.primary else colors.outline.copy(alpha = 0.6f)
+                        width = if (isSelected) 2.dp else 1.5.dp,
+                        color = if (isSelected) colors.primary else colors.outline.copy(alpha = 0.85f)
                     )
                 ) {
                     Column(
@@ -236,7 +237,7 @@ fun DiaSemanaSelector(
                 "${diasSeleccionados.distinct().size} día(s)/semana: ${HorarioUtils.formatDiasSemana(diasSeleccionados)}"
             },
             style = MaterialTheme.typography.labelSmall,
-            color = if (diasSeleccionados.isEmpty()) colors.error else customColors.successStrong
+            color = if (diasSeleccionados.isEmpty()) colors.error else colors.primary
         )
     }
 }
@@ -322,29 +323,41 @@ fun FeriadoConfigCard(
     if (showSpecialStartPicker) {
         val h = specialStart.split(":").getOrNull(0)?.toIntOrNull() ?: 9
         val m = specialStart.split(":").getOrNull(1)?.toIntOrNull() ?: 0
-        val state = rememberTimePickerState(initialHour = h, initialMinute = m)
-        CuidaleTimePickerDialog(
-            onDismiss = { showSpecialStartPicker = false },
-            onConfirm = {
-                val nueva = String.format(Locale.US, "%02d:%02d", state.hour, state.minute)
-                onConfigChange(currentConfig.copy(horaEntradaEspecial = nueva, horaSalidaEspecial = specialEnd))
-                showSpecialStartPicker = false
-            }
-        ) { TimePicker(state = state) }
+        val context = LocalContext.current
+        LaunchedEffect(Unit) {
+            android.app.TimePickerDialog(
+                context,
+                { _, hourOfDay, minute ->
+                    val nueva = String.format(Locale.US, "%02d:%02d", hourOfDay, minute)
+                    onConfigChange(currentConfig.copy(horaEntradaEspecial = nueva, horaSalidaEspecial = specialEnd))
+                    showSpecialStartPicker = false
+                },
+                h, m, true
+            ).apply {
+                setOnCancelListener { showSpecialStartPicker = false }
+                setOnDismissListener { showSpecialStartPicker = false }
+            }.show()
+        }
     }
 
     if (showSpecialEndPicker) {
         val h = specialEnd.split(":").getOrNull(0)?.toIntOrNull() ?: 14
         val m = specialEnd.split(":").getOrNull(1)?.toIntOrNull() ?: 0
-        val state = rememberTimePickerState(initialHour = h, initialMinute = m)
-        CuidaleTimePickerDialog(
-            onDismiss = { showSpecialEndPicker = false },
-            onConfirm = {
-                val nueva = String.format(Locale.US, "%02d:%02d", state.hour, state.minute)
-                onConfigChange(currentConfig.copy(horaEntradaEspecial = specialStart, horaSalidaEspecial = nueva))
-                showSpecialEndPicker = false
-            }
-        ) { TimePicker(state = state) }
+        val context = LocalContext.current
+        LaunchedEffect(Unit) {
+            android.app.TimePickerDialog(
+                context,
+                { _, hourOfDay, minute ->
+                    val nueva = String.format(Locale.US, "%02d:%02d", hourOfDay, minute)
+                    onConfigChange(currentConfig.copy(horaEntradaEspecial = specialStart, horaSalidaEspecial = nueva))
+                    showSpecialEndPicker = false
+                },
+                h, m, true
+            ).apply {
+                setOnCancelListener { showSpecialEndPicker = false }
+                setOnDismissListener { showSpecialEndPicker = false }
+            }.show()
+        }
     }
 
     Surface(

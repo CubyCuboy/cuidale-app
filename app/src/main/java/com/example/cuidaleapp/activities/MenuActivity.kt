@@ -70,7 +70,11 @@ sealed class MenuNavigation {
     object MapaCuidadores : MenuNavigation()
     data class OtherFicha(val uid: String, val returnTo: MenuNavigation = Main) : MenuNavigation()
     data class Chat(val chatId: String, val otherUid: String, val otherUser: UserData? = null, val returnTo: MenuNavigation = Chats, val initialMessage: String? = null) : MenuNavigation()
-    data class Horarios(val solicitud: SolicitudCuidado) : MenuNavigation()
+    data class Horarios(
+        val solicitud: SolicitudCuidado,
+        val returnTo: MenuNavigation = ActiveTasks(solicitud),
+        val fechaInicial: java.time.LocalDate? = null
+    ) : MenuNavigation()
 }
 
 class MenuActivity : ComponentActivity() {
@@ -331,7 +335,7 @@ class MenuActivity : ComponentActivity() {
                     is ManageApplications -> Requests
                     is ReviewRequest -> cs.returnTo
                     is ActiveTasks -> Requests
-                    is Horarios -> ActiveTasks(cs.solicitud)
+                    is Horarios -> cs.returnTo
                     is ServiceReport -> Requests
                     Billetera -> Main
                     Transferencias -> Billetera
@@ -861,7 +865,8 @@ class MenuActivity : ComponentActivity() {
                                                                 onNavigateToChat = { chatId, otherUid -> 
                                                                     currentScreen = Chat(chatId, otherUid, returnTo = ReviewRequest(cs.solicitud))
                                                                 },
-                                                                onNavigateToHistorial = { currentScreen = History }
+                                                                onNavigateToHistorial = { currentScreen = History },
+                                                                onNavigateToTurnos = { currentScreen = Horarios(cs.solicitud, returnTo = cs) }
                                                             )
                                                         }
                                                         is Chat -> {
@@ -962,11 +967,12 @@ class MenuActivity : ComponentActivity() {
                                                                 solicitud = cs.solicitud,
                                                                 currentUserId = userData.uid,
                                                                 isRepresentative = userData.rol == "representante",
-                                                                onNavigateBack = { currentScreen = ActiveTasks(cs.solicitud) },
+                                                                onNavigateBack = { currentScreen = cs.returnTo },
                                                                 onNavigateToChat = { chatId, otherUid, initialMsg ->
                                                                     currentScreen = Chat(chatId, otherUid, returnTo = cs, initialMessage = initialMsg)
                                                                 },
-                                                                solicitudViewModel = solicitudViewModel
+                                                                solicitudViewModel = solicitudViewModel,
+                                                                fechaInicial = cs.fechaInicial
                                                             )
                                                         }
                                                         is ServiceReport -> {
@@ -980,7 +986,20 @@ class MenuActivity : ComponentActivity() {
                                                                 viewModel = solicitudViewModel,
                                                                 userData = userData,
                                                                 onNavigateBack = { currentScreen = Requests },
-                                                                onViewProfile = { uid -> currentScreen = OtherFicha(uid, returnTo = History) }
+                                                                onViewProfile = { uid -> currentScreen = OtherFicha(uid, returnTo = History) },
+                                                                onViewAgenda = { item ->
+                                                                    val fecha = com.example.cuidaleapp.utils.HorarioUtils.timestampToLocalDate(item.fechaTermino)
+                                                                    val contrato = SolicitudCuidado(
+                                                                        id = item.solicitudId,
+                                                                        representanteUid = item.representanteUid,
+                                                                        cuidadorUid = item.cuidadorUid,
+                                                                        nombrePaciente = item.pacienteNombre,
+                                                                        fechaInicio = item.fechaInicio,
+                                                                        fechaFin = item.fechaTermino,
+                                                                        estado = "finalizada"
+                                                                    )
+                                                                    currentScreen = Horarios(contrato, returnTo = History, fechaInicial = fecha)
+                                                                }
                                                             )
                                                         }
                                                         Billetera -> {

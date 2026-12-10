@@ -73,6 +73,127 @@ object FirebaseFunctionsApi {
         return MarcacionTurno(datos?.get("estado") as? String ?: "", datos?.get("fecha") as? String ?: "")
     }
 
+    data class TareaDelDia(
+        val titulo: String,
+        val descripcion: String,
+        val horario: String,
+        val notas: String,
+        val estado: String,
+        val fotoUrl: String,
+        val completadaMs: Long
+    )
+
+    data class DetalleDia(
+        val realizado: Boolean,
+        val enCurso: Boolean,
+        val inicioMs: Long,
+        val cierreMs: Long,
+        val horas: Double,
+        val entradaHistorica: String,
+        val salidaHistorica: String,
+        val acciones: List<String>,
+        val observaciones: List<String>,
+        val tareas: List<TareaDelDia>,
+        val previstas: List<TareaDelDia>
+    )
+
+    suspend fun responderCambioDia(solicitudId: String, modificacionId: String, acepta: Boolean) {
+        functions.getHttpsCallable("iniciarCobroTurno").call(mapOf(
+            "solicitudId" to solicitudId, "accion" to "responder_cambio_dia",
+            "modificacionId" to modificacionId, "acepta" to acepta
+        )).await()
+    }
+
+    suspend fun detalleDia(solicitudId: String, fecha: String): DetalleDia {
+        return try {
+            val response = functions.getHttpsCallable("iniciarCobroTurno")
+                .call(mapOf("solicitudId" to solicitudId, "accion" to "detalle_dia", "fecha" to fecha)).await()
+            val data = response.data as? Map<*, *> ?: error("No se pudo leer el registro del día")
+            fun tareas(clave: String) = (data[clave] as? List<*>).orEmpty().mapNotNull { item ->
+                val tarea = item as? Map<*, *> ?: return@mapNotNull null
+                TareaDelDia(
+                    titulo = tarea["titulo"] as? String ?: "",
+                    descripcion = tarea["descripcion"] as? String ?: "",
+                    horario = tarea["horario"] as? String ?: "",
+                    notas = tarea["notas"] as? String ?: "",
+                    estado = tarea["estado"] as? String ?: "Programada",
+                    fotoUrl = tarea["fotoUrl"] as? String ?: "",
+                    completadaMs = (tarea["completadaMs"] as? Number)?.toLong() ?: 0L
+                )
+            }.sortedBy { it.horario }
+            DetalleDia(
+                realizado = data["realizado"] == true,
+                enCurso = data["enCurso"] == true,
+                inicioMs = (data["inicioMs"] as? Number)?.toLong() ?: 0L,
+                cierreMs = (data["cierreMs"] as? Number)?.toLong() ?: 0L,
+                horas = (data["horas"] as? Number)?.toDouble() ?: 0.0,
+                entradaHistorica = data["entradaHistorica"] as? String ?: "",
+                salidaHistorica = data["salidaHistorica"] as? String ?: "",
+                acciones = (data["acciones"] as? List<*>).orEmpty().filterIsInstance<String>(),
+                observaciones = (data["observaciones"] as? List<*>).orEmpty().filterIsInstance<String>(),
+                tareas = tareas("tareas"),
+                previstas = tareas("previstas")
+            )
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            try {
+                val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                val turnoDoc = db.collection("solicitudes").document(solicitudId)
+                    .collection("turnos").document(fecha).get().await()
+                val cobroDoc = db.collection("cobros").document("${solicitudId}_$fecha").get().await()
+
+                val horas = (turnoDoc.getDouble("horasTrabajadas") ?: cobroDoc.getDouble("horasTrabajadas")) ?: 0.0
+                val estado = (turnoDoc.getString("estado") ?: cobroDoc.getString("estado")).orEmpty()
+                val enCurso = estado == "en_curso"
+                val realizado = estado == "cerrado" || estado == "pagado" || horas > 0
+
+                val tareasSnap = db.collection("solicitudes").document(solicitudId)
+                    .collection("tareas").get().await()
+                val listaTareas = tareasSnap.documents.mapNotNull { doc ->
+                    val titulo = doc.getString("titulo") ?: doc.getString("nombre") ?: ""
+                    if (titulo.isBlank()) return@mapNotNull null
+                    val completada = doc.getBoolean("completada") == true
+                    val postergada = doc.getBoolean("postergada") == true
+                    val estStr = when {
+                        completada -> "Completada"
+                        postergada -> "Postergada"
+                        else -> "Programada"
+                    }
+                    TareaDelDia(
+                        titulo = titulo,
+                        descripcion = doc.getString("descripcion") ?: "",
+                        horario = doc.getString("horarioPrevisto") ?: doc.getString("horario") ?: "",
+                        notas = doc.getString("notas") ?: doc.getString("motivoPostergacion") ?: "",
+                        estado = estStr,
+                        fotoUrl = doc.getString("fotoUrl") ?: "",
+                        completadaMs = doc.getTimestamp("fechaCompletado")?.toDate()?.time ?: 0L
+                    )
+                }.sortedBy { it.horario }
+
+                val obsMap = (turnoDoc.get("observaciones") as? Map<*, *>)
+                    ?: (cobroDoc.get("observaciones") as? Map<*, *>)
+                val obsList = obsMap?.values?.mapNotNull { it?.toString() }?.filter { it.isNotBlank() } ?: emptyList()
+
+                DetalleDia(
+                    realizado = realizado,
+                    enCurso = enCurso,
+                    inicioMs = turnoDoc.getTimestamp("createdAt")?.toDate()?.time ?: 0L,
+                    cierreMs = turnoDoc.getTimestamp("updatedAt")?.toDate()?.time ?: 0L,
+                    horas = horas,
+                    entradaHistorica = "",
+                    salidaHistorica = "",
+                    acciones = emptyList(),
+                    observaciones = obsList,
+                    tareas = listaTareas.filter { it.estado == "Completada" },
+                    previstas = listaTareas.filter { it.estado != "Completada" }
+                )
+            } catch (ex: Exception) {
+                if (ex is kotlinx.coroutines.CancellationException) throw ex
+                throw ex
+            }
+        }
+    }
+
     suspend fun gestionarDisputa(
         cobroId: String,
         accion: String,

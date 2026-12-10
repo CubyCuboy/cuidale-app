@@ -68,9 +68,11 @@ object MontoUtils {
     fun calcularMonto(tarifa: Long, horas: Double): Long =
         Math.round(tarifa * horas)
 
-    /** Formatea horas: "9" para enteras, "8,98" con coma decimal. */
-    fun formatHoras(horas: Double): String =
-        if (horas == Math.floor(horas)) horas.toInt().toString() else horas.toString().replace('.', ',')
+    /** Formatea horas: "9" para enteras, "8,5" con 1 decimal redondeado. */
+    fun formatHoras(horas: Double): String {
+        val rounded = Math.round(horas * 10.0) / 10.0
+        return if (rounded == Math.floor(rounded)) rounded.toInt().toString() else String.format(java.util.Locale.US, "%.1f", rounded).replace('.', ',')
+    }
 
     private val HORARIO_REGEX =
         Regex("""de\s*(\d{1,2}):(\d{2})\s*a\s*(\d{1,2}):(\d{2})""", RegexOption.IGNORE_CASE)

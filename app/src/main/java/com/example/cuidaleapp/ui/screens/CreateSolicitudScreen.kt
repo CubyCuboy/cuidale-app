@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -21,8 +22,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -101,6 +105,14 @@ fun CreateSolicitudScreen(
 
     // Tarifa, frecuencia de pago y evidencia
     var tarifaStr by remember { mutableStateOf("") }
+    var tarifaTextFieldValue by remember {
+        mutableStateOf(TextFieldValue(text = tarifaStr, selection = TextRange(tarifaStr.length)))
+    }
+    LaunchedEffect(tarifaStr) {
+        if (tarifaTextFieldValue.text != tarifaStr) {
+            tarifaTextFieldValue = TextFieldValue(tarifaStr, TextRange(tarifaStr.length))
+        }
+    }
     var frecuenciaPago by remember { mutableStateOf(FrecuenciaPago.SEMANAL) }
     var exigirFotoTareas by remember { mutableStateOf(false) }
 
@@ -210,26 +222,36 @@ fun CreateSolicitudScreen(
 
     if (showStartTimePicker) {
         val (h, m) = startHourStr.split(":").let { (it.getOrNull(0)?.toIntOrNull() ?: 9) to (it.getOrNull(1)?.toIntOrNull() ?: 0) }
-        val startTimeState = rememberTimePickerState(initialHour = h, initialMinute = m)
-        CuidaleTimePickerDialog(
-            onDismiss = { showStartTimePicker = false },
-            onConfirm = {
-                startHourStr = String.format(Locale.US, "%02d:%02d", startTimeState.hour, startTimeState.minute)
-                showStartTimePicker = false
-            }
-        ) { TimePicker(state = startTimeState) }
+        LaunchedEffect(Unit) {
+            android.app.TimePickerDialog(
+                context,
+                { _, hourOfDay, minute ->
+                    startHourStr = String.format(Locale.US, "%02d:%02d", hourOfDay, minute)
+                    showStartTimePicker = false
+                },
+                h, m, true
+            ).apply {
+                setOnCancelListener { showStartTimePicker = false }
+                setOnDismissListener { showStartTimePicker = false }
+            }.show()
+        }
     }
 
     if (showEndTimePicker) {
         val (h, m) = endHourStr.split(":").let { (it.getOrNull(0)?.toIntOrNull() ?: 18) to (it.getOrNull(1)?.toIntOrNull() ?: 0) }
-        val endTimeState = rememberTimePickerState(initialHour = h, initialMinute = m)
-        CuidaleTimePickerDialog(
-            onDismiss = { showEndTimePicker = false },
-            onConfirm = {
-                endHourStr = String.format(Locale.US, "%02d:%02d", endTimeState.hour, endTimeState.minute)
-                showEndTimePicker = false
-            }
-        ) { TimePicker(state = endTimeState) }
+        LaunchedEffect(Unit) {
+            android.app.TimePickerDialog(
+                context,
+                { _, hourOfDay, minute ->
+                    endHourStr = String.format(Locale.US, "%02d:%02d", hourOfDay, minute)
+                    showEndTimePicker = false
+                },
+                h, m, true
+            ).apply {
+                setOnCancelListener { showEndTimePicker = false }
+                setOnDismissListener { showEndTimePicker = false }
+            }.show()
+        }
     }
 
     val hoursStr = remember(startHourStr, endHourStr) { HorarioUtils.formatearHorarioStr(startHourStr, endHourStr) }
@@ -460,7 +482,7 @@ fun CreateSolicitudScreen(
                                         Column(Modifier.padding(14.dp)) {
                                             Text("Fecha de inicio", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             Spacer(Modifier.height(4.dp))
-                                            Text(DateUtils.formatDate(startDate), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text(DateUtils.formatDate(startDate), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                                         }
                                     }
 
@@ -587,7 +609,7 @@ fun CreateSolicitudScreen(
                                         ) {
                                             Column(Modifier.padding(12.dp)) {
                                                 Text(stringResource(R.string.crear_solicitud_desde), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                Text(startHourStr, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                                Text(startHourStr, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                                             }
                                         }
                                         OutlinedCard(
@@ -598,7 +620,7 @@ fun CreateSolicitudScreen(
                                         ) {
                                             Column(Modifier.padding(12.dp)) {
                                                 Text(stringResource(R.string.crear_solicitud_hasta), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                Text(endHourStr, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                                Text(endHourStr, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                                             }
                                         }
                                     }
@@ -694,33 +716,44 @@ fun CreateSolicitudScreen(
                                             onMover = { delta ->
                                                 val nuevoMes = mesPlanificado.plusMonths(delta)
                                                 val sMonth = YearMonth.from(startLocalDate)
+                                                val currentMonth = YearMonth.from(hoy)
+                                                val minMonth = if (sMonth.isAfter(currentMonth)) sMonth else currentMonth
                                                 val eMonth = endLocalDate?.let { YearMonth.from(it) }
-                                                if (!nuevoMes.isBefore(sMonth) && (eMonth == null || !nuevoMes.isAfter(eMonth))) {
-                                                    mesPlanificado = nuevoMes
+                                                if (delta > 0) {
+                                                    if (eMonth == null || !nuevoMes.isAfter(eMonth)) {
+                                                        mesPlanificado = nuevoMes
+                                                    }
+                                                } else {
+                                                    if (!nuevoMes.isBefore(minMonth)) {
+                                                        mesPlanificado = nuevoMes
+                                                    }
                                                 }
                                             },
                                             onDia = { dia ->
-                                                val inRange = !dia.isBefore(startLocalDate) && (endLocalDate == null || !dia.isAfter(endLocalDate))
-                                                if (inRange) {
-                                                    if (dia in diasPlanificados) {
-                                                        diasPlanificados = diasPlanificados - dia
-                                                    } else {
-                                                        val lunes = dia.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-                                                        val domingo = dia.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
-                                                        val diasEnSemana = diasPlanificados.count { d -> !d.isBefore(lunes) && !d.isAfter(domingo) }
-                                                        if (diasEnSemana >= 6) {
-                                                            scope.launch { snackbarHostState.showSnackbar("Debe haber al menos 1 día libre por semana (máximo 6 días de trabajo).") }
-                                                        } else if (diasPlanificados.size >= 30) {
-                                                            scope.launch { snackbarHostState.showSnackbar("Para más de 30 días usa la modalidad Plazo Fijo.") }
+                                                if (!dia.isBefore(hoy)) {
+                                                    val inRange = !dia.isBefore(startLocalDate) && (endLocalDate == null || !dia.isAfter(endLocalDate))
+                                                    if (inRange) {
+                                                        if (dia in diasPlanificados) {
+                                                            diasPlanificados = diasPlanificados - dia
                                                         } else {
-                                                            diasPlanificados = diasPlanificados + dia
+                                                            val lunes = dia.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                                                            val domingo = dia.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
+                                                            val diasEnSemana = diasPlanificados.count { d -> !d.isBefore(lunes) && !d.isAfter(domingo) }
+                                                            if (diasEnSemana >= 6) {
+                                                                scope.launch { snackbarHostState.showSnackbar("Debe haber al menos 1 día libre por semana (máximo 6 días de trabajo).") }
+                                                            } else if (diasPlanificados.size >= 30) {
+                                                                scope.launch { snackbarHostState.showSnackbar("Para más de 30 días usa la modalidad Plazo Fijo.") }
+                                                            } else {
+                                                                diasPlanificados = diasPlanificados + dia
+                                                            }
                                                         }
                                                     }
                                                 }
                                             },
                                             habilitado = { dia ->
                                                 !dia.isBefore(hoy) && !dia.isBefore(startLocalDate) && (endLocalDate == null || !dia.isAfter(endLocalDate))
-                                            }
+                                            },
+                                            configuracionFeriados = configuracionFeriados
                                         )
                                         Spacer(modifier = Modifier.height(8.dp))
                                         Text(
@@ -919,12 +952,58 @@ fun CreateSolicitudScreen(
                                     shadowColor = Color.Transparent
                                 ) {
                                     InputFieldLabel(stringResource(R.string.crear_solicitud_valor_hora))
-                                    CuidaleTextField(
-                                        value = tarifaStr,
-                                        onValueChange = { tarifaStr = it.filter { c -> c.isDigit() || c == '.' } },
-                                        placeholder = stringResource(R.string.crear_solicitud_valor_hora_placeholder),
-                                        keyboardType = KeyboardType.Number,
-                                        leadingIcon = { Icon(Icons.Default.AttachMoney, null, tint = MaterialTheme.colorScheme.primary) }
+                                    OutlinedTextField(
+                                        value = tarifaTextFieldValue,
+                                        onValueChange = { newValue ->
+                                            val digits = newValue.text.filter { c -> c.isDigit() }
+                                            val longVal = digits.toLongOrNull() ?: 0L
+                                            if (longVal <= 100_000L) { // No extreme limits (max 100,000 CLP/h)
+                                                val formatted = if (digits.isNotEmpty()) {
+                                                    longVal.toString().reversed().chunked(3).joinToString(".").reversed()
+                                                } else {
+                                                    ""
+                                                }
+                                                val cursorIndex = newValue.selection.end
+                                                val digitsBeforeCursor = newValue.text.take(cursorIndex).count { it.isDigit() }
+
+                                                var newCursor = formatted.length
+                                                if (digitsBeforeCursor < digits.length) {
+                                                    var countedDigits = 0
+                                                    for (i in formatted.indices) {
+                                                        if (formatted[i].isDigit()) {
+                                                            countedDigits++
+                                                            if (countedDigits == digitsBeforeCursor) {
+                                                                newCursor = i + 1
+                                                                break
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                tarifaTextFieldValue = TextFieldValue(formatted, TextRange(newCursor.coerceIn(0, formatted.length)))
+                                                tarifaStr = formatted
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textStyle = LocalTextStyle.current.copy(
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        placeholder = {
+                                            Text(
+                                                text = stringResource(R.string.crear_solicitud_valor_hora_placeholder),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                            )
+                                        },
+                                        leadingIcon = { Icon(Icons.Default.AttachMoney, null, tint = MaterialTheme.colorScheme.primary) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(16.dp),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedContainerColor = customColors.inputBackground,
+                                            unfocusedContainerColor = customColors.inputBackground,
+                                            disabledContainerColor = customColors.inputBackground,
+                                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                        )
                                     )
                                     if (cuidadorUid != null && valorReferencial > 0L) {
                                         Spacer(Modifier.height(6.dp))
@@ -975,7 +1054,8 @@ fun CreateSolicitudScreen(
                                             Text(
                                                 stringResource(R.string.crear_solicitud_pedir_foto),
                                                 style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Bold
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
                                                 stringResource(R.string.crear_solicitud_recomendado),
@@ -991,7 +1071,7 @@ fun CreateSolicitudScreen(
 
                                 // RESUMEN EJECUTIVO FINAL
                                 val tarifa = MontoUtils.parseMonto(tarifaStr) ?: 0L
-                                val tarifaValida = MontoUtils.validarTarifaHora(tarifa)
+                                val tarifaValida = MontoUtils.validarTarifaHora(tarifa) && tarifa <= 100_000L
                                 val esNegociacion = requestId == null && cuidadorUid != null && tarifaValida &&
                                     tarifa != valorReferencial && tarifa > 0L
 
@@ -1001,7 +1081,7 @@ fun CreateSolicitudScreen(
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Icon(Icons.Default.Summarize, null, tint = MaterialTheme.colorScheme.primary)
-                                        Text("Resumen de tu contratación", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                        Text("Resumen de tu contratación", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
                                     }
                                     Spacer(Modifier.height(10.dp))
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))

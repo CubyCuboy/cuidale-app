@@ -793,11 +793,12 @@ fun AccountManagementScreen(
                         ?.takeIf { it > 0L }
                         ?: System.currentTimeMillis()
 
+                    val passwordEmail = com.example.cuidaleapp.utils.AccountUtils.passwordEmail(userProviders, userData)
                     val linkedCards = buildList {
                         val existingIds = userData.linkedAccounts.map { it.providerId }.toMutableSet()
 
                         userData.linkedAccounts.sortedBy { it.linkedAt }.forEach { acc ->
-                            add(acc)
+                            if (acc.providerId != "email" || passwordEmail != null) add(acc)
                         }
 
                         userProviders.forEach { info ->
@@ -825,7 +826,8 @@ fun AccountManagementScreen(
                     val canChangeAny = totalLinkedCount > 1
 
                     linkedCards.forEach { acc ->
-                        val accountName = acc.accountName.ifBlank {
+                        val linkedEmail = passwordEmail.takeIf { acc.providerId == "email" }
+                        val accountName = linkedEmail?.address ?: acc.accountName.ifBlank {
                             userProviders.firstOrNull { com.example.cuidaleapp.utils.AccountUtils.normalizeProviderId(it.providerId) == acc.providerId }
                                 ?.email ?: userData.correo
                         }
@@ -837,11 +839,11 @@ fun AccountManagementScreen(
                             dateStr = formatTimestamp(acc.linkedAt.takeIf { it > 0L } ?: appCreationTime),
                             canUnlink = canUnlinkAny,
                             canChange = canChangeAny || acc.providerId == "email",
-                            isVerified = if (acc.providerId == "google.com" || acc.providerId == "microsoft.com") true else acc.verificado,
+                            isVerified = linkedEmail?.verified ?: true,
                             onUnlink = { unlinkProvider(acc.providerId) },
                             onChangeAccount = { changeProvider(acc.providerId) },
                             onVerify = {
-                                val resolvedEmail = if (accountName.contains("@")) accountName else userData.correo
+                                val resolvedEmail = linkedEmail?.address.orEmpty()
                                 val intent = Intent(context, EmailVerificationActivity::class.java).apply {
                                     putExtra("email", resolvedEmail)
                                     putExtra("origen", "gestion_cuenta")
@@ -853,7 +855,7 @@ fun AccountManagementScreen(
 
                     val isGoogleLinked = userData.hasLinkedAccount("google.com") || userProviders.any { it.providerId == "google.com" }
                     val isMicrosoftLinked = userData.hasLinkedAccount("microsoft.com") || userProviders.any { it.providerId == "microsoft.com" }
-                    val isPasswordLinked = userData.hasLinkedAccount("email") || userProviders.any { it.providerId == "password" }
+                    val isPasswordLinked = userProviders.any { it.providerId == "password" }
                     val allProvidersLinked = isGoogleLinked && isMicrosoftLinked && isPasswordLinked
 
                     if (!allProvidersLinked) {

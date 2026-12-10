@@ -26,6 +26,10 @@ class EmailVerificationActivity : ComponentActivity() {
 
         val initialEmail = intent.getStringExtra("email") ?: ""
         val origen = intent.getStringExtra("origen") ?: "login"
+        val lockEmail = origen == "configuracion" || origen == "gestion_cuenta"
+        if (lockEmail) {
+            verificationViewModel.prepareLinkedEmail(initialEmail)
+        }
 
         setContent {
             val isDark by loginViewModel.isDarkMode.collectAsState()
@@ -34,6 +38,8 @@ class EmailVerificationActivity : ComponentActivity() {
                 EmailVerificationScreen(
                     isDark = isDark,
                     initialEmail = initialEmail,
+                    lockEmail = lockEmail,
+                    viewModel = verificationViewModel,
                     onNavigateBack = { finish() },
                     onVerificationSuccess = { finish() },
                     finishLabel = getString(

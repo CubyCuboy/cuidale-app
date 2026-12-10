@@ -588,7 +588,7 @@ fun ProfileScreen(
                                 }
                             }
 
-                            if (userData.rol == "cuidador") {
+                            if (userData.rol == "cuidador" || userData.rol == "representante") {
                                 Spacer(modifier = Modifier.height(24.dp))
                                 var misResenas by remember { mutableStateOf<List<com.example.cuidaleapp.models.CalificacionPublica>>(emptyList()) }
                                 var califOffset by remember { mutableStateOf(0) }

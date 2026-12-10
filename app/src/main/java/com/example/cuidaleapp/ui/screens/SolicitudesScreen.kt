@@ -207,17 +207,23 @@ private fun RepresentanteRequestsLayout(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 100.dp)) {
                 items(solicitudes, key = { it.id }) { sol ->
                     val applicants = postulacionesMap[sol.id]?.filter { it.estado == "pendiente" } ?: emptyList()
+                    val horario by observarHorarioContrato(if (sol.estado == "cerrada") sol.id else "")
+                    val diaLibre = sol.estado == "cerrada" && horario.esDiaLibre(sol, HorarioUtils.hoyChile())
                     
                     BaseSolicitudCard(
-                        title = sol.nombrePaciente,
+                        title = HorarioUtils.labelTipoDuracion(sol.resolvedTipoDuracion().name),
                         subtitle = sol.horarioStr,
-                        imageUrl = sol.fotoPaciente,
+                        imageUrl = "",
                         status = when(sol.estado) {
                             "abierta" -> stringResource(R.string.solicitudes_estado_pendiente)
-                            "cerrada" -> stringResource(R.string.solicitudes_estado_activa)
+                            "cerrada" -> if (diaLibre) "Día libre" else stringResource(R.string.solicitudes_estado_activa)
                             else -> sol.estado.uppercase()
                         },
-                        statusColor = if (sol.estado == "abierta") CuidaleThemeExtras.customColors.warning else CuidaleThemeExtras.customColors.success
+                        statusColor = when {
+                            sol.estado == "abierta" -> Color(0xFFFF9800)
+                            diaLibre -> Color(0xFF2196F3)
+                            else -> Color(0xFF4CAF50)
+                        }
                     ) {
                         if (sol.estado == "cerrada" && sol.cuidadorNombre.isNotEmpty()) {
                             AssignedCaregiverRow(
@@ -230,15 +236,17 @@ private fun RepresentanteRequestsLayout(
                         SolicitudHorarioResumenBadges(solicitud = sol)
 
                         if (sol.estado == "cerrada") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 val acuerdoOk = sol.estadoAcuerdo.isBlank() || sol.estadoAcuerdo == "acordado"
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CompactRequestAction(text = stringResource(R.string.solicitudes_tareas), modifier = Modifier.weight(1f), icon = Icons.AutoMirrored.Filled.Assignment, primary = true, enabled = isOnline && acuerdoOk) { onViewTasks(sol) }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    CompactRequestAction(text = stringResource(R.string.solicitudes_tareas), modifier = Modifier.weight(1f), icon = Icons.AutoMirrored.Filled.Assignment, primary = true, enabled = isOnline && acuerdoOk && !diaLibre) { onViewTasks(sol) }
                                     CompactRequestAction(text = stringResource(R.string.solicitudes_detalles), modifier = Modifier.weight(1f), icon = Icons.Default.Info, containerColor = CuidaleThemeExtras.buttonDetallesContainer, contentColor = CuidaleThemeExtras.buttonDetallesContent) { onViewPatientDetails(sol.pacienteFichaId) }
-                                    CompactRequestAction(text = stringResource(R.string.solicitudes_editar), modifier = Modifier.weight(1f), icon = Icons.Default.Edit, enabled = isOnline, containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant) { onEdit(sol.id) }
                                 }
-                                CompactRequestAction(text = "Horarios y turnos", modifier = Modifier.fillMaxWidth(), icon = Icons.Default.Schedule, containerColor = CuidaleThemeExtras.buttonHorariosContainer, contentColor = CuidaleThemeExtras.buttonHorariosContent) {
-                                    onNavigateToHorarios(sol)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    CompactRequestAction(text = stringResource(R.string.solicitudes_editar), modifier = Modifier.weight(1f), icon = Icons.Default.Edit, enabled = isOnline, containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant) { onEdit(sol.id) }
+                                    CompactRequestAction(text = "Horarios y turnos", modifier = Modifier.weight(1f), icon = Icons.Default.Schedule, containerColor = CuidaleThemeExtras.buttonHorariosContainer, contentColor = CuidaleThemeExtras.buttonHorariosContent) {
+                                        onNavigateToHorarios(sol)
+                                    }
                                 }
                                 if (!acuerdoOk) {
                                     Text(
@@ -250,8 +258,8 @@ private fun RepresentanteRequestsLayout(
                                 }
                             }
                         } else {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ActionButton(text = stringResource(R.string.solicitudes_editar), icon = Icons.Default.Edit, color = MaterialTheme.colorScheme.primary, enabled = isOnline) { onEdit(sol.id) }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                ActionButton(text = stringResource(R.string.solicitudes_editar), icon = Icons.Default.Edit, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f), enabled = isOnline) { onEdit(sol.id) }
                                 ActionOutlinedButton(text = stringResource(R.string.solicitudes_eliminar), icon = Icons.Default.Delete, color = MaterialTheme.colorScheme.error, enabled = isOnline) { onDelete(sol.id) }
                             }
                         }
@@ -287,12 +295,14 @@ fun CuidadorRequestsContent(
         if (solicitudesAceptadas.isNotEmpty()) {
             item { Text(stringResource(R.string.solicitudes_servicios_activos), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground) }
             items(solicitudesAceptadas, key = { it.id }) { sol ->
+                val horario by observarHorarioContrato(sol.id)
+                val diaLibre = horario.esDiaLibre(sol, HorarioUtils.hoyChile())
                 BaseSolicitudCard(
                     title = sol.nombrePaciente,
                     subtitle = sol.horarioStr,
                     imageUrl = sol.fotoPaciente,
                     representanteFoto = representantesFotos[sol.representanteUid] ?: "",
-                    status = stringResource(R.string.solicitudes_estado_en_curso),
+                    status = if (diaLibre) "Día libre" else stringResource(R.string.solicitudes_estado_en_curso),
                     statusColor = CuidaleThemeExtras.customColors.success
                 ) {
                     SolicitudHorarioResumenBadges(solicitud = sol)
@@ -310,7 +320,7 @@ fun CuidadorRequestsContent(
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CompactRequestAction(text = stringResource(R.string.solicitudes_tareas), modifier = Modifier.weight(1f), icon = Icons.AutoMirrored.Filled.Assignment, primary = true, enabled = isOnline && acuerdoOk) { onViewTasks(sol) }
+                        CompactRequestAction(text = stringResource(R.string.solicitudes_tareas), modifier = Modifier.weight(1f), icon = Icons.AutoMirrored.Filled.Assignment, primary = true, enabled = isOnline && acuerdoOk && !diaLibre) { onViewTasks(sol) }
                         CompactRequestAction(text = stringResource(R.string.solicitudes_detalles), modifier = Modifier.weight(1f), icon = Icons.Default.Info, containerColor = CuidaleThemeExtras.buttonDetallesContainer, contentColor = CuidaleThemeExtras.buttonDetallesContent) { onViewDetails(sol.pacienteFichaId) }
                     }
                     CompactRequestAction(text = "Horarios y turnos", modifier = Modifier.fillMaxWidth(), icon = Icons.Default.Schedule, containerColor = CuidaleThemeExtras.buttonHorariosContainer, contentColor = CuidaleThemeExtras.buttonHorariosContent) {
@@ -332,7 +342,7 @@ fun CuidadorRequestsContent(
                         shadowColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f),
                         icon = Icons.Default.Check,
                         modifier = Modifier.fillMaxWidth().height(48.dp),
-                        enabled = isOnline && sol.tarifaHora > 0L && (sol.estadoAcuerdo.isBlank() || sol.estadoAcuerdo == "acordado"),
+                        enabled = !diaLibre && isOnline && sol.tarifaHora > 0L && acuerdoOk,
                         onClick = { onFinalizarYCobrar(sol) }
                     )
                 }
@@ -439,9 +449,9 @@ fun BaseSolicitudCard(
     RequestCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).border(1.5.dp, CuidaleThemeExtras.brand, CircleShape)) {
-                    val avatarUrl = representanteFoto.ifEmpty { imageUrl }
-                    if (avatarUrl.isNotEmpty()) {
+                val avatarUrl = representanteFoto.ifEmpty { imageUrl }
+                if (avatarUrl.isNotEmpty()) {
+                    Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).border(1.5.dp, CuidaleThemeExtras.brand, CircleShape)) {
                         AsyncImage(
                             model = ImageRequest.Builder(context)
                                 .data(avatarUrl)
@@ -453,11 +463,9 @@ fun BaseSolicitudCard(
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
                         )
-                    } else {
-                        Icon(Icons.Default.Person, null, modifier = Modifier.align(Alignment.Center), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    Spacer(modifier = Modifier.width(12.dp))
                 }
-                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title,

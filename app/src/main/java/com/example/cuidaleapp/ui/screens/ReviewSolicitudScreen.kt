@@ -167,89 +167,6 @@ fun CancelContractDialogWithLongPress(
     )
 }
 
-@Composable
-fun ShiftHistoryDialog(
-    solicitudId: String,
-    onDismiss: () -> Unit
-) {
-    var viewMode by remember { mutableStateOf("dia") } // "dia" or "semana"
-    var historyItems by remember { mutableStateOf<List<Map<String, Any>>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-
-    LaunchedEffect(solicitudId) {
-        try {
-            val db = FirebaseFirestore.getInstance()
-            val snapshot = db.collection("historial_turnos")
-                .whereEqualTo("solicitudId", solicitudId)
-                .get().await()
-            historyItems = snapshot.documents.map { it.data ?: emptyMap() }
-        } catch (_: Exception) {
-        } finally {
-            isLoading = false
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Column {
-                Text("Historial de Turnos", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = viewMode == "dia",
-                        onClick = { viewMode = "dia" },
-                        label = { Text("Por Día") }
-                    )
-                    FilterChip(
-                        selected = viewMode == "semana",
-                        onClick = { viewMode = "semana" },
-                        label = { Text("Por Semana") }
-                    )
-                }
-            }
-        },
-        text = {
-            Box(modifier = Modifier.fillMaxWidth().height(400.dp)) {
-                if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                } else if (historyItems.isEmpty()) {
-                    Text("No hay turnos registrados aún en el historial.", modifier = Modifier.align(Alignment.Center), color = Color.Gray)
-                } else {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
-                        items(historyItems) { item ->
-                            val fecha = item["fecha"]?.toString() ?: "Fecha N/A"
-                            val entrada = item["entrada"]?.toString() ?: "09:00"
-                            val salida = item["salida"]?.toString() ?: "18:00"
-                            val acciones = (item["acciones"] as? List<*>)?.mapNotNull { it?.toString() } ?: listOf("Sin acciones registradas")
-
-                            Card(
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text("Fecha: $fecha", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text("Entrada: $entrada — Salida: $salida", style = MaterialTheme.typography.bodySmall)
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text("Acciones realizadas:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                    acciones.forEach { accion ->
-                                        Text("• $accion", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cerrar", fontWeight = FontWeight.Bold)
-            }
-        }
-    )
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -261,7 +178,8 @@ fun ReviewSolicitudScreen(
     onViewFullFicha: (String) -> Unit,
     onRedirectToRequests: () -> Unit,
     onNavigateToChat: ((String, String) -> Unit)? = null,
-    onNavigateToHistorial: () -> Unit = {}
+    onNavigateToHistorial: () -> Unit = {},
+    onNavigateToTurnos: () -> Unit = {}
 ) {
     val scrollState = rememberScrollState()
     val context = LocalContext.current
@@ -270,7 +188,6 @@ fun ReviewSolicitudScreen(
     var patientTareas by remember { mutableStateOf<List<com.example.cuidaleapp.models.Tarea>>(emptyList()) }
     var isLoadingFicha by remember { mutableStateOf(true) }
     var showCancelContractConfirm by remember { mutableStateOf(false) }
-    var showShiftHistoryDialog by remember { mutableStateOf(false) }
 
     val customColors = CuidaleThemeExtras.customColors
     val isDark = customColors.isDark
@@ -312,12 +229,6 @@ fun ReviewSolicitudScreen(
         )
     }
 
-    if (showShiftHistoryDialog) {
-        ShiftHistoryDialog(
-            solicitudId = solicitud.id,
-            onDismiss = { showShiftHistoryDialog = false }
-        )
-    }
 
     val totalHoras = calcularHorasTotales(solicitud)
     val valorTurnoEstimado = totalHoras * solicitud.tarifaHora
@@ -446,7 +357,7 @@ fun ReviewSolicitudScreen(
                 if (isAccepted) {
                     Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
                         Button(
-                            onClick = { showShiftHistoryDialog = true },
+                            onClick = onNavigateToTurnos,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = CuidaleThemeExtras.customColors.buttonHistorialContainer, contentColor = CuidaleThemeExtras.customColors.buttonHistorialContent)

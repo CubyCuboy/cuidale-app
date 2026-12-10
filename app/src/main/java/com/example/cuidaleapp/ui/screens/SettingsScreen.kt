@@ -57,6 +57,12 @@ import com.example.cuidaleapp.utils.AppCacheManager
 import com.example.cuidaleapp.viewmodel.ChatViewModel
 import com.example.cuidaleapp.viewmodel.ProfileViewModel
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.example.cuidaleapp.utils.AccountUtils
+import com.google.firebase.auth.FirebaseAuth
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -75,6 +81,20 @@ fun SettingsScreen(
     var showCacheMenu by remember { mutableStateOf(false) }
     var showAccountMenu by remember { mutableStateOf(false) }
     var showDeviceMenu by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val auth = remember { FirebaseAuth.getInstance() }
+    var providers by remember(auth) { mutableStateOf(auth.currentUser?.providerData.orEmpty()) }
+    DisposableEffect(lifecycleOwner, auth) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                providers = auth.currentUser?.providerData.orEmpty()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val passwordEmail = AccountUtils.passwordEmail(providers, userData)
+    val isPasswordLinked = providers.any { it.providerId == "password" }
 
     Box(
         modifier = Modifier
@@ -90,6 +110,8 @@ fun SettingsScreen(
         } else if (showAccountMenu) {
             AccountSettingsScreen(
                 userData = userData,
+                passwordEmail = passwordEmail,
+                isPasswordLinked = isPasswordLinked,
                 onBack = { showAccountMenu = false },
                 onResetPass = onResetPass,
                 onLogout = { viewModel.logout { onLogoutClick() } }
@@ -138,14 +160,9 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                val currentUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
-                val isPasswordLinked = (currentUser?.providerData ?: emptyList()).any { it.providerId == "password" }
-                val emailVerified = userData.verificado ||
-                    userData.linkedAccounts.any { it.verificado } ||
-                    (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.isEmailVerified ?: false)
                 val pendingAccountActions =
                     (if (userData.telefono.isNotEmpty() && !userData.telefonoVerificado) 1 else 0) +
-                    (if (userData.correo.isNotEmpty() && !emailVerified) 1 else 0)
+                    (if (passwordEmail?.verified == false) 1 else 0)
 
                 SettingsSection {
                     SettingsGroupLabel(stringResource(R.string.settings_account_security), MaterialTheme.colorScheme.primary)
@@ -306,13 +323,14 @@ private fun SettingsRow(
     destructive: Boolean = false,
     titleBadge: @Composable (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -347,13 +365,17 @@ private fun SettingsRow(
             trailing()
             Spacer(Modifier.width(8.dp))
         }
-        Icon(Icons.Default.ChevronRight, null, tint = tint.copy(alpha = 0.6f))
+        if (enabled) {
+            Icon(Icons.Default.ChevronRight, null, tint = tint.copy(alpha = 0.6f))
+        }
     }
 }
 
 @Composable
 private fun AccountSettingsScreen(
     userData: com.example.cuidaleapp.models.UserData,
+    passwordEmail: AccountUtils.PasswordEmail?,
+    isPasswordLinked: Boolean,
     onBack: () -> Unit,
     onResetPass: () -> Unit,
     onLogout: () -> Unit
@@ -388,12 +410,7 @@ private fun AccountSettingsScreen(
             }
 
             val pendingPhone = userData.telefono.isNotEmpty() && !userData.telefonoVerificado
-            val emailVerified = userData.verificado ||
-        userData.linkedAccounts.any { it.verificado } ||
-        (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.isEmailVerified ?: false)
-            val pendingEmail = userData.correo.isNotEmpty() && !emailVerified
-            val currentUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
-            val isPasswordLinked = (currentUser?.providerData ?: emptyList()).any { it.providerId == "password" }
+
 
             HardShadowPanel(
                 backgroundColor = CuidaleThemeExtras.customColors.panelBackground,
@@ -419,34 +436,36 @@ private fun AccountSettingsScreen(
                         onClick = { context.startActivity(Intent(context, PhoneVerificationActivity::class.java)) }
                     )
 
-                    val successTint = CuidaleThemeExtras.customColors.successStrong
-                    SettingsRow(
-                        icon = Icons.Default.Email,
-                        title = stringResource(if (emailVerified) R.string.settings_verify_email_done else R.string.settings_verify_email_title),
-                        subtitle = stringResource(
-                            if (emailVerified) R.string.settings_verify_email_done_sub
-                            else R.string.settings_verify_email_body, userData.correo.ifBlank { "-" }
-                        ),
-                        tint = if (emailVerified) successTint else MaterialTheme.colorScheme.primary,
-                        titleBadge = {
-                            if (emailVerified) {
-                                Badge(containerColor = successTint.copy(alpha = 0.15f)) {
-                                    Icon(Icons.Default.CheckCircle, null, tint = successTint, modifier = Modifier.size(14.dp))
+                    if (passwordEmail != null) {
+                        val emailVerified = passwordEmail.verified
+                        val successTint = CuidaleThemeExtras.customColors.successStrong
+                        SettingsRow(
+                            icon = Icons.Default.Email,
+                            title = stringResource(if (emailVerified) R.string.settings_verify_email_done else R.string.settings_verify_email_title),
+                            subtitle = stringResource(
+                                if (emailVerified) R.string.settings_verify_email_done_sub
+                                else R.string.settings_verify_email_body, passwordEmail.address
+                            ),
+                            tint = if (emailVerified) successTint else MaterialTheme.colorScheme.primary,
+                            titleBadge = {
+                                if (emailVerified) {
+                                    Badge(containerColor = successTint.copy(alpha = 0.15f)) {
+                                        Icon(Icons.Default.CheckCircle, null, tint = successTint, modifier = Modifier.size(14.dp))
+                                    }
+                                } else {
+                                    PendienteBadge()
                                 }
-                            } else if (pendingEmail) {
-                                PendienteBadge()
-                            }
-                        },
-                        onClick = {
-                            if (!emailVerified) {
+                            },
+                            enabled = !emailVerified,
+                            onClick = {
                                 val intent = Intent(context, com.example.cuidaleapp.activities.EmailVerificationActivity::class.java).apply {
-                                    putExtra("email", userData.correo)
+                                    putExtra("email", passwordEmail.address)
                                     putExtra("origen", "configuracion")
                                 }
                                 context.startActivity(intent)
                             }
-                        }
-                    )
+                        )
+                    }
 
                     SettingsRow(
                         icon = Icons.Default.AccountBox,

@@ -21,7 +21,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -43,7 +42,6 @@ fun AccountHistoryScreen(
     viewModel: ProfileViewModel,
     onBack: () -> Unit
 ) {
-    val gradient = CuidaleThemeExtras.gradient
     val customColors = CuidaleThemeExtras.customColors
     val shadowPalette = CuidaleThemeExtras.shadows
 
@@ -52,7 +50,7 @@ fun AccountHistoryScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(colors = listOf(gradient.top, gradient.bottom)))
+            .background(CuidaleThemeExtras.screenBackground)
     ) {
         Column(
             modifier = Modifier
@@ -66,38 +64,27 @@ fun AccountHistoryScreen(
                     .padding(vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.background(Color.Black.copy(alpha = 0.15f), CircleShape)
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back), tint = Color.White)
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.cd_back), tint = MaterialTheme.colorScheme.primary)
                 }
                 Text(
                     text = stringResource(R.string.account_history_title),
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(start = 16.dp)
                 )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            if (history.isEmpty()) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
-                        com.example.cuidaleapp.ui.components.CuidaleEmptyState(
-                            stringResource(R.string.account_history_empty), "", Icons.Default.History
-                        )
-                    }
-                }
-            } else {
+            if (history.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(
                         onClick = { viewModel.clearAllHistory() },
-                        colors = ButtonDefaults.textButtonColors(contentColor = Color.White)
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                     ) {
                         Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -105,16 +92,31 @@ fun AccountHistoryScreen(
                     }
                 }
 
+            }
+
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = history.isEmpty(),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    com.example.cuidaleapp.ui.components.CuidaleEmptyState(
+                        title = stringResource(R.string.account_history_empty),
+                        subtitle = "",
+                        icon = Icons.Default.History,
+                        containerColor = Color.Transparent
+                    )
+                }
                 LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = 32.dp)
                 ) {
                     items(history, key = { it.id }) { entry ->
                         HardShadowPanel(
+                            modifier = Modifier.animateItem(),
                             backgroundColor = customColors.panelBackground,
                             shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = 0.15f),
-                            cornerRadius = 16.dp
+                            cornerRadius = 24.dp
                         ) {
                             Column(
                                 modifier = Modifier
@@ -142,18 +144,16 @@ fun AccountHistoryScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
                                                 text = entry.title,
                                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = MaterialTheme.colorScheme.onSurface
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f)
                                             )
-                                            IconButton(
-                                                onClick = { viewModel.deleteHistoryEntry(entry.id) },
-                                                modifier = Modifier.size(32.dp)
-                                            ) {
+                                            IconButton(onClick = { viewModel.deleteHistoryEntry(entry.id) }) {
                                                 Icon(
                                                     Icons.Default.DeleteOutline,
                                                     contentDescription = stringResource(R.string.tareas_cd_eliminar),
@@ -176,7 +176,7 @@ fun AccountHistoryScreen(
                                         Text(
                                             text = formatTimestamp(entry.timestamp),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }

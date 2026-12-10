@@ -1211,6 +1211,8 @@ exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
   const solicitudId = String(d.solicitudId || "");
   if (!solicitudId || solicitudId.includes("/")) throw new HttpsError("invalid-argument", "Falta el contrato.");
   if (d.accion) {
+    if (d.accion === "detalle_dia") return detalleDiaTurno(uid, solicitudId, d.fecha);
+    if (d.accion === "responder_cambio_dia") return responderCambioDia(uid, solicitudId, d);
     if (["proponer_horario", "responder_horario"].includes(d.accion)) return gestionarHorario(uid, solicitudId, d);
     if (!["consultar", "iniciar", "cerrar"].includes(d.accion)) {
       throw new HttpsError("invalid-argument", "Acción de turno inválida.");
@@ -1467,6 +1469,148 @@ function tareaProgramadaPara(tarea, fecha) {
     return dias.includes(dia.getUTCDate()) && (!meses.length || meses.includes(dia.getUTCMonth() + 1));
   }
   return true;
+}
+
+async function responderCambioDia(uid, solicitudId, datos) {
+  if (typeof datos.acepta !== "boolean" || typeof datos.modificacionId !== "string") {
+    throw new HttpsError("invalid-argument", "Selecciona una propuesta válida.");
+  }
+  const solRef = db().collection("solicitudes").doc(solicitudId);
+  const horarioRef = db().collection("horarios_contrato").doc(solicitudId);
+  const jornadaRef = db().collection("turnos_en_curso").doc(solicitudId);
+  const respuesta = await db().runTransaction(async (tx) => {
+    const sol = (await tx.get(solRef)).data();
+    if (!sol || sol.estado !== "cerrada" || ![sol.representanteUid, sol.cuidadorUid].includes(uid)) {
+      throw new HttpsError("permission-denied", "La propuesta pertenece a otro contrato.");
+    }
+    const cambios = sol.modificaciones || [];
+    const cambio = cambios.find((item) => item.id === datos.modificacionId);
+    if (!cambio || cambio.tipo !== "DIA_PUNTUAL" || cambio.estado !== "PENDIENTE" ||
+        cambio.solicitadoPorUid === uid || ![sol.representanteUid, sol.cuidadorUid].includes(cambio.solicitadoPorUid)) {
+      throw new HttpsError("failed-precondition", "La propuesta ya no se puede responder.");
+    }
+    if (datos.acepta) {
+      const fecha = cambio.fechaAfectada;
+      if (!fechaCalendario(fecha) || fecha < fechaHoyCL()) {
+        throw new HttpsError("failed-precondition", "El día de la propuesta ya pasó.");
+      }
+      if (cambio.solicitadoPorUid !== sol.representanteUid && cambios.some((item) =>
+        item.estado === "PENDIENTE" && item.solicitadoPorUid === sol.representanteUid && item.fechaAfectada === fecha
+      )) {
+        throw new HttpsError("failed-precondition", "Primero debe resolverse la propuesta del representante para ese día.");
+      }
+      const horario = (await tx.get(horarioRef)).data();
+      const jornada = (await tx.get(jornadaRef)).data();
+      const previos = await tx.get(db().collection("turnos").where("solicitudId", "==", solicitudId));
+      if (jornada?.fecha === fecha || previos.docs.some((doc) => doc.data().fecha === fecha)) {
+        throw new HttpsError("failed-precondition", "Ese día ya tiene un turno registrado.");
+      }
+      if (horario?.turnos && (Object.keys(horario.turnos).length || horario.propuesta?.estado === "aceptada")) {
+        const vigente = horario.turnos[fecha];
+        const entrada = cambio.nuevoHorarioEntrada || vigente?.entrada;
+        const salida = cambio.nuevoHorarioSalida || vigente?.salida;
+        const horaValida = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+        if (!cambio.cancelaTurno && (!horaValida.test(entrada) || !horaValida.test(salida) || entrada === salida)) {
+          throw new HttpsError("failed-precondition", "La propuesta necesita un horario válido.");
+        }
+        const turnos = { ...horario.turnos };
+        if (cambio.cancelaTurno) delete turnos[fecha];
+        else turnos[fecha] = {
+          dia: fecha, entrada, salida, frecuencia: vigente?.frecuencia || horario.propuesta?.frecuencia || "turno",
+          tarifaHora: vigente?.tarifaHora || horario.propuesta?.tarifaHora || sol.tarifaHora
+        };
+        const { desde, hasta } = periodoCalendario(fecha, "semana");
+        if (Object.keys(turnos).filter((dia) => dia >= desde && dia < hasta).length > 6) {
+          throw new HttpsError("failed-precondition", "Debe quedar al menos un día libre esa semana.");
+        }
+        tx.update(horarioRef, { turnos, updatedAt: FieldValue.serverTimestamp() });
+      }
+    }
+    const esPrioritaria = datos.acepta && cambio.solicitadoPorUid === sol.representanteUid;
+    tx.update(solRef, { modificaciones: cambios.map((item) => {
+      if (item.id === cambio.id) {
+        return { ...item, estado: datos.acepta ? "ACEPTADO" : "RECHAZADO", respondidoPorUid: uid };
+      }
+      if (esPrioritaria && item.estado === "PENDIENTE" && item.tipo === "DIA_PUNTUAL" &&
+          item.solicitadoPorUid === sol.cuidadorUid && item.fechaAfectada === cambio.fechaAfectada) {
+        return { ...item, estado: "RECHAZADO", respondidoPorUid: uid };
+      }
+      return item;
+    }) });
+    return { receptor: cambio.solicitadoPorUid, fecha: cambio.fechaAfectada };
+  });
+  await notificar(respuesta.receptor, "modificacion_horario_respuesta", uid, {
+    titulo: datos.acepta ? "Cambio de horario aceptado" : "Cambio de horario rechazado",
+    texto: `Fecha de la propuesta: ${respuesta.fecha}.`,
+    solicitudId
+  });
+  return { ok: true };
+}
+
+async function detalleDiaTurno(uid, solicitudId, fecha) {
+  if (!fechaCalendario(fecha)) throw new HttpsError("invalid-argument", "Selecciona una fecha válida.");
+  const solRef = db().collection("solicitudes").doc(solicitudId);
+  const sol = (await solRef.get()).data();
+  const porSolicitud = (coleccion) => db().collection(coleccion).where("solicitudId", "==", solicitudId);
+  const esParte = (item) => [item.representanteUid, item.cuidadorUid].includes(uid);
+  const autorizado = sol ? esParte(sol) :
+    (await porSolicitud("historial_servicios").get()).docs.some((doc) => esParte(doc.data()));
+  if (!autorizado) throw new HttpsError("permission-denied", "El turno pertenece a otro contrato.");
+
+  const [turnos, jornadaDoc, informes, registros, plantillas, historicos] = await Promise.all([
+    porSolicitud("turnos").get(),
+    db().collection("turnos_en_curso").doc(solicitudId).get(),
+    porSolicitud("informes_servicios").get(),
+    solRef.collection("registros_tareas").where("fecha", "==", fecha).get(),
+    solRef.collection("tareas_servicio").get(),
+    porSolicitud("historial_turnos").get()
+  ]);
+  const turno = turnos.docs.map((doc) => doc.data()).find((item) => item.fecha === fecha);
+  const historico = historicos.docs.map((doc) => doc.data()).find((item) => item.fecha === fecha);
+  const jornada = jornadaDoc.data();
+  const marcacion = jornada?.fecha === fecha ? jornada : null;
+  const informesDia = informes.docs.map((doc) => doc.data()).filter((item) => item.fecha === fecha);
+  const revision = turno?.revisionTurno;
+  const observaciones = [
+    turno?.comentario,
+    historico?.comentario,
+    typeof historico?.observaciones === "string" ? historico.observaciones : null,
+    ...Object.values(turno?.observaciones || {}),
+    ...informesDia.map((informe) => informe.observacionesGenerales)
+  ].filter((texto) => typeof texto === "string" && texto.trim());
+  const tareas = new Map();
+  for (const informe of informesDia) {
+    for (const tarea of informe.resumenTareas || []) tareas.set(tarea.tareaId || tarea.id, tarea);
+  }
+  for (const doc of registros.docs) {
+    const tarea = doc.data();
+    tareas.set(tarea.tareaId || doc.id, tarea);
+  }
+  return {
+    realizado: Boolean(turno || marcacion?.cerradoMs || informesDia.length || historico),
+    enCurso: Boolean(marcacion && !marcacion.cerradoMs),
+    entradaHistorica: typeof historico?.entrada === "string" ? historico.entrada : "",
+    salidaHistorica: typeof historico?.salida === "string" ? historico.salida : "",
+    acciones: (Array.isArray(historico?.acciones) ? historico.acciones : []).filter((accion) => typeof accion === "string"),
+    inicioMs: revision?.inicioMs || marcacion?.inicioMs || 0,
+    cierreMs: revision?.cierreMs || marcacion?.cerradoMs || 0,
+    horas: turno?.horasTrabajadas || 0,
+    observaciones: [...new Set(observaciones)],
+    tareas: [...tareas.values()].map((tarea) => ({
+      titulo: tarea.titulo || "Tarea",
+      descripcion: tarea.descripcion || "",
+      horario: tarea.horarioPrevisto || "",
+      notas: tarea.notas || tarea.motivoPostergacion || "",
+      estado: tarea.completada ? "Realizada" : tarea.postergada ? "Postergada" : "Pendiente",
+      fotoUrl: tarea.fotoUrl || "",
+      completadaMs: tarea.fechaCompletado?.toMillis?.() || 0
+    })),
+    previstas: plantillas.docs.filter((doc) => !tareas.has(doc.id) && tareaProgramadaPara(doc.data(), fecha))
+      .map((doc) => {
+        const tarea = doc.data();
+        return { titulo: tarea.titulo || "Tarea", descripcion: tarea.descripcion || "", horario: tarea.horarioInicio || "" };
+      })
+  };
 }
 
 async function registrarTurno(uid, solicitudId, datos) {

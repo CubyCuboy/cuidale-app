@@ -26,6 +26,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import com.example.cuidaleapp.R
 import com.example.cuidaleapp.models.FrecuenciaTarea
 import com.example.cuidaleapp.models.Tarea
@@ -77,16 +78,16 @@ fun TaskItemCard(
                     text = tarea.titulo,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Bold,
-                    color = if (isDark) Color.White else Color.Black
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 val frecuenciaText = getFrecuenciaText(tarea)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Schedule, null, modifier = Modifier.size(12.dp), tint = Color.Gray)
+                    Icon(Icons.Default.Schedule, null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "${tarea.horarioInicio} • $frecuenciaText",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -229,12 +230,6 @@ fun TaskCreationScreen(
     var unidades by remember { mutableStateOf(initialTarea?.unidades ?: "") }
     var viaAdministracion by remember { mutableStateOf(initialTarea?.viaAdministracion ?: "") }
 
-    val initialTime = initialTarea?.horarioInicio?.split(":") ?: listOf("08", "00")
-    val timeState = rememberTimePickerState(
-        initialHour = try { initialTime[0].toInt() } catch (e: Exception) { 8 },
-        initialMinute = try { initialTime[1].toInt() } catch (e: Exception) { 0 },
-        is24Hour = true
-    )
     var horarioStr by remember { mutableStateOf(initialTarea?.horarioInicio ?: "08:00") }
 
     val customColors = CuidaleThemeExtras.customColors
@@ -279,14 +274,22 @@ fun TaskCreationScreen(
     }
 
     if (showTimePicker) {
-        CuidaleTimePickerDialog(
-            onDismiss = { showTimePicker = false },
-            onConfirm = {
-                horarioStr = String.format(Locale.getDefault(), "%02d:%02d", timeState.hour, timeState.minute)
-                showTimePicker = false
-            }
-        ) {
-            TimeInput(state = timeState)
+        val initialTime = horarioStr.split(":")
+        val h = try { initialTime[0].toInt() } catch (e: Exception) { 8 }
+        val m = try { initialTime[1].toInt() } catch (e: Exception) { 0 }
+        val context = LocalContext.current
+        LaunchedEffect(Unit) {
+            android.app.TimePickerDialog(
+                context,
+                { _, hourOfDay, minute ->
+                    horarioStr = String.format(Locale.getDefault(), "%02d:%02d", hourOfDay, minute)
+                    showTimePicker = false
+                },
+                h, m, true
+            ).apply {
+                setOnCancelListener { showTimePicker = false }
+                setOnDismissListener { showTimePicker = false }
+            }.show()
         }
     }
 

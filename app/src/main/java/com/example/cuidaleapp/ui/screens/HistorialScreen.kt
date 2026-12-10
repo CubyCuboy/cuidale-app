@@ -32,18 +32,18 @@ fun HistorialScreen(
     viewModel: SolicitudViewModel,
     userData: UserData,
     onNavigateBack: () -> Unit,
-    onViewProfile: (String) -> Unit
+    onViewProfile: (String) -> Unit,
+    onViewAgenda: (HistorialServicio) -> Unit
 ) {
     val historial by viewModel.historial.collectAsState()
     var showDeleteAllDialog by remember { mutableStateOf(false) }
     
     var sortOrder by remember { mutableStateOf("fecha_desc") }
     var showSortMenu by remember { mutableStateOf(false) }
-    var filterMode by remember { mutableStateOf("todos") } // "todos", "dia", "semana"
 
     LaunchedEffect(Unit) { viewModel.migrarCalificacionesHistoricas() }
 
-    val sortedHistorial = remember(historial, sortOrder, filterMode) {
+    val sortedHistorial = remember(historial, sortOrder) {
         when (sortOrder) {
             "fecha_desc" -> historial.sortedByDescending { it.fechaTermino }
             "fecha_asc" -> historial.sortedBy { it.fechaTermino }
@@ -128,45 +128,19 @@ fun HistorialScreen(
                 .padding(innerPadding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            // Filtros por Día / Semana / Todos
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FilterChip(
-                        selected = filterMode == "todos",
-                        onClick = { filterMode = "todos" },
-                        label = { Text("Todos", fontSize = 12.sp) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilterChip(
-                        selected = filterMode == "dia",
-                        onClick = { filterMode = "dia" },
-                        label = { Text("Por Día", fontSize = 12.sp) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilterChip(
-                        selected = filterMode == "semana",
-                        onClick = { filterMode = "semana" },
-                        label = { Text("Por Semana", fontSize = 12.sp) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
 
-            if (sortedHistorial.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    com.example.cuidaleapp.ui.components.CuidalePlaceholder(
-                        stringResource(R.string.historial_vacio), "", Icons.Default.History
+            Box(Modifier.fillMaxSize()) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = sortedHistorial.isEmpty(),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    com.example.cuidaleapp.ui.components.CuidaleEmptyState(
+                        title = stringResource(R.string.historial_vacio),
+                        subtitle = "",
+                        icon = Icons.Default.History,
+                        containerColor = Color.Transparent
                     )
                 }
-            } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(24.dp),
@@ -176,9 +150,10 @@ fun HistorialScreen(
                         HistorialCard(
                             item = item,
                             role = userData.rol,
-                            filterMode = filterMode,
                             onDelete = { viewModel.eliminarDelHistorial(item.id, userData.rol) },
                             onViewProfile = { uid -> onViewProfile(uid) },
+                            onViewAgenda = { onViewAgenda(item) },
+                            modifier = Modifier.animateItem(),
                             onRate = { rating, obs ->
                                 viewModel.calificarServicio(item.id, rating, obs)
                             }
@@ -194,15 +169,18 @@ fun HistorialScreen(
 fun HistorialCard(
     item: HistorialServicio,
     role: String,
-    filterMode: String,
     onDelete: () -> Unit,
     onViewProfile: (String) -> Unit,
-    onRate: (Double, String) -> Unit
+    onRate: (Double, String) -> Unit,
+    onViewAgenda: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
+    val currentRating = if (role == "representante") item.calificacion else item.calificacionCuidador
+    val currentObs = if (role == "representante") item.observacionCalificacion else item.observacionCuidador
     var showRatingDialog by remember { mutableStateOf(false) }
-    var ratingVal by remember { mutableStateOf(item.calificacion ?: 5.0) }
-    var obsVal by remember { mutableStateOf(item.observacionCalificacion) }
+    var ratingVal by remember { mutableStateOf(currentRating ?: 5.0) }
+    var obsVal by remember { mutableStateOf(currentObs) }
 
     if (showRatingDialog) {
         AlertDialog(
@@ -237,6 +215,7 @@ fun HistorialCard(
     }
 
     HardShadowPanel(
+        modifier = modifier,
         backgroundColor = CuidaleThemeExtras.customColors.panelBackground,
         shadowColor = Color.Black.copy(alpha = 0.05f)
     ) {
@@ -280,29 +259,11 @@ fun HistorialCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Registro completo de turnos hechos y acciones (según filtro Día / Semana)
-            Surface(
-                color = colors.surfaceVariant.copy(alpha = 0.3f),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(
-                        text = when (filterMode) {
-                            "dia" -> "📅 Registro detallado por Día (Turnos hechos y horas)"
-                            "semana" -> "📊 Resumen agrupado por Semana"
-                            else -> "📋 Registro completo de turnos y acciones"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.primary
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "• Inicio de contrato registrado con éxito.\n• Turnos hechos y ejecutados durante el periodo.\n• Acciones de cuidado y tareas completadas registradas.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.Gray
-                    )
+            if (item.solicitudId.isNotBlank()) {
+                OutlinedButton(onClick = onViewAgenda, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.DateRange, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Ver días y turnos")
                 }
             }
 
@@ -319,8 +280,8 @@ fun HistorialCard(
                             Icon(Icons.Default.Star, null, tint = Color(0xFFFFB300), modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (item.calificacion != null) {
-                                    stringResource(R.string.historial_calificacion_formato, item.calificacion.toString())
+                                text = if (currentRating != null) {
+                                    stringResource(R.string.historial_calificacion_formato, currentRating.toString())
                                 } else {
                                     stringResource(R.string.historial_sin_calificacion)
                                 },
@@ -328,19 +289,34 @@ fun HistorialCard(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        if (role == "representante") {
-                            TextButton(onClick = { showRatingDialog = true }) {
-                                Text(if (item.calificacion == null) stringResource(R.string.historial_calificar) else stringResource(R.string.historial_editar))
-                            }
+                        TextButton(onClick = { showRatingDialog = true }) {
+                            Text(if (currentRating == null) stringResource(R.string.historial_calificar) else stringResource(R.string.historial_editar))
                         }
                     }
-                    if (item.observacionCalificacion.isNotEmpty()) {
+                    if (currentObs.isNotEmpty()) {
                         Text(
-                            text = item.observacionCalificacion,
+                            text = currentObs,
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.Gray,
                             modifier = Modifier.padding(top = 4.dp)
                         )
+                    }
+
+                    val otherRating = if (role == "representante") item.calificacionCuidador else item.calificacion
+                    val otherObs = if (role == "representante") item.observacionCuidador else item.observacionCalificacion
+                    val otherTitle = if (role == "representante") "Calificación del cuidador hacia ti:" else "Calificación del representante:"
+
+                    if (otherRating != null || otherObs.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HorizontalDivider(color = colors.onSurface.copy(alpha = 0.05f))
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(otherTitle, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = colors.primary)
+                        if (otherRating != null) {
+                            Text("Puntuación: $otherRating ★", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (otherObs.isNotEmpty()) {
+                            Text("Observación: $otherObs", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                        }
                     }
                 }
             }

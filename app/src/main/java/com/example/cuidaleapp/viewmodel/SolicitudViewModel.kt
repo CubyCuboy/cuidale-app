@@ -689,21 +689,45 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                 val histDoc = db.collection("historial_servicios").document(historialId).get().await()
                 if (!histDoc.exists()) return@launch
 
+                val myUid = auth.currentUser?.uid ?: return@launch
+                val repUid = histDoc.getString("representanteUid") ?: ""
                 val cuidadorUid = histDoc.getString("cuidadorUid") ?: ""
-                val autor = histDoc.getString("representanteNombre") ?: "Representante"
+                val repNombre = histDoc.getString("representanteNombre") ?: "Representante"
+                val cuidadorNombre = histDoc.getString("cuidadorNombre") ?: "Cuidador"
 
-                histDoc.reference.update(
-                    mapOf(
-                        "calificacion" to calificacion,
-                        "observacionCalificacion" to observacion
-                    )
-                ).await()
+                val isRepresentative = myUid == repUid
+                val isCaregiver = myUid == cuidadorUid
 
-                if (cuidadorUid.isNotBlank()) {
-                    val resenaId = UUID.randomUUID().toString()
-                    db.collection("fichas").document(cuidadorUid).collection("resenas").document(resenaId).set(
+                val targetUid: String
+                val authorName: String
+
+                if (isRepresentative && cuidadorUid.isNotBlank()) {
+                    targetUid = cuidadorUid
+                    authorName = repNombre
+                    histDoc.reference.update(
                         mapOf(
-                            "autorNombre" to autor,
+                            "calificacion" to calificacion,
+                            "observacionCalificacion" to observacion
+                        )
+                    ).await()
+                } else if (isCaregiver && repUid.isNotBlank()) {
+                    targetUid = repUid
+                    authorName = cuidadorNombre
+                    histDoc.reference.update(
+                        mapOf(
+                            "calificacionCuidador" to calificacion,
+                            "observacionCuidador" to observacion
+                        )
+                    ).await()
+                } else {
+                    return@launch
+                }
+
+                if (targetUid.isNotBlank()) {
+                    val resenaId = UUID.randomUUID().toString()
+                    db.collection("fichas").document(targetUid).collection("resenas").document(resenaId).set(
+                        mapOf(
+                            "autorNombre" to authorName,
                             "calificacion" to calificacion,
                             "comentario" to observacion,
                             "fecha" to Timestamp.now(),
@@ -711,13 +735,13 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                         )
                     ).await()
 
-                    val resenasSnapshot = db.collection("fichas").document(cuidadorUid)
+                    val resenasSnapshot = db.collection("fichas").document(targetUid)
                         .collection("resenas").get().await()
                     val notas = resenasSnapshot.documents.mapNotNull { it.getDouble("calificacion") }
                     val promedio = if (notas.isNotEmpty()) notas.average().toFloat() else 0.0f
                     val total = resenasSnapshot.size()
 
-                    val fichaRef = db.collection("fichas").document(cuidadorUid)
+                    val fichaRef = db.collection("fichas").document(targetUid)
                     try {
                         fichaRef.update(
                             mapOf(
@@ -735,22 +759,21 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                         ).await()
                     }
 
-                    // Notificar al cuidador sobre la nueva calificación
-                    val emisorUid = auth.currentUser?.uid ?: ""
+                    // Notificar al receptor sobre la nueva calificación
                     val data = mutableMapOf(
                         "titulo" to "Nueva calificación",
-                        "body" to "$autor te calificó con ${calificacion} ★",
+                        "body" to "$authorName te calificó con ${calificacion} ★",
                         "calificacion" to calificacion.toString()
                     )
                     val notif = Notification(
                         id = UUID.randomUUID().toString(),
                         tipo = "nueva_calificacion",
-                        emisor = emisorUid,
-                        receptor = cuidadorUid,
+                        emisor = myUid,
+                        receptor = targetUid,
                         timestamp = System.currentTimeMillis(),
                         data = data
                     )
-                    db.collection("usuarios").whereEqualTo("uid", cuidadorUid).get().addOnSuccessListener { query ->
+                    db.collection("usuarios").whereEqualTo("uid", targetUid).get().addOnSuccessListener { query ->
                         if (!query.isEmpty) {
                             query.documents[0].reference.collection("notificaciones").document(notif.id).set(notif)
                         }
@@ -851,9 +874,19 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                     estado = "PENDIENTE",
                     createdAt = System.currentTimeMillis()
                 )
-                val listaActualizada = solicitud.modificaciones + nuevaMod
-                db.collection("solicitudes").document(solicitud.id)
-                    .update("modificaciones", listaActualizada).await()
+                val ref = db.collection("solicitudes").document(solicitud.id)
+                db.runTransaction { transaction ->
+                    val actual = transaction.get(ref).toObject(SolicitudCuidado::class.java)
+                        ?: error("No se encontró el contrato")
+                    check(actual.estado == "cerrada" && (uid == actual.representanteUid || uid == actual.cuidadorUid)) {
+                        "Solo las partes de un contrato activo pueden proponer cambios."
+                    }
+                    check(actual.modificaciones.none {
+                        it.estado == "PENDIENTE" && it.tipo == nuevaMod.tipo &&
+                            it.fechaAfectada == nuevaMod.fechaAfectada && it.solicitadoPorUid == uid
+                    }) { "Ya enviaste una propuesta pendiente para esa fecha." }
+                    transaction.update(ref, "modificaciones", actual.modificaciones + nuevaMod)
+                }.await()
 
                 val otroUid = if (uid == solicitud.representanteUid) solicitud.cuidadorUid else solicitud.representanteUid
                 if (!otroUid.isNullOrBlank()) {
@@ -893,6 +926,11 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val modObjetivo = solicitud.modificaciones.find { it.id == modificacionId }
                     ?: throw IllegalStateException("Modificación no encontrada")
+                if (modObjetivo.tipo == TipoModificacionHorario.DIA_PUNTUAL.name) {
+                    com.example.cuidaleapp.utils.FirebaseFunctionsApi.responderCambioDia(solicitud.id, modificacionId, acepta)
+                    onSuccess()
+                    return@launch
+                }
                 val nuevoEstado = if (acepta) "ACEPTADO" else "RECHAZADO"
                 val listaActualizada = solicitud.modificaciones.map { mod ->
                     if (mod.id == modificacionId) mod.copy(estado = nuevoEstado, respondidoPorUid = uid) else mod

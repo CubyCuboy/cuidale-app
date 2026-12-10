@@ -10,10 +10,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.cuidaleapp.models.SolicitudCuidado
+import com.example.cuidaleapp.models.FeriadoConfig
+import com.example.cuidaleapp.models.EstadoAtencionFeriado
 import com.example.cuidaleapp.utils.FirebaseFunctionsApi
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 import com.example.cuidaleapp.utils.MontoUtils
@@ -53,6 +56,13 @@ data class HorarioContrato(
     val propuesta: PropuestaHorario? = null
 )
 
+internal fun HorarioContrato.tieneAgendaAprobada() = turnos.isNotEmpty() || propuesta?.estado == "aceptada"
+
+internal fun HorarioContrato.esDiaLibre(solicitud: SolicitudCuidado, dia: LocalDate): Boolean {
+    if (tieneAgendaAprobada()) return dia.toString() !in turnos
+    return com.example.cuidaleapp.utils.HorarioUtils.proyectarTurnos(solicitud, dia, dia).none { it.esLaborable }
+}
+
 private val diasCortos = listOf("Lu", "Ma", "Mi", "Ju", "Vi", "Sá", "Do")
 private val formatoMes = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.forLanguageTag("es-CL"))
 internal val formatoDia = DateTimeFormatter.ofPattern("EEE d MMM", Locale.forLanguageTag("es-CL"))
@@ -74,7 +84,9 @@ internal fun CalendarioPlan(
     hoy: LocalDate = LocalDate.now(ZoneId.of("America/Santiago")),
     diasModificados: Set<LocalDate> = emptySet(),
     diasCancelados: Set<LocalDate> = emptySet(),
-    mostrarFeriadosChile: Boolean = true
+    mostrarFeriadosChile: Boolean = true,
+    configuracionFeriados: Map<String, FeriadoConfig> = emptyMap(),
+    minMes: YearMonth? = null
 ) {
     val inicio = inicioCalendario(referencia, semanal)
     val dias = if (semanal) 7 else YearMonth.from(inicio).lengthOfMonth()
@@ -82,20 +94,32 @@ internal fun CalendarioPlan(
     val celdas = (0 until (vacios + dias + 6) / 7 * 7).map { indice ->
         (indice - vacios).takeIf { it in 0 until dias }?.let { inicio.plusDays(it.toLong()) }
     }
+    val currentYM = YearMonth.from(inicio)
+    val puedeRetroceder = minMes == null || currentYM.isAfter(minMes)
+
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { onMover(-1) }, modifier = Modifier.size(40.dp)) {
-                Text("‹", style = MaterialTheme.typography.titleLarge)
+            IconButton(
+                onClick = { if (puedeRetroceder) onMover(-1) },
+                enabled = puedeRetroceder,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Text(
+                    "‹",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = if (puedeRetroceder) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
+                )
             }
             Text(
                 if (semanal) "${inicio.format(formatoDia)} – ${inicio.plusDays(6).format(formatoDia)}"
                 else inicio.format(formatoMes).replaceFirstChar { it.uppercase() },
                 modifier = Modifier.weight(1f),
                 textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.titleSmall
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
             )
             IconButton(onClick = { onMover(1) }, modifier = Modifier.size(40.dp)) {
-                Text("›", style = MaterialTheme.typography.titleLarge)
+                Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
             }
         }
         Row(Modifier.fillMaxWidth()) {
@@ -120,36 +144,42 @@ internal fun CalendarioPlan(
                         val marcado = dia in seleccion
                         val modificado = dia in diasModificados
                         val cancelado = dia in diasCancelados
-                        val pasadoRealizado = esPasado && (dia in turnosPasadosRealizados || marcado)
+                        val pasadoRealizado = esPasado && dia in turnosPasadosRealizados
                         val feriado = if (mostrarFeriadosChile) com.example.cuidaleapp.utils.HorarioUtils.getFeriadoInfo(dia) else null
+
+                        val cfg = configuracionFeriados[dia.toString()]
+                        val esNoTrabaja = feriado != null && (cfg?.estadoAtencion == EstadoAtencionFeriado.NO_TRABAJA.name || (cfg == null && feriado.irrenunciable))
 
                         val colors = MaterialTheme.colorScheme
                         val customColors = CuidaleThemeExtras.customColors
                         val (colorFondo, colorTexto) = when {
-                            cancelado -> colors.errorContainer.copy(alpha = 0.45f) to colors.onSurfaceVariant
-                            pasadoRealizado -> CuidaleThemeExtras.successContainer to colors.onSurface
+                            esNoTrabaja -> (if (customColors.isDark) colors.errorContainer.copy(alpha = 0.35f) else Color(0xFFFFEBEE)) to colors.onSurface
+                            cancelado -> (if (customColors.isDark) colors.errorContainer.copy(alpha = 0.45f) else Color(0xFFFFCDD2)) to colors.onSurface
+                            pasadoRealizado -> (if (customColors.isDark) Color(0xFF154D3F) else Color(0xFFCBEFDC)) to colors.onSurface
                             esPasado -> colors.surfaceVariant.copy(alpha = 0.55f) to colors.onSurfaceVariant
-                            feriado?.irrenunciable == true && !marcado -> colors.errorContainer.copy(alpha = 0.7f) to colors.onErrorContainer
-                            feriado != null && !marcado -> customColors.warningContainer to colors.onSurface
+                            feriado != null && !marcado -> (if (customColors.isDark) customColors.warningContainer else Color(0xFFFFF3E0)) to colors.onSurface
                             esHoy && marcado -> colors.primary to colors.onPrimary
-                            marcado -> CuidaleThemeExtras.successContainer to colors.onSurface
-                            esHoy -> colors.primaryContainer to colors.onPrimaryContainer
-                            else -> colors.surface to colors.onSurface
+                            marcado -> (if (customColors.isDark) Color(0xFF154D3F) else Color(0xFFCBEFDC)) to colors.onSurface
+                            esHoy -> (if (customColors.isDark) colors.primaryContainer else Color(0xFFE0F2FE)) to colors.primary
+                            else -> (if (customColors.isDark) colors.surfaceVariant.copy(alpha = 0.6f) else Color.White) to colors.onSurface
                         }
                         val borderColor = when {
-                            cancelado -> colors.error.copy(alpha = 0.6f)
+                            esNoTrabaja -> colors.error
+                            cancelado -> colors.error
                             feriado?.irrenunciable == true -> colors.error
                             feriado != null -> customColors.warning
                             esHoy -> colors.primary
                             marcado || pasadoRealizado -> customColors.success
-                            else -> colors.outline.copy(alpha = 0.55f)
+                            else -> colors.outline.copy(alpha = 0.85f)
                         }
 
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(44.dp)
-                                .selectable(marcado, habilitado(dia), Role.Checkbox) { onDia(dia) },
+                                .selectable(marcado, habilitado(dia) && !esPasado, Role.Checkbox) {
+                                    if (!dia.isBefore(hoy)) onDia(dia)
+                                },
                             shape = MaterialTheme.shapes.small,
                             color = colorFondo,
                             border = androidx.compose.foundation.BorderStroke(
@@ -201,6 +231,7 @@ internal fun CalendarioPlan(
 internal fun observarHorarioContrato(solicitudId: String): State<HorarioContrato> {
     val horario = remember(solicitudId) { mutableStateOf(HorarioContrato()) }
     DisposableEffect(solicitudId) {
+        if (solicitudId.isBlank()) return@DisposableEffect onDispose {}
         val listener = FirebaseFirestore.getInstance().collection("horarios_contrato")
             .document(solicitudId).addSnapshotListener { snap, _ ->
                 horario.value = snap?.toObject(HorarioContrato::class.java) ?: HorarioContrato()
@@ -259,7 +290,7 @@ internal fun HorarioContratoDialog(
 
     AlertDialog(
         onDismissRequest = { if (!ocupado) onCerrar() },
-        title = { Text("Horario del contrato") },
+        title = { Text("Horario del contrato", color = MaterialTheme.colorScheme.onSurface) },
         text = {
             Column(Modifier.heightIn(max = 580.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -270,9 +301,9 @@ internal fun HorarioContratoDialog(
                     }
                 }
                 if (editando) {
-                    Text("Hora de entrada y salida en formato de 24 horas (HH:mm).")
-                    Text("Deja al menos un día sin turno por semana, de lunes a domingo.")
-                    Text("La propuesta reemplaza los turnos futuros del período cuando el cuidador la acepte.")
+                    Text("Hora de entrada y salida en formato de 24 horas (HH:mm).", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Deja al menos un día sin turno por semana, de lunes a domingo.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("La propuesta reemplaza los turnos futuros del período cuando el cuidador la acepte.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val horasReferencia = Regex("(\\d{2}:\\d{2}).*?(\\d{2}:\\d{2})").find(solicitud.horarioStr)?.groupValues
                     val entradaDef = horasReferencia?.get(1) ?: "09:00"
                     val salidaDef = horasReferencia?.get(2) ?: "18:00"
@@ -300,7 +331,7 @@ internal fun HorarioContratoDialog(
                         )
                     }
                     seleccion.toSortedMap().forEach { (dia, horas) ->
-                        Text(dia.format(formatoDia), style = MaterialTheme.typography.titleSmall)
+                        Text(dia.format(formatoDia), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(horas.entrada, { valor ->
                                 seleccion = seleccion + (dia to horas.copy(entrada = valor.take(5)))
@@ -310,7 +341,7 @@ internal fun HorarioContratoDialog(
                             }, Modifier.weight(1f), label = { Text("Salida") }, singleLine = true)
                         }
                     }
-                    Text("Frecuencia de pago", style = MaterialTheme.typography.titleSmall)
+                    Text("Frecuencia de pago", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                     frecuencias.entries.chunked(2).forEach { fila ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             fila.forEach { (clave, texto) ->
@@ -321,18 +352,18 @@ internal fun HorarioContratoDialog(
                 } else {
                     val turnos = horario.turnos.values.filter { it.dia >= inicio.toString() && it.dia < fin.toString() }.sortedBy { it.dia }
                     val turnosPasadosRealizados = turnos.map { LocalDate.parse(it.dia) }.filter { it.isBefore(hoy) }.toSet()
-                    Text("Turnos aceptados", style = MaterialTheme.typography.titleSmall)
+                    Text("Turnos aceptados", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                     CalendarioPlan(referencia, semanal, turnos.map { LocalDate.parse(it.dia) }.toSet(), { delta ->
                         referencia = if (semanal) referencia.plusWeeks(delta) else referencia.plusMonths(delta)
                     }, {}, { false }, turnosPasadosRealizados)
-                    if (turnos.isEmpty()) Text("No hay turnos aceptados en este período.")
-                    turnos.forEach { turno -> Text(detalleTurno(turno)) }
+                    if (turnos.isEmpty()) Text("No hay turnos aceptados en este período.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    turnos.forEach { turno -> Text(detalleTurno(turno), color = MaterialTheme.colorScheme.onSurface) }
                     if (propuesta != null) {
                         HorizontalDivider()
-                        Text("Propuesta ${propuesta.estado}", style = MaterialTheme.typography.titleSmall)
-                        Text("Pago ${frecuencias[propuesta.frecuencia]?.lowercase().orEmpty()}")
-                        if (propuesta.tarifaHora > 0) Text("Tarifa acordada: ${MontoUtils.formatClp(propuesta.tarifaHora)} por hora")
-                        propuesta.turnos.forEach { turno -> Text(detalleTurno(turno)) }
+                        Text("Propuesta ${propuesta.estado}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        Text("Pago ${frecuencias[propuesta.frecuencia]?.lowercase().orEmpty()}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (propuesta.tarifaHora > 0) Text("Tarifa acordada: ${MontoUtils.formatClp(propuesta.tarifaHora)} por hora", color = MaterialTheme.colorScheme.onSurface)
+                        propuesta.turnos.forEach { turno -> Text(detalleTurno(turno), color = MaterialTheme.colorScheme.onSurface) }
                         if (!representante && propuesta.estado == "pendiente") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(enabled = !ocupado, onClick = {

@@ -2,6 +2,7 @@ package com.example.cuidaleapp.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
@@ -16,6 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -26,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.cuidaleapp.R
 import com.example.cuidaleapp.models.*
 import com.example.cuidaleapp.ui.components.*
@@ -35,6 +39,7 @@ import com.example.cuidaleapp.utils.ConnectivityObserver
 import com.example.cuidaleapp.utils.ErrorCodes
 import com.example.cuidaleapp.utils.ErrorMessages
 import com.example.cuidaleapp.utils.FirebaseFunctionsApi
+import com.example.cuidaleapp.utils.HorarioUtils
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -68,6 +73,7 @@ fun ActiveServiceTasksScreen(
     var estadoTurno by remember(solicitud.id) { mutableStateOf("") }
     var fechaTurno by remember(solicitud.id) { mutableStateOf("") }
     val turnoIniciado = estadoTurno == "en_curso"
+    val diaLibre = horarioContrato.esDiaLibre(solicitud, HorarioUtils.hoyChile()) && !turnoIniciado
     var registrandoTurno by remember(solicitud.id) { mutableStateOf(false) }
     var comentarioCierre by remember(solicitud.id) { mutableStateOf("") }
     
@@ -87,8 +93,8 @@ fun ActiveServiceTasksScreen(
                 val turno = FirebaseFunctionsApi.registrarTurno(solicitud.id, "consultar")
                 estadoTurno = turno.estado
                 fechaTurno = turno.fecha
-            } catch (e: com.google.firebase.functions.FirebaseFunctionsException) {
-                snackbarHostState.showSnackbar(e.message ?: "No se pudo consultar el turno.")
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
             }
         }
     }
@@ -120,7 +126,8 @@ fun ActiveServiceTasksScreen(
             }
         }
     }
-    LaunchedEffect(solicitud.id) {
+    LaunchedEffect(solicitud.id, diaLibre) {
+        if (diaLibre) return@LaunchedEffect
         tareasViewModel.cargarTareasServicio(solicitud.id)
         tareasViewModel.generarInstanciasParaHoy(solicitud.id, solicitud.pacienteFichaId)
         tareasViewModel.cargarTareasDelDia(solicitud.id)
@@ -180,6 +187,11 @@ fun ActiveServiceTasksScreen(
                         }
                     },
                     actions = {
+                        if (!isSelectionMode && !isCreatingTask) {
+                            IconButton(onClick = { onNavigateToHorarios(solicitud) }) {
+                                Icon(Icons.Default.DateRange, "Horario del contrato", tint = Color.White)
+                            }
+                        }
                         if (isRepresentative && !isSelectionMode && tareasHoy.isNotEmpty() && isOnline && !isCreatingTask) {
                             IconButton(onClick = { isSelectionMode = true }) {
                                 Icon(Icons.Default.Checklist, stringResource(R.string.tareas_cd_seleccionar), tint = Color.White)
@@ -211,15 +223,7 @@ fun ActiveServiceTasksScreen(
         },
         floatingActionButton = {
             Column(horizontalAlignment = Alignment.End) {
-                if (!isSelectionMode && !isCreatingTask) {
-                    ExtendedFloatingActionButton(
-                        onClick = { mostrarHorario = true },
-                        icon = { Icon(Icons.Default.DateRange, contentDescription = null) },
-                        text = { Text("Horario del contrato") }
-                    )
-                    Spacer(Modifier.height(12.dp))
-                }
-                if (!isRepresentative && !isSelectionMode && isOnline && !isCreatingTask && estadoTurno != "cerrado") {
+                if (!diaLibre && !isRepresentative && !isSelectionMode && isOnline && !isCreatingTask && (turnoIniciado || estadoTurno == "programado")) {
                     val todasTareasListas = tareasHoy.isNotEmpty() && tareasHoy.all { it.completada }
                     ExtendedFloatingActionButton(
                         onClick = {
@@ -232,7 +236,8 @@ fun ActiveServiceTasksScreen(
                                                 val turno = FirebaseFunctionsApi.registrarTurno(solicitud.id, "iniciar")
                                                 estadoTurno = turno.estado
                                                 fechaTurno = turno.fecha
-                                            } catch (e: com.google.firebase.functions.FirebaseFunctionsException) {
+                                            } catch (e: Exception) {
+                                                if (e is kotlinx.coroutines.CancellationException) throw e
                                                 snackbarHostState.showSnackbar(e.message ?: "No se pudo iniciar el turno.")
                                             } finally {
                                                 registrandoTurno = false
@@ -243,7 +248,7 @@ fun ActiveServiceTasksScreen(
                                         showCobroDialog = true
                                     }
                                     else -> {
-                                        mostrarHorario = true
+                                        onNavigateToHorarios(solicitud)
                                     }
                                 }
                             }
@@ -254,12 +259,11 @@ fun ActiveServiceTasksScreen(
                         text = { Text(when {
                             !turnoIniciado -> "Iniciar turno"
                             turnoIniciado && todasTareasListas -> "Finalizar y cobrar turno"
-                            else -> "Ver turno"
+                            else -> "Ver horario"
                         }) }
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
                 }
-                if (isRepresentative && !isSelectionMode && isOnline && !isCreatingTask) {
+                if (!diaLibre && isRepresentative && !isSelectionMode && isOnline && !isCreatingTask) {
                     FloatingActionButton(
                         onClick = { showCreateDialog = TipoTarea.OTRO },
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -281,7 +285,15 @@ fun ActiveServiceTasksScreen(
 
 
 
-            if (isCreatingTask) {
+            if (diaLibre) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CuidaleEmptyState(
+                        title = "Día libre",
+                        subtitle = "Hoy no hay un turno programado para este servicio.",
+                        icon = Icons.Default.DateRange
+                    )
+                }
+            } else if (isCreatingTask) {
                 val initialTarea = editingRegistro?.let {
                     Tarea(id = it.tareaId, titulo = it.titulo, tipo = it.tipo, horarioInicio = it.horarioPrevisto, descripcion = it.descripcion, frecuencia = it.frecuencia, exigirFoto = it.exigirFoto)
                 }
@@ -730,7 +742,8 @@ fun ActiveServiceTasksScreen(
                                 estadoTurno = "cerrado"
                                 tareasViewModel.generarInformeFinal(solicitud.id, currentUserId, comentarioCierre, otherUid, turno.fecha) {}
                                 snackbarHostState.showSnackbar("Turno cerrado. El representante puede revisar el cobro.")
-                            } catch (e: com.google.firebase.functions.FirebaseFunctionsException) {
+                            } catch (e: Exception) {
+                                if (e is kotlinx.coroutines.CancellationException) throw e
                                 snackbarHostState.showSnackbar(e.message ?: "No se pudo cerrar el turno.")
                             } finally {
                                 registrandoTurno = false
@@ -886,15 +899,18 @@ fun DailyTaskCard(
     }
     val isDark = CuidaleThemeExtras.customColors.isDark
     
-    HardShadowPanel(
-        backgroundColor = if (isDark) Color(0xFF1E1F22) else Color.White,
-        shadowColor = if (isSelected) statusColor.copy(alpha = 0.4f) else Color.Black.copy(alpha = 0.05f),
-        cornerRadius = 20.dp,
-        shadowOffset = 3.dp,
-        contentPadding = PaddingValues(0.dp),
-        modifier = Modifier.clickable { 
-            if (isSelectionMode) onToggleSelection() else expanded = !expanded 
-        }
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = CuidaleThemeExtras.requestSurface,
+        border = BorderStroke(
+            if (isSelected) 2.dp else 1.dp,
+            if (isSelected) statusColor else CuidaleThemeExtras.requestBorder
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { 
+                if (isSelectionMode) onToggleSelection() else expanded = !expanded 
+            }
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -929,13 +945,13 @@ fun DailyTaskCard(
                         text = registro.titulo,
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold,
-                        color = if (isDark) Color.White else Color.Black
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = stringResource(R.string.tareas_horario, registro.horarioPrevisto),
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.Gray
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         if (registro.completada && registro.postergada) {
                             Spacer(modifier = Modifier.width(8.dp))
@@ -992,7 +1008,7 @@ fun DailyTaskCard(
                     Text(
                         text = if (registro.descripcion.isNotBlank()) registro.descripcion else stringResource(R.string.tareas_sin_indicaciones),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (isDark) Color.LightGray else Color.DarkGray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     if (registro.postergada && registro.motivoPostergacion.isNotBlank()) {
@@ -1012,7 +1028,7 @@ fun DailyTaskCard(
                         Text(
                             text = stringResource(R.string.tareas_motivo, registro.motivoPostergacion),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (isDark) Color.LightGray else Color.DarkGray
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
@@ -1027,7 +1043,7 @@ fun DailyTaskCard(
                         Text(
                             text = registro.notas,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (isDark) Color.LightGray else Color.DarkGray
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
@@ -1116,109 +1132,447 @@ fun DailyTaskCard(
 @Composable
 fun SeguimientoDiarioTurnoCard(
     solicitud: SolicitudCuidado,
-    tareasHoy: List<RegistroTarea>
+    tareasHoy: List<RegistroTarea>,
+    modifier: Modifier = Modifier
 ) {
-    val hoyStr = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", java.util.Locale("es", "ES")))
+    val customColors = CuidaleThemeExtras.customColors
+    val isDark = customColors.isDark
+    val shadowPalette = CuidaleThemeExtras.shadows
+    
+    val hoyStr = remember {
+        java.time.LocalDate.now().format(
+            java.time.format.DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", java.util.Locale("es", "ES"))
+        ).replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale("es", "ES")) else it.toString() }
+    }
+
     val totalTareas = tareasHoy.size
     val completadasCount = tareasHoy.count { it.completada }
+    val pospuestasCount = tareasHoy.count { it.postergada && !it.completada }
+    val pendientesCount = tareasHoy.count { !it.completada && !it.postergada }
     val progreso = if (totalTareas > 0) completadasCount.toFloat() / totalTareas else 0f
+    val porcentajeInt = (progreso * 100).toInt()
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+    val cardBg = if (isDark) customColors.panelBackground else MaterialTheme.colorScheme.surface
+    val borderClr = if (isDark) MaterialTheme.colorScheme.outline.copy(alpha = 0.3f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+
+    HardShadowPanel(
+        backgroundColor = cardBg,
+        shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = if (isDark) 0.25f else 0.15f),
+        cornerRadius = 20.dp,
+        modifier = modifier.fillMaxWidth().padding(bottom = 12.dp),
+        contentPadding = PaddingValues(16.dp)
     ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                    modifier = Modifier.size(48.dp)
+        // --- HEADER CON ICONO Y METADATOS ---
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                modifier = Modifier.size(48.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Analytics,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.School, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                    Text(
+                        text = "Seguimiento Diario de Turno",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    // Badge de estado global del día
+                    val (badgeText, badgeBg, badgeFg) = when {
+                        totalTareas == 0 -> Triple("Sin tareas", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+                        completadasCount == totalTareas -> Triple("Completado", customColors.success.copy(alpha = 0.15f), customColors.success)
+                        completadasCount > 0 -> Triple("En curso", MaterialTheme.colorScheme.primary.copy(alpha = 0.15f), MaterialTheme.colorScheme.primary)
+                        else -> Triple("Pendiente", customColors.warning.copy(alpha = 0.15f), customColors.warning)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = badgeBg,
+                        border = BorderStroke(1.dp, badgeFg.copy(alpha = 0.4f))
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = badgeFg,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
                     }
                 }
-                Column(Modifier.weight(1f)) {
-                    Text("Seguimiento Diario de Turno", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(hoyStr.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                Spacer(Modifier.height(2.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Event,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = hoyStr,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (solicitud.nombrePaciente.isNotBlank()) {
+                        Text("•", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = solicitud.nombrePaciente,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Progreso: $completadasCount de $totalTareas tareas", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                Text("${(progreso * 100).toInt()}% completado", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // --- TARJETAS DE MÉTRICAS RÁPIDAS (RESUMEN EN CHIPS) ---
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SeguimientoStatMiniChip(
+                label = "Total",
+                count = totalTareas,
+                icon = Icons.AutoMirrored.Filled.FormatListBulleted,
+                accentColor = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f)
+            )
+            SeguimientoStatMiniChip(
+                label = "Listas",
+                count = completadasCount,
+                icon = Icons.Default.CheckCircle,
+                accentColor = customColors.success,
+                modifier = Modifier.weight(1f)
+            )
+            SeguimientoStatMiniChip(
+                label = "Pendientes",
+                count = pendientesCount,
+                icon = Icons.Default.Schedule,
+                accentColor = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.weight(1f)
+            )
+            SeguimientoStatMiniChip(
+                label = "Pospuestas",
+                count = pospuestasCount,
+                icon = Icons.Default.Update,
+                accentColor = customColors.warning,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // --- BARRA DE PROGRESO MODERNA Y MENSAJE INFORMATIVO ---
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (isDark) Color.White.copy(alpha = 0.04f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                .border(1.dp, borderClr, RoundedCornerShape(14.dp))
+                .padding(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (completadasCount == totalTareas && totalTareas > 0) Icons.Default.TaskAlt else Icons.AutoMirrored.Filled.TrendingUp,
+                        contentDescription = null,
+                        tint = if (completadasCount == totalTareas && totalTareas > 0) customColors.success else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Progreso del día",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (completadasCount == totalTareas && totalTareas > 0) customColors.success.copy(alpha = 0.15f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                ) {
+                    Text(
+                        text = "$porcentajeInt%",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (completadasCount == totalTareas && totalTareas > 0) customColors.success else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
             }
-            Spacer(Modifier.height(6.dp))
+
+            Spacer(Modifier.height(8.dp))
+
             LinearProgressIndicator(
                 progress = { progreso },
-                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(4.dp)),
+                color = if (completadasCount == totalTareas && totalTareas > 0) customColors.success else MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
             )
-            
-            if (tareasHoy.isNotEmpty()) {
-                Spacer(Modifier.height(16.dp))
-                Text("Bloques del día (Materias / Tareas)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(8.dp))
-                
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(horizontal = 2.dp)
+
+            Spacer(Modifier.height(6.dp))
+
+            val motivacionTexto = when {
+                totalTareas == 0 -> "No hay tareas programadas para el día de hoy."
+                completadasCount == totalTareas -> "¡Excelente! Has completado todas las tareas del turno."
+                completadasCount > 0 -> "Completadas $completadasCount de $totalTareas tareas del turno."
+                else -> "Turno iniciado. Completa o posterga las tareas según corresponda."
+            }
+            Text(
+                text = motivacionTexto,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        // --- BLOQUES DEL DÍA (TIMELINE CAROUSEL) ---
+        Spacer(Modifier.height(16.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.ViewTimeline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "Bloques Horarios de Hoy",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        if (tareasHoy.isNotEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp)
+            ) {
+                items(tareasHoy.sortedBy { it.horarioPrevisto }) { tarea ->
+                    SeguimientoTareaBloqueCard(tarea = tarea)
+                }
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (isDark) Color.White.copy(alpha = 0.03f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                border = BorderStroke(1.dp, borderClr),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(tareasHoy.sortedBy { it.horarioPrevisto }) { tarea ->
-                        val estadoColor = when {
-                            tarea.completada -> Color(0xFF4CAF50)
-                            tarea.postergada -> Color(0xFFFF9800)
-                            else -> MaterialTheme.colorScheme.primary
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.5.dp, estadoColor.copy(alpha = 0.4f)),
-                            modifier = Modifier.width(160.dp)
-                        ) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = estadoColor.copy(alpha = 0.15f)
-                                    ) {
-                                        Text(
-                                            text = tarea.horarioPrevisto.ifEmpty { "09:00" },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = estadoColor,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = getIconForTaskType(tarea.tipo),
-                                        contentDescription = null,
-                                        tint = estadoColor,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                Text(
-                                    text = tarea.titulo,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 2,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = when {
-                                        tarea.completada -> "Completada"
-                                        tarea.postergada -> "Pospuesta"
-                                        else -> "Pendiente"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = estadoColor
-                                )
-                            }
-                        }
+                    Icon(
+                        imageVector = Icons.Default.EventAvailable,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Sin tareas asignadas para la jornada.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeguimientoStatMiniChip(
+    label: String,
+    count: Int,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = accentColor.copy(alpha = 0.1f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.25f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = count.toString(),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun SeguimientoTareaBloqueCard(
+    tarea: RegistroTarea,
+    modifier: Modifier = Modifier
+) {
+    val customColors = CuidaleThemeExtras.customColors
+    val estadoColor = when {
+        tarea.completada -> customColors.success
+        tarea.postergada -> customColors.warning
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    val estadoTexto = when {
+        tarea.completada -> "Completada"
+        tarea.postergada -> "Pospuesta"
+        else -> "Pendiente"
+    }
+
+    val estadoIcono = when {
+        tarea.completada -> Icons.Default.Check
+        tarea.postergada -> Icons.Default.History
+        else -> Icons.Default.Schedule
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.5.dp, estadoColor.copy(alpha = 0.4f)),
+        modifier = modifier.width(170.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Fila superior: Hora y tipo de tarea con icono
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = estadoColor.copy(alpha = 0.12f)
+                ) {
+                    Text(
+                        text = tarea.horarioPrevisto.ifEmpty { "09:00" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = estadoColor,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = estadoColor.copy(alpha = 0.15f),
+                    modifier = Modifier.size(26.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = getIconForTaskType(tarea.tipo),
+                            contentDescription = null,
+                            tint = estadoColor,
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
+                }
+            }
+
+            // Título de la tarea
+            Text(
+                text = tarea.titulo,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.heightIn(min = 36.dp)
+            )
+
+            // Chip de estado
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = estadoColor.copy(alpha = 0.12f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = estadoIcono,
+                        contentDescription = null,
+                        tint = estadoColor,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = estadoTexto,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = estadoColor
+                    )
                 }
             }
         }

@@ -107,6 +107,24 @@ object AccountUtils {
         }
     }
 
+    data class PasswordEmail(val address: String, val verified: Boolean)
+
+    fun passwordEmail(
+        providers: List<com.google.firebase.auth.UserInfo>,
+        user: com.example.cuidaleapp.models.UserData
+    ): PasswordEmail? {
+        val address = providers.firstOrNull { it.providerId == "password" }
+            ?.email?.takeIf { it.isNotBlank() } ?: return null
+        val entry = user.linkedAccounts.firstOrNull { normalizeProviderId(it.providerId) == PROVIDER_EMAIL }
+        val verified = if (entry != null) {
+            entry.verificado && normalizeEmail(entry.accountName) == normalizeEmail(address)
+        } else {
+            providers.all { it.providerId == "password" || it.providerId == PROVIDER_FIREBASE } &&
+                user.verificado && normalizeEmail(user.correo) == normalizeEmail(address)
+        }
+        return PasswordEmail(address, verified)
+    }
+
     fun providerDisplayName(providerId: String): String {
         return when (normalizeProviderId(providerId)) {
             PROVIDER_GOOGLE -> PROVIDER_DISPLAY_GOOGLE

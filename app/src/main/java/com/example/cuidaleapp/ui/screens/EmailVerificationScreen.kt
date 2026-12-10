@@ -48,6 +48,7 @@ fun EmailVerificationScreen(
     onVerificationSuccess: () -> Unit,
     onNavigateToLogin: () -> Unit = {},
     finishLabel: String? = null,
+    lockEmail: Boolean = false,
     viewModel: EmailVerificationViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -135,7 +136,8 @@ fun EmailVerificationScreen(
                             onSend = viewModel::sendVerificationCode,
                             isDark = isDark,
                             isLoading = false,
-                            error = error
+                            error = error,
+                            lockEmail = lockEmail
                         )
                     }
                     is VerificationUiState.Step2Code -> {
@@ -182,7 +184,7 @@ fun EmailVerificationScreen(
                             Step1Email(
                                 email = email, onEmailChange = viewModel::onEmailChange, 
                                 onSend = viewModel::sendVerificationCode, isDark = isDark, 
-                                isLoading = false, error = error
+                                isLoading = false, error = error, lockEmail = lockEmail
                             )
                         }
                     }
@@ -201,7 +203,8 @@ fun Step1Email(
     onSend: () -> Unit,
     isDark: Boolean,
     isLoading: Boolean,
-    error: String? = null
+    error: String? = null,
+    lockEmail: Boolean = false
 ) {
     val colors = MaterialTheme.colorScheme
     val shadows = CuidaleThemeExtras.shadows
@@ -239,7 +242,7 @@ fun Step1Email(
                 placeholder = stringResource(R.string.email_generic_placeholder),
                 containerColor = CuidaleThemeExtras.customColors.inputBackground,
                 keyboardType = KeyboardType.Email,
-                enabled = !isLoading,
+                enabled = !isLoading && !lockEmail,
                 isError = error != null
             )
         }

@@ -677,8 +677,8 @@ object HorarioUtils {
             detalleDiario.add(
                 DetalleDiaResumen(
                     fecha = fecha,
-                    horasPlanificadas = hPlan,
-                    horasTrabajadas = hReal,
+                    horasPlanificadas = Math.round(hPlan * 10.0) / 10.0,
+                    horasTrabajadas = Math.round(hReal * 10.0) / 10.0,
                     montoPlanificado = mPlan,
                     montoReal = mReal,
                     estado = proy?.estado ?: EstadoTurnoProyectado.PROGRAMADO

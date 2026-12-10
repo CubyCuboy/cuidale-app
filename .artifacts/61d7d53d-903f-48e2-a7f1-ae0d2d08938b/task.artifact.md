@@ -1,0 +1,5 @@
+- [ ] Update `SolicitudViewModel.calificarServicio` to support mutual rating (representative -> caregiver and caregiver -> representative)
+- [ ] Update `HistorialScreen.kt` & `HistorialCard` to enable rating UI for both representatives and caregivers
+- [ ] Update `ProfileScreen.kt` to show `CalificacionesSection` and average rating/total reviews for both caregivers and representatives
+- [ ] Update `OtherFichaScreen.kt` to load and display ratings and reviews for both caregivers and representatives
+- [ ] Verify project builds successfully and test rating flows

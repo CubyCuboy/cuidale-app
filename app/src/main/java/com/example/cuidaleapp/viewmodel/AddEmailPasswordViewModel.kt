@@ -71,6 +71,10 @@ class AddEmailPasswordViewModel(application: Application) : AndroidViewModel(app
                 val currentUser = auth.currentUser ?: throw Exception("Usuario no autenticado")
                 val uid = currentUser.uid
 
+                val previousPasswordEmail = AccountUtils.passwordEmail(currentUser.providerData, userSession.getUser())
+                val remainsVerified = previousPasswordEmail?.let {
+                    it.verified && AccountUtils.normalizeEmail(it.address) == emailVal
+                } == true
                 val credential = EmailAuthProvider.getCredential(emailVal, passVal)
                 if (currentUser.providerData.any { it.providerId == "password" }) {
                     try {
@@ -86,7 +90,6 @@ class AddEmailPasswordViewModel(application: Application) : AndroidViewModel(app
 
                 val now = System.currentTimeMillis()
                 val currentUserData = userSession.getUser()
-
                 val entry = AccountHistoryEntry(
                     id = java.util.UUID.randomUUID().toString(),
                     action = "provider_linked",
@@ -103,10 +106,12 @@ class AddEmailPasswordViewModel(application: Application) : AndroidViewModel(app
                     emailVal,
                     verificado = false,
                     timestamp = now
-                )
+                ).map {
+                    if (it.providerId == AccountUtils.PROVIDER_EMAIL) it.copy(verificado = remainsVerified) else it
+                }
 
                 val updates = mapOf(
-                    "verificado" to false,
+                    "verificado" to remainsVerified,
                     "linkedAccounts" to newLinked,
                     "accountHistory" to newHistory,
                     "updatedAt" to com.google.firebase.Timestamp.now()
@@ -126,7 +131,7 @@ class AddEmailPasswordViewModel(application: Application) : AndroidViewModel(app
                 }
 
                 val updatedSessionUser = currentUserData.copy(
-                    verificado = false,
+                    verificado = remainsVerified,
                     accountHistory = newHistory,
                     linkedAccounts = newLinked
                 )

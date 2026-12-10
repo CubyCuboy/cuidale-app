@@ -183,6 +183,8 @@ data class HistorialServicio(
     val aceptadoAt: Timestamp? = null,
     val calificacion: Double? = null,
     val observacionCalificacion: String = "",
+    val calificacionCuidador: Double? = null,
+    val observacionCuidador: String = "",
     val montoPagado: Long? = null,
     val cobroId: String? = null,
     val turnoId: String? = null,

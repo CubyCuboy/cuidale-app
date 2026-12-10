@@ -96,6 +96,16 @@ class EmailVerificationViewModel(application: Application) : AndroidViewModel(ap
         _code.value = ""
     }
 
+    fun prepareLinkedEmail(address: String) {
+        val normalized = address.trim().lowercase()
+        if (_email.value.trim().lowercase() == normalized) return
+
+        timerJob?.cancel()
+        clearSavedState()
+        _email.value = normalized
+        _uiState.value = VerificationUiState.Step1Email
+    }
+
     fun onEmailChange(newEmail: String) {
         _email.value = newEmail
         if (_uiState.value is VerificationUiState.Error) {

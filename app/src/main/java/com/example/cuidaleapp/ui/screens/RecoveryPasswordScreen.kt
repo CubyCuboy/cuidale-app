@@ -16,7 +16,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -63,10 +62,9 @@ fun RecoveryPasswordScreen(
         }
     }
     
-    val gradient = CuidaleThemeExtras.gradient
-    val onGradientText = CuidaleThemeExtras.customColors.onGradient
-    val typography = MaterialTheme.typography
 
+    val screenTextColor = MaterialTheme.colorScheme.onSurface
+    val typography = MaterialTheme.typography
     val context = LocalContext.current
 
     val stepsLabels = listOf(
@@ -87,41 +85,37 @@ fun RecoveryPasswordScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(gradient.top, gradient.bottom)))
+            .background(CuidaleThemeExtras.screenBackground)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding()
-                .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top))
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
 
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                horizontalArrangement = Arrangement.Start,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onNavigateBack) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = backButtonLabel,
-                        tint = onGradientText
+                        tint = MaterialTheme.colorScheme.primary
                     )
                 }
+                Text(
+                    text = stringResource(R.string.forgot_password_screen_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(start = 16.dp)
+                )
             }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Text(
-                text = stringResource(R.string.forgot_password_screen_title),
-                style = typography.displaySmall,
-                color = onGradientText,
-                textAlign = TextAlign.Center,
-                lineHeight = typography.displaySmall.lineHeight
-            )
 
             Spacer(modifier = Modifier.height(24.dp))
             
@@ -178,7 +172,7 @@ fun RecoveryPasswordScreen(
                     Text(
                         text = stringResource(R.string.forgot_password_footer_prefix),
                         style = typography.bodyMedium,
-                        color = onGradientText
+                        color = screenTextColor
                     )
                     Text(
                         text = stringResource(R.string.forgot_password_footer_link),
@@ -546,14 +540,14 @@ fun RecoverySuccessStep(
     onLogin: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val onGradientText = CuidaleThemeExtras.customColors.onGradient
+    val screenTextColor = MaterialTheme.colorScheme.onSurface
     val shadows = CuidaleThemeExtras.shadows
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = stringResource(R.string.forgot_password_success_title),
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = onGradientText,
+            color = screenTextColor,
             textAlign = TextAlign.Center
         )
 
