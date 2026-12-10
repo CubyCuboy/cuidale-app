@@ -61,130 +61,6 @@ private fun calcularHorasTotales(solicitud: SolicitudCuidado): Double {
     return HorarioUtils.calcularHorasTurno(entrada, salida).takeIf { it > 0.0 } ?: 8.0
 }
 
-@Composable
-fun CancelContractDialogWithLongPress(
-    onDismiss: () -> Unit,
-    onConfirmCancel: (String) -> Unit
-) {
-    var progress by remember { mutableStateOf(0f) }
-    var isHolding by remember { mutableStateOf(false) }
-    var motivo by remember { mutableStateOf("") }
-    val motivoValido = motivo.trim().length >= 5
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(48.dp))
-                Spacer(modifier = Modifier.height(8.dp))
-                Text("ADVERTENCIA DE CANCELACIÓN", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.error)
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    "Estás a punto de cancelar este contrato y servicio activo. Esta acción es irreversible: finalizará el acuerdo actual, cancelará los turnos programados, quedará registrada en el historial y se notificará a la otra parte de inmediato.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                OutlinedTextField(
-                    value = motivo,
-                    onValueChange = { motivo = it.take(300) },
-                    label = { Text("Motivo de la cancelación (obligatorio)") },
-                    placeholder = { Text("Ej: cambio de ciudad, ya no se requiere el servicio...") },
-                    minLines = 2,
-                    maxLines = 4,
-                    isError = motivo.isNotEmpty() && !motivoValido,
-                    supportingText = {
-                        Text(if (motivo.isNotEmpty() && !motivoValido) "Escribe al menos 5 caracteres." else "La otra parte verá este motivo.")
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    if (motivoValido) "Para confirmar, mantén presionado el botón inferior durante 5 segundos sin soltar."
-                    else "Escribe el motivo para habilitar la confirmación.",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                
-                if (isHolding) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)),
-                        color = MaterialTheme.colorScheme.error,
-                        trackColor = MaterialTheme.colorScheme.error.copy(alpha = 0.2f)
-                    )
-                    Text(
-                        text = "Cancelando... ${(progress * 5).toInt()}s / 5s",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Button(
-                    onClick = {},
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .pointerInput(motivoValido) {
-                            if (!motivoValido) return@pointerInput
-                            detectTapGestures(
-                                onPress = {
-                                    isHolding = true
-                                    progress = 0f
-                                    val startTime = System.currentTimeMillis()
-                                    val durationMs = 5000L
-                                    var completed = false
-                                    try {
-                                        while (currentCoroutineContext()[Job]?.isActive == true) {
-                                            val elapsed = System.currentTimeMillis() - startTime
-                                            progress = (elapsed.toFloat() / durationMs).coerceIn(0f, 1f)
-                                            if (elapsed >= durationMs) {
-                                                completed = true
-                                                break
-                                            }
-                                            delay(50)
-                                        }
-                                    } catch (_: Exception) {}
-                                    isHolding = false
-                                    if (completed) {
-                                        onConfirmCancel(motivo.trim())
-                                    } else {
-                                        progress = 0f
-                                    }
-                                }
-                            )
-                        },
-                    enabled = motivoValido,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Icon(Icons.Default.Lock, null, tint = Color.White)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        if (isHolding) "Mantén presionado (5s)..." else "MANTENER PRESIONADO 5s PARA CANCELAR",
-                        color = Color.White,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 13.sp
-                    )
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                Text("Volver / No cancelar", fontWeight = FontWeight.Bold)
-            }
-        }
-    )
-}
-
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -197,7 +73,8 @@ fun ReviewSolicitudScreen(
     onRedirectToRequests: () -> Unit,
     onNavigateToChat: ((String, String) -> Unit)? = null,
     onNavigateToHistorial: () -> Unit = {},
-    onNavigateToTurnos: () -> Unit = {}
+    onNavigateToTurnos: () -> Unit = {},
+    onTerminarContrato: () -> Unit = {}
 ) {
     val scrollState = rememberScrollState()
     val context = LocalContext.current
@@ -205,8 +82,6 @@ fun ReviewSolicitudScreen(
     var patientFicha by remember { mutableStateOf<Map<String, Any>?>(null) }
     var patientTareas by remember { mutableStateOf<List<com.example.cuidaleapp.models.Tarea>>(emptyList()) }
     var isLoadingFicha by remember { mutableStateOf(true) }
-    var showCancelContractConfirm by remember { mutableStateOf(false) }
-    var cancelando by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val customColors = CuidaleThemeExtras.customColors
@@ -238,31 +113,12 @@ fun ReviewSolicitudScreen(
         }
     }
 
-    if (showCancelContractConfirm) {
-        CancelContractDialogWithLongPress(
-            onDismiss = { showCancelContractConfirm = false },
-            onConfirmCancel = { motivo ->
-                showCancelContractConfirm = false
-                cancelando = true
-                viewModel.cancelarContrato(solicitud.id, motivo) { error ->
-                    cancelando = false
-                    if (error == null) {
-                        android.widget.Toast.makeText(context, "Contrato cancelado. Se notificó a la otra parte.", android.widget.Toast.LENGTH_LONG).show()
-                        onRedirectToRequests()
-                    } else {
-                        scope.launch { snackbarHostState.showSnackbar(error) }
-                    }
-                }
-            }
-        )
-    }
-
     val totalHoras = calcularHorasTotales(solicitud)
     val valorTurnoEstimado = totalHoras * solicitud.tarifaHora
     val tipoDur = solicitud.resolvedTipoDuracion()
     val patron = solicitud.patronSemanal
     val tienePatron = tipoDur != TipoDuracion.TEMPORAL_CORTO && patron != null && patron.diasSemana.isNotEmpty()
-    // Ambas partes pueden cancelar un contrato activo.
+    // Ambas partes pueden solicitar el término; se acuerda con la otra parte desde Horarios y turnos.
     val mostrarCancelar = isAccepted
 
     Scaffold(
@@ -288,23 +144,15 @@ fun ReviewSolicitudScreen(
                         ) {
                             if (mostrarCancelar) {
                                 OutlinedButton(
-                                    onClick = { showCancelContractConfirm = true },
-                                    enabled = !cancelando,
+                                    onClick = onTerminarContrato,
                                     modifier = Modifier.fillMaxWidth().height(48.dp),
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error),
                                     border = BorderStroke(1.dp, colors.error.copy(alpha = 0.6f))
                                 ) {
-                                    if (cancelando) {
-                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.error)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Cancelando contrato...", fontWeight = FontWeight.Bold)
-                                    } else {
-                                        Icon(Icons.Default.Cancel, null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Cancelar contrato", fontWeight = FontWeight.Bold)
-                                        Text("  · mantener 5 s", style = MaterialTheme.typography.labelSmall)
-                                    }
+                                    Icon(Icons.Default.EventBusy, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Terminar contrato", fontWeight = FontWeight.Bold)
                                 }
                             }
                             if (!isAccepted) {
