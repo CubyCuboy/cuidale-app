@@ -1514,11 +1514,14 @@ async function responderCambioDia(uid, solicitudId, datos) {
           throw new HttpsError("failed-precondition", "La propuesta necesita un horario válido.");
         }
         const turnos = { ...horario.turnos };
-        if (cambio.cancelaTurno) delete turnos[fecha];
-        else turnos[fecha] = {
-          dia: fecha, entrada, salida, frecuencia: vigente?.frecuencia || horario.propuesta?.frecuencia || "turno",
-          tarifaHora: vigente?.tarifaHora || horario.propuesta?.tarifaHora || sol.tarifaHora
-        };
+        if (cambio.cancelaTurno) {
+          delete turnos[fecha];
+        } else {
+          turnos[fecha] = {
+            dia: fecha, entrada, salida, frecuencia: vigente?.frecuencia || horario.propuesta?.frecuencia || "turno",
+            tarifaHora: vigente?.tarifaHora || horario.propuesta?.tarifaHora || sol.tarifaHora
+          };
+        }
         const { desde, hasta } = periodoCalendario(fecha, "semana");
         if (Object.keys(turnos).filter((dia) => dia >= desde && dia < hasta).length > 6) {
           throw new HttpsError("failed-precondition", "Debe quedar al menos un día libre esa semana.");
