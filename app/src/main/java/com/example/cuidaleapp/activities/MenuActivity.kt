@@ -86,6 +86,10 @@ sealed class MenuNavigation {
         val abrirTermino: Boolean = false,
         val abrirPropuesta: Boolean = false
     ) : MenuNavigation()
+    data class CancelarContrato(
+        val solicitud: SolicitudCuidado,
+        val returnTo: MenuNavigation = Requests
+    ) : MenuNavigation()
 }
 
 class MenuActivity : ComponentActivity() {
@@ -283,6 +287,7 @@ class MenuActivity : ComponentActivity() {
                     is ActiveTasks -> "ACTIVE_TASKS"
                     is ServiceReport -> "SERVICE_REPORT"
                     is Horarios -> "HORARIOS"
+                    is CancelarContrato -> "CANCELAR_CONTRATO"
                 }
                 AppNavigationState.setScreen(screenName)
             }
@@ -369,6 +374,7 @@ class MenuActivity : ComponentActivity() {
                     is ReviewRequest -> cs.returnTo
                     is ActiveTasks -> Requests
                     is Horarios -> cs.returnTo
+                    is CancelarContrato -> cs.returnTo
                     is ServiceReport -> Requests
                     Billetera -> Main
                     Transferencias -> Billetera
@@ -917,7 +923,19 @@ class MenuActivity : ComponentActivity() {
                                                                 },
                                                                 onNavigateToHistorial = { currentScreen = History(returnTo = cs) },
                                                                 onNavigateToTurnos = { currentScreen = Horarios(cs.solicitud, returnTo = cs) },
-                                                                onTerminarContrato = { currentScreen = Horarios(cs.solicitud, returnTo = cs, abrirTermino = true) }
+                                                                onTerminarContrato = { currentScreen = CancelarContrato(cs.solicitud, returnTo = cs) }
+                                                            )
+                                                        }
+                                                        is CancelarContrato -> {
+                                                            com.example.cuidaleapp.ui.screens.CancelarContratoScreen(
+                                                                solicitud = cs.solicitud,
+                                                                viewModel = solicitudViewModel,
+                                                                chatViewModel = chatViewModel,
+                                                                onNavigateBack = { currentScreen = cs.returnTo },
+                                                                onRedirectToRequests = { currentScreen = Requests },
+                                                                onCrearSolicitudConPlantilla = { _: String ->
+                                                                    currentScreen = CreateRequest(requestId = null, returnTo = Requests)
+                                                                }
                                                             )
                                                         }
                                                         is Chat -> {
@@ -1033,6 +1051,9 @@ class MenuActivity : ComponentActivity() {
                                                                 abrirPropuesta = cs.abrirPropuesta,
                                                                 onVerCobroTermino = { id ->
                                                                     currentScreen = CobroDetalle(id, returnTo = cs.copy(abrirTermino = true, abrirPropuesta = false))
+                                                                },
+                                                                onNavigateToCancelarContrato = { sol ->
+                                                                    currentScreen = CancelarContrato(sol, returnTo = cs)
                                                                 }
                                                             )
                                                         }

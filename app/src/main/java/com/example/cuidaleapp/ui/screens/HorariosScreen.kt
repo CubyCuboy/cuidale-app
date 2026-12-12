@@ -68,7 +68,8 @@ fun HorariosScreen(
     modificacionInicialId: String? = null,
     abrirTerminoInicial: Boolean = false,
     onVerCobroTermino: (String) -> Unit = {},
-    abrirPropuesta: Boolean = false
+    abrirPropuesta: Boolean = false,
+    onNavigateToCancelarContrato: (SolicitudCuidado) -> Unit = {}
 ) {
     val solicitudViva by remember(solicitud.id) {
         solicitudViewModel.observarSolicitud(solicitud.id)
@@ -79,9 +80,10 @@ fun HorariosScreen(
     }.collectAsState(initial = null)
     val sol = historialCambios?.let { contrato.copy(modificaciones = it) } ?: contrato
 
-    var mostrarTermino by remember(sol.id, abrirTerminoInicial) { mutableStateOf(abrirTerminoInicial) }
-    if (mostrarTermino) {
-        TerminoContratoDialog(sol.id, currentUserId, sol.estado, { mostrarTermino = false }, onVerCobroTermino)
+    LaunchedEffect(abrirTerminoInicial) {
+        if (abrirTerminoInicial) {
+            onNavigateToCancelarContrato(sol)
+        }
     }
 
     val horario by observarHorarioContrato(sol.id)
@@ -284,11 +286,16 @@ fun HorariosScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        if (sol.estado in listOf("cerrada", "finalizada") &&
+                        if (sol.estado in listOf("activa", "acordada", "cerrada", "finalizada") &&
                             (currentUserId == sol.representanteUid || currentUserId == sol.cuidadorUid)) {
                             item {
-                                OutlinedButton(onClick = { mostrarTermino = true }, modifier = Modifier.fillMaxWidth()) {
-                                    Text(if (sol.estado == "cerrada") "Terminar contrato" else "Ver cierre y pagos")
+                                OutlinedButton(onClick = { onNavigateToCancelarContrato(sol) }, modifier = Modifier.fillMaxWidth()) {
+                                    val label = when (sol.estado) {
+                                        "cerrada" -> "Terminar contrato / Cierre"
+                                        "finalizada" -> "Ver cierre y pagos"
+                                        else -> "Término de contrato"
+                                    }
+                                    Text(label)
                                 }
                             }
                         }

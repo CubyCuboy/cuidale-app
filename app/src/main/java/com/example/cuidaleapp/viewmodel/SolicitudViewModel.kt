@@ -1,6 +1,7 @@
 package com.example.cuidaleapp.viewmodel
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.cuidaleapp.models.FeriadoConfig
@@ -16,6 +17,7 @@ import com.example.cuidaleapp.models.Turno
 import com.example.cuidaleapp.models.UserData
 import com.example.cuidaleapp.models.Notification
 import com.example.cuidaleapp.utils.HorarioUtils
+import com.example.cuidaleapp.utils.FirebaseFunctionsApi
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -55,6 +57,9 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
     private val _historial = MutableStateFlow<List<HistorialServicio>>(emptyList())
     val historial: StateFlow<List<HistorialServicio>> = _historial
 
+    private val _plantillasSolicitud = MutableStateFlow<List<com.example.cuidaleapp.models.PlantillaSolicitud>>(emptyList())
+    val plantillasSolicitud: StateFlow<List<com.example.cuidaleapp.models.PlantillaSolicitud>> = _plantillasSolicitud
+
     private val _representantesFotos = MutableStateFlow<Map<String, String>>(emptyMap())
     val representantesFotos: StateFlow<Map<String, String>> = _representantesFotos
 
@@ -66,9 +71,11 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
     private var cuidadorSolicitudesListener: ListenerRegistration? = null
     private var misPostulacionesListener: ListenerRegistration? = null
     private var historialListener: ListenerRegistration? = null
+    private var plantillasListener: ListenerRegistration? = null
 
     init {
         initListeners()
+        currentUid?.let { cargarPlantillasSolicitud(it) }
     }
 
     private fun initListeners() {
@@ -1072,11 +1079,225 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         } catch (_: Exception) { }
     }
 
+    fun cargarPlantillasSolicitud(uid: String) {
+        plantillasListener?.remove()
+        plantillasListener = db.collection("usuarios")
+            .document(uid)
+            .collection("plantillas_solicitud")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                val list = snapshot.toObjects(com.example.cuidaleapp.models.PlantillaSolicitud::class.java)
+                    .sortedByDescending { it.createdAt }
+                _plantillasSolicitud.value = list
+            }
+    }
+
+    fun guardarPlantillaSolicitud(sol: com.example.cuidaleapp.models.SolicitudCuidado, onComplete: (() -> Unit)? = null) {
+        val uid = currentUid ?: return
+        viewModelScope.launch {
+            try {
+                val plantillasRef = db.collection("usuarios")
+                    .document(uid)
+                    .collection("plantillas_solicitud")
+                
+                val plantillaId = sol.id.ifBlank { UUID.randomUUID().toString() }
+                val plantilla = com.example.cuidaleapp.models.PlantillaSolicitud(
+                    id = plantillaId,
+                    titulo = "Configuración ${sol.nombrePaciente.ifBlank { "Solicitud" }}",
+                    representanteUid = uid,
+                    pacienteFichaId = sol.pacienteFichaId,
+                    nombrePaciente = sol.nombrePaciente,
+                    fotoPaciente = sol.fotoPaciente,
+                    tipoDuracion = sol.tipoDuracion,
+                    patronSemanal = sol.patronSemanal,
+                    esIndefinido = sol.esIndefinido,
+                    horarioStr = sol.horarioStr,
+                    periodos = sol.periodos,
+                    diasPlanificados = sol.diasPlanificados,
+                    frecuenciaPago = sol.frecuenciaPago,
+                    configuracionFeriados = sol.configuracionFeriados,
+                    exigirFotoTareas = sol.exigirFotoTareas,
+                    createdAt = System.currentTimeMillis()
+                )
+                
+                plantillasRef.document(plantillaId).set(plantilla).await()
+                onComplete?.invoke()
+            } catch (e: Exception) {
+                Log.e("SolicitudViewModel", "Error al guardar plantilla de solicitud", e)
+            }
+        }
+    }
+
+    fun finalizarOCancelarContratoExplicito(
+        solicitud: com.example.cuidaleapp.models.SolicitudCuidado,
+        motivo: String,
+        fechaTerminoPersonalizada: String? = null,
+        calificacion: Double? = null,
+        observacion: String = "",
+        chatViewModel: ChatViewModel? = null,
+        onSuccess: () -> Unit,
+        onError: ((String) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            _isLoading.value = true
+            try {
+                val hoyStr = fechaTerminoPersonalizada?.ifBlank { null }
+                    ?: java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date())
+                
+                val solRef = db.collection("solicitudes").document(solicitud.id)
+                
+                solRef.set(
+                    mapOf(
+                        "estado" to "finalizada",
+                        "motivoCierre" to motivo,
+                        "fechaEfectivaTermino" to hoyStr
+                    ),
+                    SetOptions.merge()
+                ).await()
+
+                try {
+                    FirebaseFunctionsApi.gestionarTermino(
+                        solicitudId = solicitud.id,
+                        accion = "proponer_termino",
+                        fecha = hoyStr,
+                        motivo = motivo
+                    )
+                } catch (_: Exception) { }
+
+                guardarPlantillaSolicitud(solicitud)
+
+                val histDoc = db.collection("historial_servicios").document(solicitud.id)
+                val isRep = currentUid == solicitud.representanteUid
+                val histData = mutableMapOf<String, Any?>(
+                    "id" to solicitud.id,
+                    "solicitudId" to solicitud.id,
+                    "representanteUid" to solicitud.representanteUid,
+                    "representanteNombre" to solicitud.representanteNombre,
+                    "cuidadorUid" to solicitud.cuidadorUid,
+                    "cuidadorNombre" to solicitud.cuidadorNombre,
+                    "pacienteNombre" to solicitud.nombrePaciente,
+                    "fechaTermino" to Timestamp.now(),
+                    "fechaEfectivaTermino" to hoyStr,
+                    "estadoFinal" to "finalizada"
+                )
+                if (calificacion != null && calificacion > 0) {
+                    if (isRep) {
+                        histData["calificacion"] = calificacion
+                        histData["observacionCalificacion"] = observacion
+                    } else {
+                        histData["calificacionCuidador"] = calificacion
+                        histData["observacionCuidador"] = observacion
+                    }
+                }
+                histDoc.set(histData, SetOptions.merge()).await()
+
+                if (calificacion != null && calificacion > 0) {
+                    val targetUid = if (isRep) solicitud.cuidadorUid else solicitud.representanteUid
+                    if (!targetUid.isNullOrBlank()) {
+                        val calDocRef = db.collection("usuarios")
+                            .document(targetUid)
+                            .collection("calificaciones")
+                            .document(solicitud.id)
+                        
+                        val autorNombre = if (isRep) solicitud.representanteNombre else solicitud.cuidadorNombre
+                        val calData = mapOf(
+                            "id" to solicitud.id,
+                            "solicitudId" to solicitud.id,
+                            "autorUid" to (currentUid ?: ""),
+                            "autorNombre" to autorNombre,
+                            "calificacion" to calificacion,
+                            "observacion" to observacion,
+                            "fecha" to Timestamp.now(),
+                            "rolAutor" to (if (isRep) "representante" else "cuidador")
+                        )
+                        calDocRef.set(calData, SetOptions.merge()).await()
+                    }
+                }
+
+                val targetUid = if (isRep) solicitud.cuidadorUid else solicitud.representanteUid
+                if (!targetUid.isNullOrBlank()) {
+                    val myUid = currentUid ?: ""
+                    val chatId = if (myUid < targetUid) "${myUid}_$targetUid" else "${targetUid}_$myUid"
+                    chatViewModel?.limpiarChatPorTerminoContrato(chatId, solicitud, motivo)
+                }
+
+                _isLoading.value = false
+                onSuccess()
+            } catch (e: Exception) {
+                _isLoading.value = false
+                Log.e("SolicitudViewModel", "Error al finalizar/cancelar contrato", e)
+                onError?.invoke(e.localizedMessage ?: "Error al procesar la cancelación")
+            }
+        }
+    }
+
+    fun extenderContrato(
+        solicitud: com.example.cuidaleapp.models.SolicitudCuidado,
+        nuevaFechaFinMillis: Long?,
+        nuevosDiasPlanificados: List<String> = emptyList(),
+        hacerIndefinido: Boolean = false,
+        onSuccess: () -> Unit,
+        onError: ((String) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            _isLoading.value = true
+            try {
+                val solRef = db.collection("solicitudes").document(solicitud.id)
+                val updates = mutableMapOf<String, Any?>()
+                
+                if (hacerIndefinido) {
+                    updates["esIndefinido"] = true
+                    updates["tipoDuracion"] = com.example.cuidaleapp.models.TipoDuracion.INDEFINIDO.name
+                    updates["fechaFin"] = null
+                } else if (nuevaFechaFinMillis != null && nuevaFechaFinMillis > 0) {
+                    updates["fechaFin"] = Timestamp(java.util.Date(nuevaFechaFinMillis))
+                    if (solicitud.tipoDuracion == com.example.cuidaleapp.models.TipoDuracion.TEMPORAL_CORTO.name) {
+                        updates["tipoDuracion"] = com.example.cuidaleapp.models.TipoDuracion.PLAZO_FIJO.name
+                    }
+                }
+
+                if (nuevosDiasPlanificados.isNotEmpty()) {
+                    val combinados = (solicitud.diasPlanificados + nuevosDiasPlanificados).distinct().sorted()
+                    updates["diasPlanificados"] = combinados
+                }
+
+                updates["estado"] = if (solicitud.cuidadorUid.isNullOrBlank()) "abierta" else "cerrada"
+
+                solRef.set(updates, SetOptions.merge()).await()
+
+                val isRep = currentUid == solicitud.representanteUid
+                val targetUid = if (isRep) solicitud.cuidadorUid else solicitud.representanteUid
+                if (!targetUid.isNullOrBlank()) {
+                    enviarNotificacionUsuario(
+                        targetUid = targetUid,
+                        tipo = "extension_contrato",
+                        emisorUid = currentUid ?: "",
+                        data = mapOf(
+                            "solicitudId" to solicitud.id,
+                            "titulo" to "Extensión de contrato",
+                            "texto" to "Se ha extendido el período de servicio para el paciente ${solicitud.nombrePaciente}"
+                        )
+                    )
+                }
+
+                _isLoading.value = false
+                onSuccess()
+            } catch (e: Exception) {
+                _isLoading.value = false
+                Log.e("SolicitudViewModel", "Error al extender contrato", e)
+                onError?.invoke(e.localizedMessage ?: "Error al extender el contrato")
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         solicitudesListener?.remove()
         postulacionesListener?.remove()
         cuidadorSolicitudesListener?.remove()
+        misPostulacionesListener?.remove()
+        historialListener?.remove()
+        plantillasListener?.remove()
         misPostulacionesListener?.remove()
         historialListener?.remove()
     }

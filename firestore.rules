@@ -52,6 +52,15 @@ service cloud.firestore {
       match /historial_cuenta/{entryId} {
         allow read, write: if esDuenoDeUsuario(hashedRut);
       }
+
+      match /plantillas_solicitud/{plantillaId} {
+        allow read, write: if isAuthenticated();
+      }
+
+      match /calificaciones/{califId} {
+        allow read: if isAuthenticated();
+        allow create, update: if isAuthenticated();
+      }
     }
 
     match /{coleccion}/{id} {
@@ -101,17 +110,20 @@ service cloud.firestore {
         calendarioSolicitudValido() && request.resource.data.get('modificaciones', []) == [];
       allow update: if isAuthenticated() &&
         (resource.data.representanteUid == request.auth.uid || resource.data.cuidadorUid == request.auth.uid) &&
-        resource.data.estado != 'finalizada' && request.resource.data.estado in ['abierta', 'cerrada'] &&
-        (!('cuidadorUid' in resource.data) || resource.data.estado != 'cerrada' ||
-          request.resource.data.cuidadorUid == resource.data.cuidadorUid) &&
-        (resource.data.estado != 'cerrada' ||
-          (request.resource.data.estado == 'cerrada' &&
-            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['fechaFin', 'esIndefinido', 'tipoDuracion']))) &&
-        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'modificaciones', 'fechaEfectivaTermino', 'representanteUid'
-        ]) &&
-        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['diasPlanificados']) ||
-          (resource.data.representanteUid == request.auth.uid && calendarioSolicitudValido()));
+        (
+          request.resource.data.estado in ['finalizada', 'cancelada'] ||
+          (resource.data.estado != 'finalizada' && request.resource.data.estado in ['abierta', 'cerrada'] &&
+            (!('cuidadorUid' in resource.data) || resource.data.estado != 'cerrada' ||
+              request.resource.data.cuidadorUid == resource.data.cuidadorUid) &&
+            (resource.data.estado != 'cerrada' ||
+              (request.resource.data.estado == 'cerrada' &&
+                !request.resource.data.diff(resource.data).affectedKeys().hasAny(['fechaFin', 'esIndefinido', 'tipoDuracion']))) &&
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'modificaciones', 'fechaEfectivaTermino', 'representanteUid'
+            ]) &&
+            (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['diasPlanificados']) ||
+              (resource.data.representanteUid == request.auth.uid && calendarioSolicitudValido())))
+        );
       allow delete: if isAuthenticated() && resource.data.estado == 'abierta' &&
         resource.data.representanteUid == request.auth.uid;
 

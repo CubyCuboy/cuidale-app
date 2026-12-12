@@ -200,3 +200,25 @@ data class HistorialServicio(
     val estadoFinal: String? = null,
     val fechaEfectivaTermino: String? = null
 )
+
+@Immutable
+@IgnoreExtraProperties
+data class PlantillaSolicitud(
+    val id: String = "",
+    val titulo: String = "",
+    val representanteUid: String = "",
+    val pacienteFichaId: String = "",
+    val nombrePaciente: String = "",
+    val fotoPaciente: String = "",
+    val tipoDuracion: String = TipoDuracion.TEMPORAL_CORTO.name,
+    val patronSemanal: PatronSemanal? = null,
+    val esIndefinido: Boolean = false,
+    val horarioStr: String = "",
+    val periodos: List<String> = emptyList(),
+    val diasPlanificados: List<String> = emptyList(),
+    val frecuenciaPago: String = FrecuenciaPago.SEMANAL.name,
+    val configuracionFeriados: Map<String, FeriadoConfig> = emptyMap(),
+    val exigirFotoTareas: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+)
+

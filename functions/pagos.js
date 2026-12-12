@@ -1329,7 +1329,7 @@ async function cerrarContratoSiCorresponde(solicitudId, ultimoTurnoCerrado = fal
   }
 }
 
-exports.revisarTerminosContrato = onSchedule("every 60 minutes", async () => {
+async function revisarTerminosContrato() {
   const activos = await db().collection("solicitudes").where("estado", "==", "cerrada").get();
   for (const doc of activos.docs) {
     try {
@@ -1338,7 +1338,8 @@ exports.revisarTerminosContrato = onSchedule("every 60 minutes", async () => {
       console.error("Error al revisar término del contrato", doc.id, error);
     }
   }
-});
+}
+exports.revisarTerminosContrato = revisarTerminosContrato;
 
 exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
   const uid = requireAuth(req);

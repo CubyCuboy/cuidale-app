@@ -3,6 +3,7 @@ package com.example.cuidaleapp.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -430,6 +431,102 @@ fun CreateSolicitudScreen(
                             // PASO 1: MODALIDAD DE CONTRATACIÓN Y FECHAS
                             // =========================================================================
                             1 -> {
+                                val plantillas by viewModel.plantillasSolicitud.collectAsState()
+                                var showPlantillasDialog by remember { mutableStateOf(false) }
+
+                                if (plantillas.isNotEmpty()) {
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { showPlantillasDialog = true },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Default.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Cargar configuración de solicitud anterior",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                Text(
+                                                    text = "Aplica horarios, frecuencia y feriados predefinidos",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                }
+
+                                if (showPlantillasDialog) {
+                                    AlertDialog(
+                                        onDismissRequest = { showPlantillasDialog = false },
+                                        title = { Text("Plantillas de solicitudes anteriores") },
+                                        text = {
+                                            Column(
+                                                modifier = Modifier.verticalScroll(rememberScrollState()),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                plantillas.forEach { plantilla ->
+                                                    Card(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .clickable {
+                                                                tipoDuracion = TipoDuracion.fromString(plantilla.tipoDuracion)
+                                                                if (plantilla.patronSemanal != null) {
+                                                                    startHourStr = plantilla.patronSemanal.horaEntrada
+                                                                    endHourStr = plantilla.patronSemanal.horaSalida
+                                                                    diasSemanaPatron = plantilla.patronSemanal.diasSemana
+                                                                }
+                                                                frecuenciaPago = FrecuenciaPago.fromString(plantilla.frecuenciaPago)
+                                                                configuracionFeriados = plantilla.configuracionFeriados
+                                                                exigirFotoTareas = plantilla.exigirFotoTareas
+                                                                if (plantilla.diasPlanificados.isNotEmpty()) {
+                                                                    diasPlanificados = plantilla.diasPlanificados.mapNotNull {
+                                                                        try { LocalDate.parse(it) } catch (_: Exception) { null }
+                                                                    }.toSet()
+                                                                }
+                                                                showPlantillasDialog = false
+                                                                scope.launch {
+                                                                    snackbarHostState.showSnackbar("Configuración cargada desde la plantilla de ${plantilla.nombrePaciente}")
+                                                                }
+                                                            },
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                                    ) {
+                                                        Column(modifier = Modifier.padding(12.dp)) {
+                                                            Text(plantilla.titulo, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                                                            Text(
+                                                                "Horario: ${plantilla.horarioStr.ifBlank { "${plantilla.patronSemanal?.horaEntrada} a ${plantilla.patronSemanal?.horaSalida}" }}",
+                                                                style = MaterialTheme.typography.bodySmall
+                                                            )
+                                                            Text(
+                                                                "Modalidad: ${plantilla.tipoDuracion} | Pago: ${plantilla.frecuenciaPago}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        confirmButton = {
+                                            TextButton(onClick = { showPlantillasDialog = false }) { Text("Cerrar") }
+                                        }
+                                    )
+                                }
+
                                 InputFieldLabel("1. ¿Qué modalidad de servicio necesitas?", modifier = Modifier.fillMaxWidth())
 
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

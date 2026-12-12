@@ -118,8 +118,8 @@ fun ReviewSolicitudScreen(
     val tipoDur = solicitud.resolvedTipoDuracion()
     val patron = solicitud.patronSemanal
     val tienePatron = tipoDur != TipoDuracion.TEMPORAL_CORTO && patron != null && patron.diasSemana.isNotEmpty()
-    // Ambas partes pueden solicitar el término; se acuerda con la otra parte desde Horarios y turnos.
-    val mostrarCancelar = isAccepted
+    val tieneContrato = solicitud.estado in listOf("activa", "acordada", "cerrada", "finalizada") || isAccepted || !solicitud.cuidadorUid.isNullOrEmpty()
+    val mostrarCancelar = tieneContrato
 
     Scaffold(
         modifier = Modifier
@@ -147,12 +147,17 @@ fun ReviewSolicitudScreen(
                                     onClick = onTerminarContrato,
                                     modifier = Modifier.fillMaxWidth().height(48.dp),
                                     shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error),
-                                    border = BorderStroke(1.dp, colors.error.copy(alpha = 0.6f))
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary),
+                                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.6f))
                                 ) {
                                     Icon(Icons.Default.EventBusy, null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Terminar contrato", fontWeight = FontWeight.Bold)
+                                    val textoTermino = when (solicitud.estado) {
+                                        "cerrada" -> "Terminar contrato / Cierre"
+                                        "finalizada" -> "Ver cierre y pagos"
+                                        else -> "Término de contrato"
+                                    }
+                                    Text(textoTermino, fontWeight = FontWeight.Bold)
                                 }
                             }
                             if (!isAccepted) {
