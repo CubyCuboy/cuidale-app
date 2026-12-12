@@ -886,7 +886,8 @@ class MenuActivity : ComponentActivity() {
                                                                 onViewTasks = { sol -> currentScreen = ActiveTasks(sol) },
                                                                 onNavigateToHistory = { currentScreen = History() },
                                                                 onNavigateToHorarios = { sol -> currentScreen = Horarios(sol, returnTo = Requests) },
-                                                                onViewActiveService = { sol -> currentScreen = ReviewRequest(sol, returnTo = Requests) }
+                                                                onViewActiveService = { sol -> currentScreen = ReviewRequest(sol, returnTo = Requests) },
+                                                                onDarResena = { sol -> currentScreen = CancelarContrato(sol, returnTo = Requests) }
                                                             )
                                                         }
                                                         is CreateRequest -> {

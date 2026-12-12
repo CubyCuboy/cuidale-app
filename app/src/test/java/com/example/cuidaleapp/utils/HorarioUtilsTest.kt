@@ -62,6 +62,24 @@ class HorarioUtilsTest {
     }
 
     @Test
+    fun `frecuencias de pago se ofrecen segun la duracion del servicio`() {
+        val inicio = LocalDate.of(2026, 12, 12)
+        // 2 días: solo por turno y pago total
+        assertTrue(HorarioUtils.frecuenciaPermitida(FrecuenciaPago.POR_TURNO, inicio, inicio.plusDays(1)))
+        assertTrue(HorarioUtils.frecuenciaPermitida(FrecuenciaPago.PAGO_TOTAL, inicio, inicio.plusDays(1)))
+        assertFalse(HorarioUtils.frecuenciaPermitida(FrecuenciaPago.SEMANAL, inicio, inicio.plusDays(1)))
+        // 7 días: semanal sí, quincenal no
+        assertTrue(HorarioUtils.frecuenciaPermitida(FrecuenciaPago.SEMANAL, inicio, inicio.plusDays(6)))
+        assertFalse(HorarioUtils.frecuenciaPermitida(FrecuenciaPago.QUINCENAL, inicio, inicio.plusDays(6)))
+        // 15 días: quincenal sí, mensual no
+        assertTrue(HorarioUtils.frecuenciaPermitida(FrecuenciaPago.QUINCENAL, inicio, inicio.plusDays(14)))
+        assertFalse(HorarioUtils.frecuenciaPermitida(FrecuenciaPago.MENSUAL, inicio, inicio.plusDays(14)))
+        // 1 mes o más: mensual sí; sin término (indefinido) todo se permite
+        assertTrue(HorarioUtils.frecuenciaPermitida(FrecuenciaPago.MENSUAL, inicio, inicio.plusMonths(1)))
+        assertTrue(HorarioUtils.frecuenciaPermitida(FrecuenciaPago.MENSUAL, inicio, null))
+    }
+
+    @Test
     fun `esHorarioTurnoValido rechaza salida igual o anterior a la entrada`() {
         assertFalse(HorarioUtils.esHorarioTurnoValido("12:00", "11:59"))
         assertFalse(HorarioUtils.esHorarioTurnoValido("12:00", "12:00"))

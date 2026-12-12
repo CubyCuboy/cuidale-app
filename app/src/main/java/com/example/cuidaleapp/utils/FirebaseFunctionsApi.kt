@@ -114,8 +114,44 @@ object FirebaseFunctionsApi {
         val vencido: Long,
         val enRevision: Long,
         val cobros: List<CobroTermino>,
-        val precioGlobal: Boolean
+        val precioGlobal: Boolean,
+        val causal: String = "",
+        val extension: ExtensionContrato? = null
     )
+
+    data class ExtensionContrato(
+        val id: String,
+        val estado: String,
+        val tipo: String,
+        val fecha: String,
+        val dias: List<String>,
+        val autorUid: String,
+        val motivo: String
+    )
+
+    private suspend fun accionContrato(solicitudId: String, accion: String, extra: Map<String, Any?> = emptyMap()): Map<*, *>? =
+        functions.getHttpsCallable("iniciarCobroTurno")
+            .call(mapOf("solicitudId" to solicitudId, "accion" to accion) + extra)
+            .await().data as? Map<*, *>
+
+    /** Término inmediato (unilateral o por bloqueo). Conserva cobros e historial; el backend valida turnos en curso. */
+    suspend fun terminarContratoInmediato(solicitudId: String, motivo: String, causal: String = "unilateral") {
+        accionContrato(solicitudId, "terminar_inmediato", mapOf("motivo" to motivo, "causal" to causal))
+    }
+
+    /** tipo: "fecha" (plazo fijo), "indefinido" (plazo fijo) o "dias" (eventual). La otra parte debe aceptar. */
+    suspend fun proponerExtension(solicitudId: String, tipo: String, fecha: String?, dias: List<String>, motivo: String) {
+        accionContrato(solicitudId, "proponer_extension", mapOf("tipo" to tipo, "fecha" to fecha, "dias" to dias, "motivo" to motivo))
+    }
+
+    suspend fun responderExtension(solicitudId: String, propuestaId: String, acepta: Boolean) {
+        accionContrato(solicitudId, "responder_extension", mapOf("propuestaId" to propuestaId, "acepta" to acepta))
+    }
+
+    /** Calificación de un servicio terminado (1 a 5). El promedio lo calcula el servidor. */
+    suspend fun calificarServicio(historialId: String, calificacion: Int, comentario: String) {
+        accionContrato(historialId, "calificar_servicio", mapOf("calificacion" to calificacion, "comentario" to comentario))
+    }
 
     suspend fun gestionarTermino(
         solicitudId: String,
@@ -145,7 +181,19 @@ object FirebaseFunctionsApi {
             datos["contratoActivo"] == true, datos["finPactado"] as? String,
             datos["turnoEnCurso"] == true, datos["ultimoTurno"] as? String ?: "",
             texto("estado"), texto("id"), texto("autorUid"), texto("fecha"), texto("motivo"), texto("motivoRespuesta"),
-            monto("pagado"), monto("pendiente"), monto("vencido"), monto("enRevision"), cobros, datos["precioGlobal"] == true
+            monto("pagado"), monto("pendiente"), monto("vencido"), monto("enRevision"), cobros, datos["precioGlobal"] == true,
+            causal = texto("causal"),
+            extension = (datos["extension"] as? Map<*, *>)?.let { ext ->
+                ExtensionContrato(
+                    id = ext["id"] as? String ?: "",
+                    estado = ext["estado"] as? String ?: "",
+                    tipo = ext["tipo"] as? String ?: "",
+                    fecha = ext["fecha"] as? String ?: "",
+                    dias = (ext["dias"] as? List<*>).orEmpty().filterIsInstance<String>(),
+                    autorUid = ext["autorUid"] as? String ?: "",
+                    motivo = ext["motivo"] as? String ?: ""
+                )
+            }
         )
     }
 

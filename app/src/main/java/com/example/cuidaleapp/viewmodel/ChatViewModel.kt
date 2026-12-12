@@ -854,59 +854,6 @@ class ChatViewModel : ViewModel() {
         database.child("messages").child(chatId).child(messageId).child("readBy").child(myUid).setValue(true)
     }
 
-    fun limpiarChatPorTerminoContrato(
-        chatId: String,
-        solicitud: com.example.cuidaleapp.models.SolicitudCuidado,
-        motivo: String
-    ) {
-        if (chatId.isBlank()) return
-        viewModelScope.launch {
-            try {
-                val messagesRef = database.child("messages").child(chatId)
-                
-                val sdf = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault())
-                val fechaInicioStr = solicitud.fechaInicio?.toDate()?.let { sdf.format(it) } ?: "No especificada"
-                val fechaTerminoStr = sdf.format(java.util.Date())
-
-                val msgInicioId = messagesRef.push().key ?: "inicio_${System.currentTimeMillis()}"
-                val msgInicio = ChatMessage(
-                    id = msgInicioId,
-                    senderId = "system",
-                    text = "REGISTRO DE INICIO DE CONTRATO\nPaciente: ${solicitud.nombrePaciente}\nInicio: $fechaInicioStr\nHorario: ${solicitud.horarioStr.ifBlank { "Patrón semanal" }}\nTarifa: $${solicitud.tarifaHora}/hr",
-                    timestamp = solicitud.fechaInicio?.toDate()?.time ?: (System.currentTimeMillis() - 86400000L),
-                    readBy = emptyMap(),
-                    metadata = mapOf("tipoRegistro" to "inicio_contrato", "solicitudId" to solicitud.id)
-                )
-
-                val msgTerminoId = messagesRef.push().key ?: "termino_${System.currentTimeMillis()}"
-                val msgTermino = ChatMessage(
-                    id = msgTerminoId,
-                    senderId = "system",
-                    text = "REGISTRO DE TÉRMINO DE CONTRATO\nFinalizado el: $fechaTerminoStr\nMotivo: $motivo\nPaciente: ${solicitud.nombrePaciente}",
-                    timestamp = System.currentTimeMillis(),
-                    readBy = emptyMap(),
-                    metadata = mapOf("tipoRegistro" to "termino_contrato", "solicitudId" to solicitud.id, "motivo" to motivo)
-                )
-
-                val systemMessagesMap = mapOf(
-                    msgInicioId to msgInicio,
-                    msgTerminoId to msgTermino
-                )
-
-                messagesRef.setValue(systemMessagesMap).await()
-
-                auth.currentUser?.uid?.let { uid ->
-                    chatCache.saveMessages(uid, chatId, listOf(msgInicio, msgTermino))
-                }
-                if (currentChatId == chatId) {
-                    _messages.value = listOf(msgInicio, msgTermino)
-                }
-            } catch (e: Exception) {
-                Log.e("ChatViewModel", "Error al limpiar chat por término de contrato", e)
-            }
-        }
-    }
-
     override fun onCleared() {
         super.onCleared()
         removeActiveListener()

@@ -538,3 +538,138 @@ test("Cambios: notifica, conserva contrapropuestas y bloquea un hilo cerrado", a
   await assert.rejects(proponer(CUI, independiente.id), { code: "failed-precondition" });
 });
 
+// ---------------- Término inmediato, extensión y privacidad del chat ----------------
+const hoyCL = () => new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Santiago", year: "numeric", month: "2-digit", day: "2-digit"
+}).format(new Date());
+const masDias = (n) => {
+  const d = new Date(`${hoyCL()}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const accion = (uid, nombre, extra = {}) => call(P.iniciarCobroTurno, uid, { solicitudId: SOL, accion: nombre, ...extra });
+const CHAT = [REP, CUI].sort().join("_");
+
+test("Término inmediato: cierra hoy, conserva cobros y elimina solo la multimedia del chat", async () => {
+  store.set(`messages/${CHAT}/m1`, { id: "m1", senderId: REP, text: "Hola", type: "text" });
+  store.set(`messages/${CHAT}/m2`, { id: "m2", senderId: CUI, text: "", imageUrl: "https://x/foto.jpg", type: "image" });
+  store.set(`messages/${CHAT}/m3`, { id: "m3", senderId: CUI, text: "", type: "media_group", metadata: { mediaBatch: "[]", count: "2" } });
+  store.set(`archived_messages/${CHAT}/history/a1`, { id: "a1", senderId: REP, fileUrl: "https://x/doc.pdf", fileName: "doc.pdf" });
+  store.set("cobros/deuda", { solicitudId: SOL, estado: "pendiente", monto: 9000 });
+
+  const r = await accion(REP, "terminar_inmediato", { motivo: "Cambio de ciudad" });
+  assert.equal(r.estado, "finalizada");
+  assert.equal(store.get(`solicitudes/${SOL}`).estado, "finalizada");
+  assert.equal(store.get("cobros/deuda").estado, "pendiente", "los cobros pendientes se conservan");
+  const hist = store.get(`historial_servicios/${SOL}`);
+  assert.equal(hist.causalTermino, "unilateral");
+  assert.equal(hist.motivoTermino, "Cambio de ciudad");
+
+  assert.equal(store.get(`messages/${CHAT}/m1`).text, "Hola", "el texto del chat se conserva");
+  assert.equal(store.get(`messages/${CHAT}/m2`).imageUrl, undefined);
+  assert.equal(store.get(`messages/${CHAT}/m2`).metadata.mediaEliminado, "true");
+  assert.equal(store.get(`messages/${CHAT}/m3`).metadata.mediaBatch, undefined);
+  assert.equal(store.get(`archived_messages/${CHAT}/history/a1`).fileUrl, null);
+  assert.ok(store.has(`__storage_borrado/chat_media|${CHAT}|`));
+  const registro = [...store.entries()].find(([k, v]) => k.startsWith(`messages/${CHAT}/push`) && v.senderId === "system");
+  assert.ok(registro, "queda el registro de término en el chat");
+  assert.ok(notifs("hashCui").includes("horario_contrato"));
+});
+
+test("Término inmediato: exige motivo, rechaza a terceros y espera el cierre del turno en curso", async () => {
+  await assert.rejects(accion(REP, "terminar_inmediato", { motivo: "" }), { code: "invalid-argument" });
+  await assert.rejects(accion("tercero", "terminar_inmediato", { motivo: "No corresponde" }), { code: "permission-denied" });
+  store.set(`turnos_en_curso/${SOL}`, { fecha: hoyCL(), cerradoMs: null });
+  await assert.rejects(accion(CUI, "terminar_inmediato", { motivo: "Motivos personales" }), /turno en curso/);
+  assert.equal(store.get(`solicitudes/${SOL}`).estado, "cerrada");
+});
+
+test("Privacidad: si hay otro contrato activo entre ambos, la multimedia se conserva", async () => {
+  store.set("solicitudes/sol2", { id: "sol2", estado: "cerrada", representanteUid: REP, cuidadorUid: CUI });
+  store.set(`messages/${CHAT}/m2`, { id: "m2", senderId: CUI, imageUrl: "https://x/foto.jpg", type: "image" });
+  await accion(CUI, "terminar_inmediato", { motivo: "Termina este paciente", causal: "bloqueo" });
+  assert.equal(store.get(`historial_servicios/${SOL}`).causalTermino, "bloqueo");
+  assert.equal(store.get(`messages/${CHAT}/m2`).imageUrl, "https://x/foto.jpg");
+  assert.equal(store.has(`__storage_borrado/chat_media|${CHAT}|`), false);
+});
+
+test("Extensión: la otra parte debe aceptar antes de cambiar la fecha de término", async () => {
+  store.set(`solicitudes/${SOL}`, { ...store.get(`solicitudes/${SOL}`), tipoDuracion: "PLAZO_FIJO", fechaFin: `${masDias(5)}T16:00:00.000Z` });
+  await assert.rejects(accion(REP, "proponer_extension", { tipo: "fecha", fecha: masDias(3) }), { code: "invalid-argument" });
+  const p = await accion(REP, "proponer_extension", { tipo: "fecha", fecha: masDias(40) });
+  assert.equal(store.get(`solicitudes/${SOL}`).fechaFin, `${masDias(5)}T16:00:00.000Z`, "sin aceptación no cambia");
+  await assert.rejects(accion(REP, "responder_extension", { propuestaId: p.extension.id, acepta: true }), { code: "failed-precondition" });
+  await accion(CUI, "responder_extension", { propuestaId: p.extension.id, acepta: true });
+  assert.equal(store.get(`solicitudes/${SOL}`).fechaFin, `${masDias(40)}T16:00:00.000Z`);
+  assert.ok(notifs("hashRep").includes("horario_contrato"));
+
+  const q = await accion(CUI, "proponer_extension", { tipo: "indefinido" });
+  await accion(REP, "responder_extension", { propuestaId: q.extension.id, acepta: false });
+  assert.equal(store.get(`solicitudes/${SOL}`).tipoDuracion, "PLAZO_FIJO");
+});
+
+test("Extensión: un contrato eventual suma días respetando el descanso semanal", async () => {
+  let lunes = 7;
+  while (new Date(`${masDias(lunes)}T00:00:00Z`).getUTCDay() !== 1) lunes++;
+  const dias = [0, 1, 2, 3, 4, 5, 6].map((n) => masDias(lunes + n));
+  store.set(`solicitudes/${SOL}`, { ...store.get(`solicitudes/${SOL}`), tipoDuracion: "TEMPORAL_CORTO", diasPlanificados: [] });
+  await assert.rejects(accion(REP, "proponer_extension", { tipo: "dias", dias }), /Máximo 6 días/);
+  const p = await accion(REP, "proponer_extension", { tipo: "dias", dias: dias.slice(0, 3) });
+  await accion(CUI, "responder_extension", { propuestaId: p.extension.id, acepta: true });
+  assert.deepEqual(store.get(`solicitudes/${SOL}`).diasPlanificados, dias.slice(0, 3));
+});
+
+test("La revisión automática de términos queda programada", () => {
+  assert.equal(typeof P.revisarTerminosContrato, "function");
+});
+
+test("Calificación: cada parte califica una vez y el promedio lo calcula el servidor", async () => {
+  await accion(REP, "terminar_inmediato", { motivo: "Fin del servicio" });
+  const calificar = (uid, extra) => call(P.iniciarCobroTurno, uid, { solicitudId: SOL, accion: "calificar_servicio", ...extra });
+  await assert.rejects(calificar(REP, { calificacion: 6 }), { code: "invalid-argument" });
+  await assert.rejects(calificar("tercero", { calificacion: 4 }), { code: "permission-denied" });
+  await calificar(REP, { calificacion: 4, comentario: "Muy puntual" });
+  await assert.rejects(calificar(REP, { calificacion: 5 }), { code: "failed-precondition" });
+  assert.equal(store.get(`historial_servicios/${SOL}`).calificacion, 4);
+  assert.equal(store.get(`fichas/${CUI}/resenas/${SOL}_rep`).comentario, "Muy puntual");
+  assert.equal(store.get(`fichas/${CUI}`).total_resenas, 1);
+  assert.equal(store.get(`fichas/${CUI}`).rating_promedio, 4);
+  assert.ok(notifs("hashCui").includes("nueva_calificacion"));
+});
+
+test("Reseña pendiente: tras un término normal ambas partes deben calificar; el representante recupera la solicitud sin cuidador", async () => {
+  store.set(`solicitudes/${SOL}`, {
+    ...store.get(`solicitudes/${SOL}`), tipoDuracion: "PLAZO_FIJO", tarifaHora: 9000,
+    fechaInicio: `${masDias(-20)}T16:00:00.000Z`, fechaFin: `${masDias(10)}T16:00:00.000Z`
+  });
+  await accion(REP, "terminar_inmediato", { motivo: "Fin anticipado" });
+  const cerrada = store.get(`solicitudes/${SOL}`);
+  assert.equal(cerrada.resenaPendienteRepresentante, true);
+  assert.equal(cerrada.resenaPendienteCuidador, true);
+
+  const calificar = (uid, nota) => call(P.iniciarCobroTurno, uid, { solicitudId: SOL, accion: "calificar_servicio", calificacion: nota });
+  await calificar(CUI, 5);
+  assert.equal(store.get(`solicitudes/${SOL}`).resenaPendienteCuidador, false);
+  assert.equal(store.get(`fichas/${REP}/resenas/${SOL}_cui`).calificacion, 5, "la reseña al representante es pública");
+
+  const r = await calificar(REP, 4);
+  const anterior = store.get(`solicitudes/${SOL}`);
+  assert.equal(anterior.resenaPendienteRepresentante, false);
+  assert.equal(anterior.reabiertaComo, r.reabiertaId);
+  const nueva = store.get(`solicitudes/${r.reabiertaId}`);
+  assert.equal(nueva.estado, "abierta");
+  assert.equal(nueva.cuidadorUid, null);
+  assert.equal(nueva.representanteUid, REP);
+  assert.equal(nueva.tipoDuracion, "PLAZO_FIJO");
+  assert.equal(nueva.reabiertaDe, SOL);
+  assert.ok(nueva.fechaFin > nueva.fechaInicio);
+});
+
+test("Reseña pendiente: un término por bloqueo no deja reseña pendiente ni reabre la solicitud", async () => {
+  await accion(REP, "terminar_inmediato", { motivo: "Bloqueo de contacto", causal: "bloqueo" });
+  const sol = store.get(`solicitudes/${SOL}`);
+  assert.equal(sol.resenaPendienteRepresentante, false);
+  assert.equal(sol.resenaPendienteCuidador, false);
+  const r = await call(P.iniciarCobroTurno, REP, { solicitudId: SOL, accion: "calificar_servicio", calificacion: 2 });
+  assert.equal(r.reabiertaId, null);
+});

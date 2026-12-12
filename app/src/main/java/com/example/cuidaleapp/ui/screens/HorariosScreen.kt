@@ -1648,18 +1648,19 @@ private fun ProponerModificacionDialog(
 
     if (showDatePicker) {
         val minMillis = hoy.atStartOfDay(HorarioUtils.ZONA_CHILE).toInstant().toEpochMilli()
-        val initMillis = fechaSeleccionada.atStartOfDay(HorarioUtils.ZONA_CHILE).toInstant().toEpochMilli()
+        val initMillis = HorarioUtils.millisParaPicker(fechaSeleccionada)
         val pickerState = rememberDatePickerState(
             initialSelectedDateMillis = initMillis,
             selectableDates = object : SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis >= minMillis
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean =
+                    HorarioUtils.fechaDePicker(utcTimeMillis)?.isBefore(hoy) == false
             }
         )
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 TextButton(onClick = {
-                    HorarioUtils.millisToLocalDate(pickerState.selectedDateMillis)?.let { fechaSeleccionada = it }
+                    HorarioUtils.fechaDePicker(pickerState.selectedDateMillis)?.let { fechaSeleccionada = it }
                     showDatePicker = false
                 }) { Text("Aceptar") }
             },

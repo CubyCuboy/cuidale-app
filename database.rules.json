@@ -9,7 +9,9 @@
     "messages": {
       "$chatId": {
         ".read": "auth != null && $chatId.contains(auth.uid)",
-        ".write": "auth != null && $chatId.contains(auth.uid)"
+        "$messageId": {
+          ".write": "auth != null && $chatId.contains(auth.uid) && (!newData.exists() || (data.exists() ? newData.child('senderId').val() === data.child('senderId').val() : newData.child('senderId').val() === auth.uid))"
+        }
       }
     },
     "status": {

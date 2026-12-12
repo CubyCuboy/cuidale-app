@@ -633,6 +633,41 @@ fun ProfileScreen(
                                         .onGloballyPositioned { califOffset = it.positionInRoot().y.toInt() },
                                     resaltada = resaltarCalificaciones
                                 )
+
+                                // Reseñas que el usuario dio (desde su historial de servicios)
+                                var resenasHechas by remember { mutableStateOf<List<com.example.cuidaleapp.models.CalificacionPublica>>(emptyList()) }
+                                DisposableEffect(userData.uid, userData.rol) {
+                                    val esRep = userData.rol == "representante"
+                                    if (userData.uid.isBlank()) {
+                                        onDispose {}
+                                    } else {
+                                        val registro = FirebaseFirestore.getInstance()
+                                            .collection("historial_servicios")
+                                            .whereEqualTo(if (esRep) "representanteUid" else "cuidadorUid", userData.uid)
+                                            .addSnapshotListener { snapshot, _ ->
+                                                resenasHechas = snapshot?.documents?.mapNotNull { doc ->
+                                                    val nota = doc.getDouble(if (esRep) "calificacion" else "calificacionCuidador")
+                                                        ?: return@mapNotNull null
+                                                    val para = doc.getString(if (esRep) "cuidadorNombre" else "representanteNombre").orEmpty()
+                                                    com.example.cuidaleapp.models.CalificacionPublica(
+                                                        autorNombre = "Para ${para.ifBlank { if (esRep) "cuidador" else "representante" }}",
+                                                        calificacion = nota,
+                                                        observacion = doc.getString(if (esRep) "observacionCalificacion" else "observacionCuidador").orEmpty(),
+                                                        fecha = doc.getTimestamp("fechaTermino")
+                                                    )
+                                                }.orEmpty()
+                                            }
+                                        onDispose { registro.remove() }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(16.dp))
+                                com.example.cuidaleapp.ui.components.CalificacionesSection(
+                                    resenasHechas,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    titulo = "Reseñas que hiciste",
+                                    textoVacio = "Aún no has calificado ningún servicio.",
+                                    mostrarPromedio = false
+                                )
                             }
                         }
                         

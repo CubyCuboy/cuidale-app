@@ -196,12 +196,19 @@ fun HistorialCard(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.historial_dialogo_pregunta))
-                    OutlinedTextField(
-                        value = ratingVal.toString(),
-                        onValueChange = { ratingVal = it.toDoubleOrNull() ?: 5.0 },
-                        label = { Text("Calificación (1.0 a 7.0)") },
-                        singleLine = true
-                    )
+                    Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                        (1..5).forEach { estrella ->
+                            IconButton(onClick = { ratingVal = estrella.toDouble() }) {
+                                Icon(
+                                    if (estrella <= ratingVal) Icons.Default.Star else Icons.Default.StarBorder,
+                                    contentDescription = "$estrella estrellas",
+                                    tint = Color(0xFFFFB300),
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text("La reseña es pública y no se puede editar después.", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
                     OutlinedTextField(
                         value = obsVal,
                         onValueChange = { obsVal = it },
@@ -307,8 +314,10 @@ fun HistorialCard(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        TextButton(onClick = { showRatingDialog = true }) {
-                            Text(if (currentRating == null) stringResource(R.string.historial_calificar) else stringResource(R.string.historial_editar))
+                        if (currentRating == null) {
+                            TextButton(onClick = { showRatingDialog = true }) {
+                                Text(stringResource(R.string.historial_calificar))
+                            }
                         }
                     }
                     if (currentObs.isNotEmpty()) {

@@ -92,7 +92,8 @@ fun ModalidadServicioCard(
                         text = title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = colors.onSurface
+                        color = colors.onSurface,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Surface(
                         shape = RoundedCornerShape(50),
@@ -102,6 +103,8 @@ fun ModalidadServicioCard(
                             text = badge,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
                             color = if (selected) colors.primary else colors.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
@@ -534,9 +537,11 @@ fun FrecuenciaPagoSelector(
     tipoDuracion: TipoDuracion,
     seleccionada: FrecuenciaPago,
     onSelect: (FrecuenciaPago) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    inicio: java.time.LocalDate? = null,
+    fin: java.time.LocalDate? = null
 ) {
-    val opciones = remember(tipoDuracion) {
+    val todas = remember(tipoDuracion) {
         if (tipoDuracion == TipoDuracion.TEMPORAL_CORTO) {
             listOf(
                 FrecuenciaPago.POR_TURNO,
@@ -554,8 +559,20 @@ fun FrecuenciaPagoSelector(
             )
         }
     }
+    // Solo se ofrecen las frecuencias que caben en la duración del servicio.
+    val opciones = remember(todas, inicio, fin) { todas.filter { HorarioUtils.frecuenciaPermitida(it, inicio, fin) } }
+    val ocultas = todas - opciones.toSet()
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (ocultas.isNotEmpty() && inicio != null && fin != null) {
+            val dias = java.time.temporal.ChronoUnit.DAYS.between(inicio, fin) + 1
+            Text(
+                text = "El servicio dura $dias día(s), por eso no aparecen: " +
+                    ocultas.joinToString(", ") { HorarioUtils.labelFrecuenciaPago(it.name) } + ".",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         opciones.forEach { freq ->
             val selected = freq == seleccionada
             val colors = MaterialTheme.colorScheme

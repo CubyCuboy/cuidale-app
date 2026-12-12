@@ -151,7 +151,13 @@ data class SolicitudCuidado(
     val frecuenciaPagoPropuesta: String? = null,
     val frecuenciaPagoAceptadaRepresentante: Boolean = true,
     val frecuenciaPagoAceptadaCuidador: Boolean = false,
-    val fechaEfectivaTermino: String? = null
+    val fechaEfectivaTermino: String? = null,
+    // Cierre del contrato (los escribe solo el backend)
+    val causalTermino: String = "",
+    val resenaPendienteRepresentante: Boolean = false,
+    val resenaPendienteCuidador: Boolean = false,
+    val reabiertaDe: String? = null,
+    val reabiertaComo: String? = null
 ) {
     fun resolvedTipoDuracion(): TipoDuracion = when {
         esIndefinido -> TipoDuracion.INDEFINIDO

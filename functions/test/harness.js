@@ -107,14 +107,41 @@ const firestore = {
 };
 const admin = {
   database: () => ({
-    ref: (path) => ({ set: async (message) => store.set(path, message) })
+    ref: (path) => ({
+      key: path.split("/").pop(),
+      set: async (valor) => store.set(path, clone(valor)),
+      push: () => {
+        const key = "push" + (++autoId);
+        return { key, set: async (valor) => store.set(`${path}/${key}`, clone(valor)) };
+      },
+      get: async () => {
+        const depth = path.split("/").length + 1;
+        const hijos = [...store.entries()].filter(([p]) => p.startsWith(path + "/") && p.split("/").length === depth);
+        return { forEach: (fn) => hijos.forEach(([p, v]) => { fn({ key: p.split("/").pop(), val: () => clone(v) }); }) };
+      },
+      update: async (cambios) => {
+        for (const [clave, valor] of Object.entries(cambios)) {
+          const [id, campo] = clave.split("/");
+          const destino = `${path}/${id}`;
+          const actual = { ...(store.get(destino) || {}) };
+          if (valor === null) delete actual[campo];
+          else actual[campo] = clone(valor);
+          store.set(destino, actual);
+        }
+      }
+    })
+  }),
+  storage: () => ({
+    bucket: () => ({
+      deleteFiles: async ({ prefix }) => { store.set(`__storage_borrado/${prefix.replace(/\//g, "|")}`, true); }
+    })
   }),
   firestore: Object.assign(() => firestore, {
     FieldValue: {
       serverTimestamp: () => SERVER_TS,
       delete: () => DELETE_SENTINEL
     },
-    Timestamp: { now: () => Date.now() }
+    Timestamp: { now: () => Date.now(), fromDate: (d) => d.toISOString() }
   }),
   app: () => ({ options: { projectId: "cuidale-app" } })
 };

@@ -73,9 +73,15 @@ fun CancelarContratoScreen(
     val fechaFinLocalDate = remember(solicitud.fechaFin) {
         solicitud.fechaFin?.toDate()?.toInstant()?.atZone(HorarioUtils.ZONA_CHILE)?.toLocalDate()
     }
-    val esDefinido = solicitud.tipoDuracion in listOf(TipoDuracion.TEMPORAL_CORTO.name, TipoDuracion.PLAZO_FIJO.name)
-    val esFechaAcabada = fechaFinLocalDate != null && !hoy.isBefore(fechaFinLocalDate)
-    val mostrarOpcionExtension = esDefinido && (esFechaAcabada || solicitud.estado in listOf("finalizada", "cancelada"))
+    val tipoResuelto = solicitud.resolvedTipoDuracion()
+    val esPlazoFijo = tipoResuelto == TipoDuracion.PLAZO_FIJO
+    val esDefinido = tipoResuelto != TipoDuracion.INDEFINIDO
+    // La extensión se propone mientras el contrato sigue activo; la otra parte debe aceptarla.
+    val mostrarOpcionExtension = esDefinido && solicitud.estado == "cerrada"
+    val baseExtensionMillis = remember(fechaFinLocalDate) {
+        val base = if (fechaFinLocalDate != null && fechaFinLocalDate.isAfter(hoy)) fechaFinLocalDate else hoy
+        base.atTime(12, 0).atZone(HorarioUtils.ZONA_CHILE).toInstant().toEpochMilli()
+    }
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Término / Cancelación, 1: Extensión
 
@@ -113,8 +119,10 @@ fun CancelarContratoScreen(
     var isLoadingResumen by remember { mutableStateOf(true) }
 
     // Opciones de extensión
-    var tipoExtension by remember { mutableStateOf("1_MES") } // "1_SEMANA", "1_MES", "3_MESES", "CUSTOM", "DIAS_PUNTUALES", "INDEFINIDO"
-    var fechaExtensionMillis by remember { mutableStateOf<Long?>(System.currentTimeMillis() + (30L * 24L * 3600L * 1000L)) }
+    var tipoExtension by remember { mutableStateOf(if (esPlazoFijo) "1_MES" else "DIAS_PUNTUALES") } // "1_SEMANA", "1_MES", "3_MESES", "CUSTOM", "DIAS_PUNTUALES", "INDEFINIDO"
+    var fechaExtensionMillis by remember { mutableStateOf<Long?>(baseExtensionMillis + (30L * 24L * 3600L * 1000L)) }
+    var recarga by remember { mutableIntStateOf(0) }
+    var showConfirmInmediato by remember { mutableStateOf(false) }
     var nuevosDiasTexto by remember { mutableStateOf("") }
 
     var showExtensionDatePicker by remember { mutableStateOf(false) }
@@ -129,8 +137,9 @@ fun CancelarContratoScreen(
             confirmButton = {
                 TextButton(onClick = {
                     val selectedMillis = extensionDatePickerState.selectedDateMillis
-                    if (selectedMillis != null) {
-                        fechaExtensionMillis = selectedMillis
+                    HorarioUtils.fechaDePicker(selectedMillis)?.let { fecha ->
+                        // Mediodía de Chile del día elegido: evita que la fecha se corra un día por zona horaria.
+                        fechaExtensionMillis = fecha.atTime(12, 0).atZone(HorarioUtils.ZONA_CHILE).toInstant().toEpochMilli()
                     }
                     showExtensionDatePicker = false
                 }) { Text("Aceptar") }
@@ -143,15 +152,59 @@ fun CancelarContratoScreen(
         }
     }
 
-    LaunchedEffect(solicitud.id) {
-        scope.launch {
-            try {
-                resumenTermino = FirebaseFunctionsApi.gestionarTermino(solicitud.id)
-            } catch (_: Exception) {
-            } finally {
-                isLoadingResumen = false
-            }
+    LaunchedEffect(solicitud.id, recarga) {
+        isLoadingResumen = true
+        try {
+            val r = FirebaseFunctionsApi.gestionarTermino(solicitud.id)
+            resumenTermino = r
+            if (r != null && !r.contratoActivo) terminoEjecutado = true
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+        } finally {
+            isLoadingResumen = false
         }
+    }
+
+    val motivoFinal = remember(motivoSeleccionado, motivoDetalle, tipoProgramacion, horaTerminoStr) {
+        val base = if (motivoDetalle.isNotBlank()) "$motivoSeleccionado: ${motivoDetalle.trim()}" else motivoSeleccionado
+        (if (tipoProgramacion == "PROGRAMADO") "$base (hora referencial $horaTerminoStr)" else base).take(300)
+    }
+
+    if (showConfirmInmediato) {
+        AlertDialog(
+            onDismissRequest = { showConfirmInmediato = false },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = colors.error) },
+            title = { Text("¿Terminar el contrato hoy?") },
+            text = {
+                Text(
+                    "El contrato termina de inmediato sin esperar la aceptación de $otherName y queda registrado como " +
+                        "término unilateral con tu motivo. Los turnos ya realizados y los cobros pendientes se conservan. " +
+                        "Si hay un turno en curso, primero debe cerrarse."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showConfirmInmediato = false
+                    isProcessingAction = true
+                    viewModel.terminarContrato(
+                        solicitud = solicitud,
+                        inmediato = true,
+                        fecha = hoyStr,
+                        motivo = motivoFinal,
+                        onSuccess = {
+                            isProcessingAction = false
+                            terminoEjecutado = true
+                            recarga++
+                        },
+                        onError = { errorMsg ->
+                            isProcessingAction = false
+                            scope.launch { snackbarHostState.showSnackbar(errorMsg) }
+                        }
+                    )
+                }) { Text("Terminar hoy", color = colors.error, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { showConfirmInmediato = false }) { Text("Volver") } }
+        )
     }
 
     Scaffold(
@@ -255,7 +308,47 @@ fun CancelarContratoScreen(
                 }
             }
 
-            if (!terminoEjecutado && !extensionExitosa) {
+            val resumenActual = resumenTermino
+            if (!terminoEjecutado && resumenActual != null) {
+                PropuestasPendientesContrato(
+                    resumen = resumenActual,
+                    currentUid = currentUid,
+                    otherName = otherName,
+                    ocupado = isProcessingAction,
+                    onResponderTermino = { acepta, motivo ->
+                        isProcessingAction = true
+                        viewModel.responderTermino(
+                            solicitudId = solicitud.id,
+                            propuestaId = resumenActual.propuestaId,
+                            acepta = acepta,
+                            motivo = motivo,
+                            onSuccess = { isProcessingAction = false; recarga++ },
+                            onError = { err -> isProcessingAction = false; scope.launch { snackbarHostState.showSnackbar(err) } }
+                        )
+                    },
+                    onResponderExtension = { acepta ->
+                        val ext = resumenActual.extension ?: return@PropuestasPendientesContrato
+                        isProcessingAction = true
+                        viewModel.responderExtension(
+                            solicitudId = solicitud.id,
+                            propuestaId = ext.id,
+                            acepta = acepta,
+                            onSuccess = {
+                                isProcessingAction = false
+                                recarga++
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(if (acepta) "Extensión aceptada. El contrato se actualizó." else "Extensión rechazada.")
+                                }
+                            },
+                            onError = { err -> isProcessingAction = false; scope.launch { snackbarHostState.showSnackbar(err) } }
+                        )
+                    }
+                )
+            }
+
+            val terminoEnTramite = resumenActual?.estado == "acordado" ||
+                (resumenActual?.estado == "propuesto")
+            if (!terminoEjecutado && !extensionExitosa && !terminoEnTramite) {
                 // Selector de pestañas si cumple las condiciones de extensión
                 if (mostrarOpcionExtension) {
                     TabRow(
@@ -474,7 +567,7 @@ fun CancelarContratoScreen(
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "Hora efectiva de cierre (selector nativo):",
+                                                text = "Hora referencial de término (queda en el motivo):",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = colors.onSurfaceVariant
                                             )
@@ -604,30 +697,37 @@ fun CancelarContratoScreen(
                             modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text("Se conservan los contactos de ambas partes.", style = MaterialTheme.typography.bodySmall)
-                            Text("El chat se limpia conservando registros de inicio y término.", style = MaterialTheme.typography.bodySmall)
-                            Text("Se guarda la plantilla de horario para contrataciones futuras.", style = MaterialTheme.typography.bodySmall)
+                            Text("Programado: $otherName debe aceptar la fecha; si no está de acuerdo, el término queda en revisión.", style = MaterialTheme.typography.bodySmall)
+                            Text("Los turnos realizados, los cobros pendientes y el historial se conservan.", style = MaterialTheme.typography.bodySmall)
+                            Text("Al cerrar, se eliminan las fotos, videos y documentos del chat por privacidad; el texto queda como registro.", style = MaterialTheme.typography.bodySmall)
+                            if (isRepresentative) Text("Se guarda la plantilla de horario para contrataciones futuras.", style = MaterialTheme.typography.bodySmall)
                         }
                     }
 
                     Button(
                         onClick = {
-                            isProcessingAction = true
-                            val motivoFinal = if (motivoDetalle.isNotBlank()) "$motivoSeleccionado ($tipoProgramacion): $motivoDetalle" else "$motivoSeleccionado ($tipoProgramacion)"
-                            viewModel.finalizarOCancelarContratoExplicito(
-                                solicitud = solicitud,
-                                motivo = motivoFinal,
-                                fechaTerminoPersonalizada = fechaTerminoPersonalizada,
-                                chatViewModel = chatViewModel,
-                                onSuccess = {
-                                    isProcessingAction = false
-                                    terminoEjecutado = true
-                                },
-                                onError = { errorMsg ->
-                                    isProcessingAction = false
-                                    scope.launch { snackbarHostState.showSnackbar(errorMsg) }
-                                }
-                            )
+                            if (tipoProgramacion == "INMEDIATO") {
+                                showConfirmInmediato = true
+                            } else {
+                                isProcessingAction = true
+                                viewModel.terminarContrato(
+                                    solicitud = solicitud,
+                                    inmediato = false,
+                                    fecha = fechaTerminoPersonalizada,
+                                    motivo = motivoFinal,
+                                    onSuccess = {
+                                        isProcessingAction = false
+                                        recarga++
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("Propuesta enviada. $otherName debe aceptar la fecha de término.")
+                                        }
+                                    },
+                                    onError = { errorMsg ->
+                                        isProcessingAction = false
+                                        scope.launch { snackbarHostState.showSnackbar(errorMsg) }
+                                    }
+                                )
+                            }
                         },
                         enabled = !isProcessingAction,
                         modifier = Modifier
@@ -644,7 +744,7 @@ fun CancelarContratoScreen(
                         } else {
                             Icon(Icons.Default.Cancel, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Confirmar Término de Contrato", fontWeight = FontWeight.Bold)
+                            Text(if (tipoProgramacion == "INMEDIATO") "Terminar contrato hoy" else "Proponer fecha de término", fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -680,31 +780,31 @@ fun CancelarContratoScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                FilterChip(
+                                if (esPlazoFijo) FilterChip(
                                     selected = tipoExtension == "1_SEMANA",
                                     onClick = {
                                         tipoExtension = "1_SEMANA"
-                                        fechaExtensionMillis = System.currentTimeMillis() + (7L * 24L * 3600L * 1000L)
+                                        fechaExtensionMillis = baseExtensionMillis + (7L * 24L * 3600L * 1000L)
                                     },
                                     label = { Text("+ 1 Semana") }
                                 )
-                                FilterChip(
+                                if (esPlazoFijo) FilterChip(
                                     selected = tipoExtension == "1_MES",
                                     onClick = {
                                         tipoExtension = "1_MES"
-                                        fechaExtensionMillis = System.currentTimeMillis() + (30L * 24L * 3600L * 1000L)
+                                        fechaExtensionMillis = baseExtensionMillis + (30L * 24L * 3600L * 1000L)
                                     },
                                     label = { Text("+ 1 Mes") }
                                 )
-                                FilterChip(
+                                if (esPlazoFijo) FilterChip(
                                     selected = tipoExtension == "3_MESES",
                                     onClick = {
                                         tipoExtension = "3_MESES"
-                                        fechaExtensionMillis = System.currentTimeMillis() + (90L * 24L * 3600L * 1000L)
+                                        fechaExtensionMillis = baseExtensionMillis + (90L * 24L * 3600L * 1000L)
                                     },
                                     label = { Text("+ 3 Meses") }
                                 )
-                                FilterChip(
+                                if (esPlazoFijo) FilterChip(
                                     selected = tipoExtension == "CUSTOM",
                                     onClick = {
                                         tipoExtension = "CUSTOM"
@@ -713,7 +813,7 @@ fun CancelarContratoScreen(
                                     label = { Text("Fecha Personalizada") },
                                     leadingIcon = { Icon(Icons.Default.CalendarToday, contentDescription = null) }
                                 )
-                                FilterChip(
+                                if (!esPlazoFijo) FilterChip(
                                     selected = tipoExtension == "DIAS_PUNTUALES",
                                     onClick = {
                                         tipoExtension = "DIAS_PUNTUALES"
@@ -721,7 +821,7 @@ fun CancelarContratoScreen(
                                     label = { Text("Añadir Días Puntuales") },
                                     leadingIcon = { Icon(Icons.Default.EditCalendar, contentDescription = null) }
                                 )
-                                FilterChip(
+                                if (esPlazoFijo) FilterChip(
                                     selected = tipoExtension == "INDEFINIDO",
                                     onClick = {
                                         tipoExtension = "INDEFINIDO"
@@ -770,7 +870,7 @@ fun CancelarContratoScreen(
                                 )
                             }
 
-                            if (tipoExtension != "INDEFINIDO" && fechaExtensionMillis != null) {
+                            if (tipoExtension != "INDEFINIDO" && tipoExtension != "DIAS_PUNTUALES" && fechaExtensionMillis != null) {
                                 val fechaFormat = remember(fechaExtensionMillis) {
                                     SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(fechaExtensionMillis!!))
                                 }
@@ -796,14 +896,24 @@ fun CancelarContratoScreen(
                                         .map { it.trim() }
                                         .filter { it.isNotBlank() }
 
-                                    viewModel.extenderContrato(
-                                        solicitud = solicitud,
-                                        nuevaFechaFinMillis = if (tipoExtension != "INDEFINIDO" && tipoExtension != "DIAS_PUNTUALES") fechaExtensionMillis else null,
-                                        nuevosDiasPlanificados = listaDiasNuevos,
-                                        hacerIndefinido = tipoExtension == "INDEFINIDO",
+                                    val tipoBackend = when (tipoExtension) {
+                                        "INDEFINIDO" -> "indefinido"
+                                        "DIAS_PUNTUALES" -> "dias"
+                                        else -> "fecha"
+                                    }
+                                    val fechaPropuesta = fechaExtensionMillis?.let {
+                                        java.time.Instant.ofEpochMilli(it).atZone(HorarioUtils.ZONA_CHILE).toLocalDate().toString()
+                                    }
+                                    viewModel.proponerExtension(
+                                        solicitudId = solicitud.id,
+                                        tipo = tipoBackend,
+                                        fecha = if (tipoBackend == "fecha") fechaPropuesta else null,
+                                        dias = if (tipoBackend == "dias") listaDiasNuevos else emptyList(),
+                                        motivo = "",
                                         onSuccess = {
                                             isProcessingAction = false
                                             extensionExitosa = true
+                                            recarga++
                                         },
                                         onError = { err ->
                                             isProcessingAction = false
@@ -822,7 +932,7 @@ fun CancelarContratoScreen(
                                 } else {
                                     Icon(Icons.Default.Check, contentDescription = null)
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Confirmar y Aplicar Extensión", fontWeight = FontWeight.Bold)
+                                    Text("Enviar propuesta de extensión", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -849,13 +959,13 @@ fun CancelarContratoScreen(
                             modifier = Modifier.size(48.dp)
                         )
                         Text(
-                            text = "Extensión de contrato aplicada con éxito",
+                            text = "Propuesta de extensión enviada",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = colors.primary
                         )
                         Text(
-                            text = "El servicio con $otherName ha sido actualizado y continuará activo en las nuevas fechas acordadas.",
+                            text = "El contrato se actualizará cuando $otherName acepte la extensión. Te avisaremos con una notificación.",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant
                         )
@@ -895,7 +1005,7 @@ fun CancelarContratoScreen(
                             color = colors.error
                         )
                         Text(
-                            text = "La solicitud se ha cerrado correctamente y sus parámetros se guardaron en tus plantillas.",
+                            text = if (isRepresentative) "El contrato quedó cerrado y su configuración se guardó en tus plantillas." else "El contrato quedó cerrado. Los cobros pendientes se mantienen en tu billetera.",
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant
                         )
@@ -926,7 +1036,7 @@ fun CancelarContratoScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.CleaningServices, contentDescription = null, tint = colors.primary, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Historial de mensajes e imágenes limpiado (registros de auditoría conservados).", style = MaterialTheme.typography.bodySmall)
+                            Text("Fotos, videos y documentos del chat eliminados por privacidad (si no hay otro contrato activo entre ustedes). El texto se conserva como registro.", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -965,7 +1075,8 @@ fun CancelarContratoScreen(
                                     Icon(Icons.Default.Check, contentDescription = null, tint = colors.primary)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Reseña registrada con éxito",
+                                        text = if (isRepresentative) "Reseña publicada. Tu solicitud volvió a quedar publicada sin cuidador."
+                                        else "Reseña publicada. El trabajo quedó en tu historial.",
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.Bold,
                                         color = colors.primary
@@ -1010,18 +1121,14 @@ fun CancelarContratoScreen(
                             )
 
                             Button(
+                                enabled = !isProcessingAction,
                                 onClick = {
-                                    val motivoFinal = if (motivoDetalle.isNotBlank()) "$motivoSeleccionado ($tipoProgramacion): $motivoDetalle" else "$motivoSeleccionado ($tipoProgramacion)"
-                                    viewModel.finalizarOCancelarContratoExplicito(
-                                        solicitud = solicitud,
-                                        motivo = motivoFinal,
-                                        calificacion = calificacionRating.toDouble(),
-                                        observacion = resenaTexto,
-                                        chatViewModel = chatViewModel,
-                                        onSuccess = {
-                                            resenaEnviada = true
-                                        }
-                                    )
+                                    isProcessingAction = true
+                                    viewModel.calificarServicio(solicitud.id, calificacionRating.toDouble(), resenaTexto) { error ->
+                                        isProcessingAction = false
+                                        if (error == null) resenaEnviada = true
+                                        else scope.launch { snackbarHostState.showSnackbar(error) }
+                                    }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
@@ -1041,7 +1148,7 @@ fun CancelarContratoScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Button(
+                    if (isRepresentative) Button(
                         onClick = { onCrearSolicitudConPlantilla(solicitud.id) },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1360,5 +1467,91 @@ private fun ItemLeyendaTermino(color: Color, label: String) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+/** Muestra la propuesta de término o de extensión vigente y permite responderla a la otra parte. */
+@Composable
+private fun PropuestasPendientesContrato(
+    resumen: FirebaseFunctionsApi.ResumenTermino,
+    currentUid: String,
+    otherName: String,
+    ocupado: Boolean,
+    onResponderTermino: (acepta: Boolean, motivo: String) -> Unit,
+    onResponderExtension: (acepta: Boolean) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    var motivoRevision by remember(resumen.propuestaId) { mutableStateOf("") }
+
+    @Composable
+    fun Tarjeta(titulo: String, contenido: @Composable ColumnScope.() -> Unit) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = colors.secondaryContainer.copy(alpha = 0.45f)),
+            border = BorderStroke(1.dp, colors.secondary.copy(alpha = 0.4f))
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(titulo, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                contenido()
+            }
+        }
+    }
+
+    when (resumen.estado) {
+        "propuesto" -> Tarjeta("Propuesta de término") {
+            Text("Fecha propuesta: ${resumen.fecha}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            if (resumen.motivo.isNotBlank()) Text("Motivo: ${resumen.motivo}", style = MaterialTheme.typography.bodySmall)
+            if (resumen.autorUid == currentUid) {
+                Text("Esperando la respuesta de $otherName.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            } else {
+                OutlinedTextField(
+                    value = motivoRevision,
+                    onValueChange = { motivoRevision = it.take(300) },
+                    label = { Text("Motivo si pides revisión") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 1,
+                    maxLines = 3
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(enabled = !ocupado, onClick = { onResponderTermino(true, "") }) { Text("Aceptar término") }
+                    OutlinedButton(
+                        enabled = !ocupado && motivoRevision.trim().length >= 5,
+                        onClick = { onResponderTermino(false, motivoRevision) }
+                    ) { Text("Pedir revisión") }
+                }
+            }
+        }
+        "en_revision" -> Tarjeta("Término en revisión") {
+            Text("La propuesta para el ${resumen.fecha} no fue aceptada.", style = MaterialTheme.typography.bodySmall)
+            if (resumen.motivoRespuesta.isNotBlank()) Text("Motivo: ${resumen.motivoRespuesta}", style = MaterialTheme.typography.bodySmall)
+            Text("Pueden conversarlo y enviar una nueva fecha.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+        "acordado" -> Tarjeta("Término acordado") {
+            Text(
+                "El contrato termina el ${resumen.fecha}. Se cerrará automáticamente ese día, después del último turno.",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+
+    val ext = resumen.extension
+    if (ext != null && ext.estado == "propuesta") {
+        val detalle = when (ext.tipo) {
+            "fecha" -> "Nueva fecha de término: ${ext.fecha}"
+            "indefinido" -> "Pasar el contrato a indefinido"
+            else -> "Días adicionales: ${ext.dias.joinToString(", ")}"
+        }
+        Tarjeta("Propuesta de extensión") {
+            Text(detalle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            if (ext.autorUid == currentUid) {
+                Text("Esperando la respuesta de $otherName.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(enabled = !ocupado, onClick = { onResponderExtension(true) }) { Text("Aceptar extensión") }
+                    OutlinedButton(enabled = !ocupado, onClick = { onResponderExtension(false) }) { Text("Rechazar") }
+                }
+            }
+        }
     }
 }

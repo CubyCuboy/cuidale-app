@@ -169,18 +169,24 @@ fun CreateSolicitudScreen(
 
     val startLocalDate = HorarioUtils.millisToLocalDate(startDate) ?: hoy
     val endLocalDate = if (tipoDuracion == TipoDuracion.INDEFINIDO) null else HorarioUtils.millisToLocalDate(endDate)
+    LaunchedEffect(startLocalDate, endLocalDate, tipoDuracion, frecuenciaPago) {
+        if (!HorarioUtils.frecuenciaPermitida(frecuenciaPago, startLocalDate, endLocalDate)) {
+            frecuenciaPago = FrecuenciaPago.POR_TURNO
+        }
+    }
 
     // Pickers de fecha
     val startDateState = rememberDatePickerState(
-        initialSelectedDateMillis = startDate,
+        initialSelectedDateMillis = localAPickerUtc(startDate),
         selectableDates = object : SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis >= minDateMillis
+            override fun isSelectableDate(utcTimeMillis: Long): Boolean = !pickerUtcAFecha(utcTimeMillis).isBefore(hoy)
         }
     )
     val endDateState = rememberDatePickerState(
-        initialSelectedDateMillis = endDate ?: startDate,
+        initialSelectedDateMillis = localAPickerUtc(endDate ?: startDate),
         selectableDates = object : SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis >= (startDate ?: minDateMillis)
+            override fun isSelectableDate(utcTimeMillis: Long): Boolean =
+                !pickerUtcAFecha(utcTimeMillis).isBefore(HorarioUtils.millisToLocalDate(startDate) ?: hoy)
         }
     )
 
@@ -189,7 +195,7 @@ fun CreateSolicitudScreen(
             onDismissRequest = { showStartDatePicker = false },
             confirmButton = {
                 TextButton(onClick = {
-                    startDate = startDateState.selectedDateMillis
+                    startDate = pickerUtcALocal(startDateState.selectedDateMillis)
                     val nuevaStart = HorarioUtils.millisToLocalDate(startDate) ?: hoy
                     mesPlanificado = YearMonth.from(nuevaStart)
                     diasPlanificados = diasPlanificados.filter { day ->
@@ -209,7 +215,7 @@ fun CreateSolicitudScreen(
             onDismissRequest = { showEndDatePicker = false },
             confirmButton = {
                 TextButton(onClick = {
-                    endDate = endDateState.selectedDateMillis
+                    endDate = pickerUtcALocal(endDateState.selectedDateMillis)
                     val nuevaEnd = HorarioUtils.millisToLocalDate(endDate)
                     if (nuevaEnd != null) {
                         diasPlanificados = diasPlanificados.filter { day ->
@@ -532,7 +538,7 @@ fun CreateSolicitudScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     ModalidadServicioCard(
                                         title = "Eventual / Corto plazo",
-                                        badge = "< 1 mes",
+                                        badge = "<\u00A01\u00A0mes",
                                         description = "Marca los días puntuales que necesitas en el calendario. Ideal para reemplazos o apoyos breves.",
                                         icon = Icons.Default.Today,
                                         selected = tipoDuracion == TipoDuracion.TEMPORAL_CORTO,
@@ -542,7 +548,7 @@ fun CreateSolicitudScreen(
                                     )
                                     ModalidadServicioCard(
                                         title = "Plazo fijo / Largo plazo",
-                                        badge = "≥ 1 mes",
+                                        badge = "≥\u00A01\u00A0mes",
                                         description = "Define un patrón semanal recurrente (ej. Lun, Mié, Vie) hasta una fecha límite.",
                                         icon = Icons.Default.DateRange,
                                         selected = tipoDuracion == TipoDuracion.PLAZO_FIJO,
@@ -1137,7 +1143,9 @@ fun CreateSolicitudScreen(
                                     FrecuenciaPagoSelector(
                                         tipoDuracion = tipoDuracion,
                                         seleccionada = frecuenciaPago,
-                                        onSelect = { frecuenciaPago = it }
+                                        onSelect = { frecuenciaPago = it },
+                                        inicio = startLocalDate,
+                                        fin = endLocalDate
                                     )
                                 }
 
@@ -1380,3 +1388,14 @@ private fun periodLabel(period: String): String = when (period) {
     "Noche" -> stringResource(R.string.crear_solicitud_periodo_noche)
     else -> period
 }
+
+// El DatePicker de Material entrega y espera la medianoche UTC del día elegido.
+// La app guarda la medianoche de Chile; sin esta conversión el día elegido quedaba como el día anterior.
+private fun pickerUtcAFecha(utcMillis: Long): LocalDate =
+    java.time.Instant.ofEpochMilli(utcMillis).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+
+private fun pickerUtcALocal(utcMillis: Long?): Long? =
+    utcMillis?.let { pickerUtcAFecha(it).atStartOfDay(HorarioUtils.ZONA_CHILE).toInstant().toEpochMilli() }
+
+private fun localAPickerUtc(millis: Long?): Long? =
+    HorarioUtils.millisToLocalDate(millis)?.atStartOfDay(java.time.ZoneOffset.UTC)?.toInstant()?.toEpochMilli()

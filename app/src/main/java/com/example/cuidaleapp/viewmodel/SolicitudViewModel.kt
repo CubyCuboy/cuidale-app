@@ -122,7 +122,7 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                 if (error != null) return@addSnapshotListener
                 if (snapshot != null) {
                     val list = snapshot.toObjects(SolicitudCuidado::class.java)
-                        .filter { it.estado != "finalizada" }
+                        .filter { it.estado != "finalizada" || it.resenaPendienteRepresentante }
                         .sortedByDescending { it.createdAt }
                     _misSolicitudes.value = list
                     cargarFotosRepresentantes(list.map { it.representanteUid })
@@ -223,8 +223,10 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
             .addSnapshotListener { snapshot, _ ->
                 if (snapshot != null) {
                     val todas = snapshot.toObjects(SolicitudCuidado::class.java)
-                    val aceptadas = todas.filter { it.estado == "cerrada" }
-                    val dirigidas = todas.filter { it.estado != "cerrada" }
+                    val aceptadas = todas.filter {
+                        it.estado == "cerrada" || (it.estado == "finalizada" && it.resenaPendienteCuidador)
+                    }
+                    val dirigidas = todas.filter { it.estado !in setOf("cerrada", "finalizada", "cancelada") }
                     _solicitudesAceptadas.value = aceptadas
                     _solicitudesDirigidas.value = dirigidas
                     cargarFotosRepresentantes(todas.map { it.representanteUid })
@@ -691,104 +693,21 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun calificarServicio(historialId: String, calificacion: Double, observacion: String) {
+    /** Calificación validada en el backend: una por parte y servicio; el promedio lo calcula el servidor. */
+    fun calificarServicio(
+        historialId: String,
+        calificacion: Double,
+        observacion: String,
+        onResult: (String?) -> Unit = {}
+    ) {
         viewModelScope.launch {
             try {
-                val histDoc = db.collection("historial_servicios").document(historialId).get().await()
-                if (!histDoc.exists()) return@launch
-
-                val myUid = auth.currentUser?.uid ?: return@launch
-                val repUid = histDoc.getString("representanteUid") ?: ""
-                val cuidadorUid = histDoc.getString("cuidadorUid") ?: ""
-                val repNombre = histDoc.getString("representanteNombre") ?: "Representante"
-                val cuidadorNombre = histDoc.getString("cuidadorNombre") ?: "Cuidador"
-
-                val isRepresentative = myUid == repUid
-                val isCaregiver = myUid == cuidadorUid
-
-                val targetUid: String
-                val authorName: String
-
-                if (isRepresentative && cuidadorUid.isNotBlank()) {
-                    targetUid = cuidadorUid
-                    authorName = repNombre
-                    histDoc.reference.update(
-                        mapOf(
-                            "calificacion" to calificacion,
-                            "observacionCalificacion" to observacion
-                        )
-                    ).await()
-                } else if (isCaregiver && repUid.isNotBlank()) {
-                    targetUid = repUid
-                    authorName = cuidadorNombre
-                    histDoc.reference.update(
-                        mapOf(
-                            "calificacionCuidador" to calificacion,
-                            "observacionCuidador" to observacion
-                        )
-                    ).await()
-                } else {
-                    return@launch
-                }
-
-                if (targetUid.isNotBlank()) {
-                    val resenaId = UUID.randomUUID().toString()
-                    db.collection("fichas").document(targetUid).collection("resenas").document(resenaId).set(
-                        mapOf(
-                            "autorNombre" to authorName,
-                            "calificacion" to calificacion,
-                            "comentario" to observacion,
-                            "fecha" to Timestamp.now(),
-                            "historialId" to historialId
-                        )
-                    ).await()
-
-                    val resenasSnapshot = db.collection("fichas").document(targetUid)
-                        .collection("resenas").get().await()
-                    val notas = resenasSnapshot.documents.mapNotNull { it.getDouble("calificacion") }
-                    val promedio = if (notas.isNotEmpty()) notas.average().toFloat() else 0.0f
-                    val total = resenasSnapshot.size()
-
-                    val fichaRef = db.collection("fichas").document(targetUid)
-                    try {
-                        fichaRef.update(
-                            mapOf(
-                                "rating_promedio" to promedio,
-                                "total_resenas" to total
-                            )
-                        ).await()
-                    } catch (e: Exception) {
-                        fichaRef.set(
-                            mapOf(
-                                "rating_promedio" to promedio,
-                                "total_resenas" to total
-                            ),
-                            SetOptions.merge()
-                        ).await()
-                    }
-
-                    // Notificar al receptor sobre la nueva calificación
-                    val data = mutableMapOf(
-                        "titulo" to "Nueva calificación",
-                        "body" to "$authorName te calificó con ${calificacion} ★",
-                        "calificacion" to calificacion.toString()
-                    )
-                    val notif = Notification(
-                        id = UUID.randomUUID().toString(),
-                        tipo = "nueva_calificacion",
-                        emisor = myUid,
-                        receptor = targetUid,
-                        timestamp = System.currentTimeMillis(),
-                        data = data
-                    )
-                    db.collection("usuarios").whereEqualTo("uid", targetUid).get().addOnSuccessListener { query ->
-                        if (!query.isEmpty) {
-                            query.documents[0].reference.collection("notificaciones").document(notif.id).set(notif)
-                        }
-                    }
-                }
+                val estrellas = kotlin.math.round(calificacion).toInt().coerceIn(1, 5)
+                FirebaseFunctionsApi.calificarServicio(historialId, estrellas, observacion.trim().take(500))
+                onResult(null)
             } catch (e: Exception) {
-                // Ignorar errores para mantener el comportamiento seguro
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                onResult(mensajeError(e, "No se pudo guardar la calificación."))
             }
         }
     }
@@ -1081,9 +1000,8 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun cargarPlantillasSolicitud(uid: String) {
         plantillasListener?.remove()
-        plantillasListener = db.collection("usuarios")
-            .document(uid)
-            .collection("plantillas_solicitud")
+        plantillasListener = db.collection("plantillas_solicitud")
+            .whereEqualTo("representanteUid", uid)
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
                 val list = snapshot.toObjects(com.example.cuidaleapp.models.PlantillaSolicitud::class.java)
@@ -1092,17 +1010,14 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
             }
     }
 
+    /** Guarda la configuración de horario como plantilla privada del representante. */
     fun guardarPlantillaSolicitud(sol: com.example.cuidaleapp.models.SolicitudCuidado, onComplete: (() -> Unit)? = null) {
         val uid = currentUid ?: return
+        if (uid != sol.representanteUid || sol.id.isBlank()) return
         viewModelScope.launch {
             try {
-                val plantillasRef = db.collection("usuarios")
-                    .document(uid)
-                    .collection("plantillas_solicitud")
-                
-                val plantillaId = sol.id.ifBlank { UUID.randomUUID().toString() }
                 val plantilla = com.example.cuidaleapp.models.PlantillaSolicitud(
-                    id = plantillaId,
+                    id = "${uid}_${sol.id}",
                     titulo = "Configuración ${sol.nombrePaciente.ifBlank { "Solicitud" }}",
                     representanteUid = uid,
                     pacienteFichaId = sol.pacienteFichaId,
@@ -1113,14 +1028,13 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                     esIndefinido = sol.esIndefinido,
                     horarioStr = sol.horarioStr,
                     periodos = sol.periodos,
-                    diasPlanificados = sol.diasPlanificados,
+                    diasPlanificados = emptyList(),
                     frecuenciaPago = sol.frecuenciaPago,
                     configuracionFeriados = sol.configuracionFeriados,
                     exigirFotoTareas = sol.exigirFotoTareas,
                     createdAt = System.currentTimeMillis()
                 )
-                
-                plantillasRef.document(plantillaId).set(plantilla).await()
+                db.collection("plantillas_solicitud").document(plantilla.id).set(plantilla).await()
                 onComplete?.invoke()
             } catch (e: Exception) {
                 Log.e("SolicitudViewModel", "Error al guardar plantilla de solicitud", e)
@@ -1128,164 +1042,100 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun finalizarOCancelarContratoExplicito(
+    private fun mensajeError(e: Exception, porDefecto: String): String =
+        e.localizedMessage?.takeIf { it.isNotBlank() } ?: porDefecto
+
+    /**
+     * Término del contrato, siempre validado por el backend.
+     * Programado: propuesta con fecha que la otra parte debe aceptar.
+     * Inmediato: cierre hoy (unilateral); conserva cobros e historial y queda registrado.
+     */
+    fun terminarContrato(
         solicitud: com.example.cuidaleapp.models.SolicitudCuidado,
+        inmediato: Boolean,
+        fecha: String,
         motivo: String,
-        fechaTerminoPersonalizada: String? = null,
-        calificacion: Double? = null,
-        observacion: String = "",
-        chatViewModel: ChatViewModel? = null,
-        onSuccess: () -> Unit,
-        onError: ((String) -> Unit)? = null
+        onSuccess: (finalizado: Boolean) -> Unit,
+        onError: (String) -> Unit
     ) {
         viewModelScope.launch {
             _isLoading.value = true
             try {
-                val hoyStr = fechaTerminoPersonalizada?.ifBlank { null }
-                    ?: java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date())
-                
-                val solRef = db.collection("solicitudes").document(solicitud.id)
-                
-                solRef.set(
-                    mapOf(
-                        "estado" to "finalizada",
-                        "motivoCierre" to motivo,
-                        "fechaEfectivaTermino" to hoyStr
-                    ),
-                    SetOptions.merge()
-                ).await()
-
-                try {
-                    FirebaseFunctionsApi.gestionarTermino(
-                        solicitudId = solicitud.id,
-                        accion = "proponer_termino",
-                        fecha = hoyStr,
-                        motivo = motivo
-                    )
-                } catch (_: Exception) { }
-
+                val motivoLimpio = motivo.trim().take(300)
+                if (inmediato) {
+                    FirebaseFunctionsApi.terminarContratoInmediato(solicitud.id, motivoLimpio)
+                } else {
+                    FirebaseFunctionsApi.gestionarTermino(solicitud.id, accion = "proponer_termino", fecha = fecha, motivo = motivoLimpio)
+                }
                 guardarPlantillaSolicitud(solicitud)
-
-                val histDoc = db.collection("historial_servicios").document(solicitud.id)
-                val isRep = currentUid == solicitud.representanteUid
-                val histData = mutableMapOf<String, Any?>(
-                    "id" to solicitud.id,
-                    "solicitudId" to solicitud.id,
-                    "representanteUid" to solicitud.representanteUid,
-                    "representanteNombre" to solicitud.representanteNombre,
-                    "cuidadorUid" to solicitud.cuidadorUid,
-                    "cuidadorNombre" to solicitud.cuidadorNombre,
-                    "pacienteNombre" to solicitud.nombrePaciente,
-                    "fechaTermino" to Timestamp.now(),
-                    "fechaEfectivaTermino" to hoyStr,
-                    "estadoFinal" to "finalizada"
-                )
-                if (calificacion != null && calificacion > 0) {
-                    if (isRep) {
-                        histData["calificacion"] = calificacion
-                        histData["observacionCalificacion"] = observacion
-                    } else {
-                        histData["calificacionCuidador"] = calificacion
-                        histData["observacionCuidador"] = observacion
-                    }
-                }
-                histDoc.set(histData, SetOptions.merge()).await()
-
-                if (calificacion != null && calificacion > 0) {
-                    val targetUid = if (isRep) solicitud.cuidadorUid else solicitud.representanteUid
-                    if (!targetUid.isNullOrBlank()) {
-                        val calDocRef = db.collection("usuarios")
-                            .document(targetUid)
-                            .collection("calificaciones")
-                            .document(solicitud.id)
-                        
-                        val autorNombre = if (isRep) solicitud.representanteNombre else solicitud.cuidadorNombre
-                        val calData = mapOf(
-                            "id" to solicitud.id,
-                            "solicitudId" to solicitud.id,
-                            "autorUid" to (currentUid ?: ""),
-                            "autorNombre" to autorNombre,
-                            "calificacion" to calificacion,
-                            "observacion" to observacion,
-                            "fecha" to Timestamp.now(),
-                            "rolAutor" to (if (isRep) "representante" else "cuidador")
-                        )
-                        calDocRef.set(calData, SetOptions.merge()).await()
-                    }
-                }
-
-                val targetUid = if (isRep) solicitud.cuidadorUid else solicitud.representanteUid
-                if (!targetUid.isNullOrBlank()) {
-                    val myUid = currentUid ?: ""
-                    val chatId = if (myUid < targetUid) "${myUid}_$targetUid" else "${targetUid}_$myUid"
-                    chatViewModel?.limpiarChatPorTerminoContrato(chatId, solicitud, motivo)
-                }
-
-                _isLoading.value = false
-                onSuccess()
+                onSuccess(inmediato)
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                onError(mensajeError(e, "No se pudo procesar el término del contrato."))
+            } finally {
                 _isLoading.value = false
-                Log.e("SolicitudViewModel", "Error al finalizar/cancelar contrato", e)
-                onError?.invoke(e.localizedMessage ?: "Error al procesar la cancelación")
             }
         }
     }
 
-    fun extenderContrato(
-        solicitud: com.example.cuidaleapp.models.SolicitudCuidado,
-        nuevaFechaFinMillis: Long?,
-        nuevosDiasPlanificados: List<String> = emptyList(),
-        hacerIndefinido: Boolean = false,
+    fun responderTermino(
+        solicitudId: String,
+        propuestaId: String,
+        acepta: Boolean,
+        motivo: String,
         onSuccess: () -> Unit,
-        onError: ((String) -> Unit)? = null
+        onError: (String) -> Unit
     ) {
         viewModelScope.launch {
-            _isLoading.value = true
             try {
-                val solRef = db.collection("solicitudes").document(solicitud.id)
-                val updates = mutableMapOf<String, Any?>()
-                
-                if (hacerIndefinido) {
-                    updates["esIndefinido"] = true
-                    updates["tipoDuracion"] = com.example.cuidaleapp.models.TipoDuracion.INDEFINIDO.name
-                    updates["fechaFin"] = null
-                } else if (nuevaFechaFinMillis != null && nuevaFechaFinMillis > 0) {
-                    updates["fechaFin"] = Timestamp(java.util.Date(nuevaFechaFinMillis))
-                    if (solicitud.tipoDuracion == com.example.cuidaleapp.models.TipoDuracion.TEMPORAL_CORTO.name) {
-                        updates["tipoDuracion"] = com.example.cuidaleapp.models.TipoDuracion.PLAZO_FIJO.name
-                    }
-                }
-
-                if (nuevosDiasPlanificados.isNotEmpty()) {
-                    val combinados = (solicitud.diasPlanificados + nuevosDiasPlanificados).distinct().sorted()
-                    updates["diasPlanificados"] = combinados
-                }
-
-                updates["estado"] = if (solicitud.cuidadorUid.isNullOrBlank()) "abierta" else "cerrada"
-
-                solRef.set(updates, SetOptions.merge()).await()
-
-                val isRep = currentUid == solicitud.representanteUid
-                val targetUid = if (isRep) solicitud.cuidadorUid else solicitud.representanteUid
-                if (!targetUid.isNullOrBlank()) {
-                    enviarNotificacionUsuario(
-                        targetUid = targetUid,
-                        tipo = "extension_contrato",
-                        emisorUid = currentUid ?: "",
-                        data = mapOf(
-                            "solicitudId" to solicitud.id,
-                            "titulo" to "Extensión de contrato",
-                            "texto" to "Se ha extendido el período de servicio para el paciente ${solicitud.nombrePaciente}"
-                        )
-                    )
-                }
-
-                _isLoading.value = false
+                FirebaseFunctionsApi.gestionarTermino(
+                    solicitudId,
+                    accion = if (acepta) "aceptar_termino" else "revisar_termino",
+                    motivo = motivo.trim().take(300),
+                    propuestaId = propuestaId
+                )
                 onSuccess()
             } catch (e: Exception) {
-                _isLoading.value = false
-                Log.e("SolicitudViewModel", "Error al extender contrato", e)
-                onError?.invoke(e.localizedMessage ?: "Error al extender el contrato")
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                onError(mensajeError(e, "No se pudo responder la propuesta de término."))
+            }
+        }
+    }
+
+    fun proponerExtension(
+        solicitudId: String,
+        tipo: String,
+        fecha: String?,
+        dias: List<String>,
+        motivo: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            try {
+                FirebaseFunctionsApi.proponerExtension(solicitudId, tipo, fecha, dias, motivo.trim().take(300))
+                onSuccess()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                onError(mensajeError(e, "No se pudo enviar la propuesta de extensión."))
+            }
+        }
+    }
+
+    fun responderExtension(
+        solicitudId: String,
+        propuestaId: String,
+        acepta: Boolean,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            try {
+                FirebaseFunctionsApi.responderExtension(solicitudId, propuestaId, acepta)
+                onSuccess()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                onError(mensajeError(e, "No se pudo responder la extensión."))
             }
         }
     }
@@ -1298,7 +1148,5 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         misPostulacionesListener?.remove()
         historialListener?.remove()
         plantillasListener?.remove()
-        misPostulacionesListener?.remove()
-        historialListener?.remove()
     }
 }

@@ -271,7 +271,8 @@ class TareasViewModel : ViewModel() {
         return try {
             val bytes = com.example.cuidaleapp.utils.MediaCompressor.compressImage(context, uri) ?: return null
             val ext = if (com.example.cuidaleapp.utils.MediaCompressor.isImage(context, uri)) ".jpg" else ".dat"
-            val path = "chat_media/tarea_evidencia/${System.currentTimeMillis()}-${(0 until 100000).random()}$ext"
+            val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return null
+            val path = "chat_media/tarea_evidencia/$uid/${System.currentTimeMillis()}-${(0 until 100000).random()}$ext"
             val ref = com.google.firebase.storage.FirebaseStorage.getInstance().reference.child(path)
             ref.putBytes(bytes).await()
             val url = ref.downloadUrl.await().toString()

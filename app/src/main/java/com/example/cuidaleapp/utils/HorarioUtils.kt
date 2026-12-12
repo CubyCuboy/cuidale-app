@@ -110,6 +110,13 @@ object HorarioUtils {
         Instant.ofEpochMilli(it).atZone(ZONA_CHILE).toLocalDate()
     }
 
+    /** El DatePicker de Material trabaja con la medianoche UTC del día elegido (no con la de Chile). */
+    fun fechaDePicker(utcMillis: Long?): LocalDate? =
+        utcMillis?.let { Instant.ofEpochMilli(it).atZone(java.time.ZoneOffset.UTC).toLocalDate() }
+
+    fun millisParaPicker(fecha: LocalDate): Long =
+        fecha.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+
     fun timestampToLocalDate(ts: com.google.firebase.Timestamp?): LocalDate? =
         ts?.toDate()?.toInstant()?.atZone(ZONA_CHILE)?.toLocalDate()
 
@@ -180,6 +187,22 @@ object HorarioUtils {
     fun esRangoCortoMenorUnMes(inicio: LocalDate, fin: LocalDate): Boolean {
         if (fin.isBefore(inicio)) return true
         return fin.isBefore(inicio.plusMonths(1))
+    }
+
+    /**
+     * Frecuencias de pago que caben en el período del servicio (ambos días incluidos):
+     * semanal desde 7 días, quincenal desde 15 días y mensual desde 1 mes.
+     * Sin fecha de término (indefinido) se permiten todas.
+     */
+    fun frecuenciaPermitida(frecuencia: FrecuenciaPago, inicio: LocalDate?, fin: LocalDate?): Boolean {
+        if (inicio == null || fin == null) return true
+        val dias = ChronoUnit.DAYS.between(inicio, fin) + 1
+        return when (frecuencia) {
+            FrecuenciaPago.SEMANAL -> dias >= 7
+            FrecuenciaPago.QUINCENAL -> dias >= 15
+            FrecuenciaPago.MENSUAL -> !esRangoCortoMenorUnMes(inicio, fin)
+            else -> true
+        }
     }
 
     /**
@@ -744,9 +767,9 @@ object HorarioUtils {
     }
 
     fun labelTipoDuracion(tipo: String): String = when (TipoDuracion.fromString(tipo)) {
-        TipoDuracion.TEMPORAL_CORTO -> "Eventual / Corto Plazo (< 1 mes)"
-        TipoDuracion.PLAZO_FIJO -> "Plazo Fijo (≥ 1 mes)"
-        TipoDuracion.INDEFINIDO -> "Indefinido (Continuo)"
+        TipoDuracion.TEMPORAL_CORTO -> "Eventual / Corto plazo"
+        TipoDuracion.PLAZO_FIJO -> "Plazo fijo"
+        TipoDuracion.INDEFINIDO -> "Indefinido"
     }
 
     fun labelCortoTipoDuracion(tipo: String): String = when (TipoDuracion.fromString(tipo)) {

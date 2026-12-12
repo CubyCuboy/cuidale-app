@@ -105,7 +105,10 @@ fun ConsejoFotoPerfil(onUploadPhoto: () -> Unit = {}) {
 fun CalificacionesSection(
     calificaciones: List<CalificacionPublica>,
     modifier: Modifier = Modifier,
-    resaltada: Boolean = false
+    resaltada: Boolean = false,
+    titulo: String? = null,
+    textoVacio: String? = null,
+    mostrarPromedio: Boolean = true
 ) {
     var sortOrder by remember { mutableStateOf("recientes") }
     val sorted = when (sortOrder) {
@@ -127,7 +130,7 @@ fun CalificacionesSection(
             .background(highlightBrush, RoundedCornerShape(16.dp))
     ) {
         SectionCard(
-            title = stringResource(R.string.caregiver_profile_calificaciones),
+            title = titulo ?: stringResource(R.string.caregiver_profile_calificaciones),
             subtitle = if (calificaciones.isEmpty()) null
             else if (calificaciones.size == 1) stringResource(R.string.caregiver_profile_resena_una, calificaciones.size)
             else stringResource(R.string.caregiver_profile_resenas_varias, calificaciones.size),
@@ -135,9 +138,9 @@ fun CalificacionesSection(
             icon = Icons.Default.Star
         ) {
         if (calificaciones.isEmpty()) {
-            PlaceholderText(stringResource(R.string.caregiver_profile_sin_calificaciones))
+            PlaceholderText(textoVacio ?: stringResource(R.string.caregiver_profile_sin_calificaciones))
         } else {
-            Surface(
+            if (mostrarPromedio) Surface(
                 color = Color(0xFFFFF8E1),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()

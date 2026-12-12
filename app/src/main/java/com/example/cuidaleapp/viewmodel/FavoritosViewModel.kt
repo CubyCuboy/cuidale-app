@@ -145,6 +145,7 @@ class FavoritosViewModel(application: Application) : AndroidViewModel(applicatio
 
         viewModelScope.launch {
             _uiState.value = FavoritosUiState.Loading
+            var avisoBloqueo: String? = null
             try {
                 val userRef = getMyUserDocRef(myUid) ?: throw Exception("Usuario no encontrado")
                 if (!isBlocked) {
@@ -166,64 +167,28 @@ class FavoritosViewModel(application: Application) : AndroidViewModel(applicatio
                         .whereEqualTo("cuidadorUid", myUid)
                         .get().await()
                     
+                    // Contratos activos: se terminan por el backend (conserva cobros, historial y texto del chat).
+                    // Solicitudes abiertas dirigidas a esa persona: el representante las elimina.
+                    var pendientesPorTurno = 0
                     (sols1.documents + sols2.documents).forEach { doc ->
-                        val sol = doc.toObject(com.example.cuidaleapp.models.SolicitudCuidado::class.java)
-                        val hoyStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date())
-                        
-                        // Cancelación instantánea con motivo explicito de "Bloqueo de contacto"
-                        doc.reference.update(
-                            mapOf(
-                                "estado" to "cancelada",
-                                "motivoCierre" to "Bloqueo de contacto",
-                                "fechaEfectivaTermino" to hoyStr
-                            )
-                        ).await()
-                        
-                        // Registro en historial de servicios
-                        val histDoc = db.collection("historial_servicios").document(doc.id)
-                        histDoc.set(
-                            mapOf(
-                                "id" to doc.id,
-                                "solicitudId" to doc.id,
-                                "representanteUid" to (sol?.representanteUid ?: myUid),
-                                "cuidadorUid" to (sol?.cuidadorUid ?: targetUid),
-                                "pacienteNombre" to (sol?.nombrePaciente ?: ""),
-                                "fechaTermino" to com.google.firebase.Timestamp.now(),
-                                "fechaEfectivaTermino" to hoyStr,
-                                "estadoFinal" to "cancelada",
-                                "observacionCalificacion" to "Bloqueo de contacto"
-                            ),
-                            com.google.firebase.firestore.SetOptions.merge()
-                        ).await()
-
-                        // Pagar / liquidar lo pendiente en cobros asociados
-                        val cobrosPendientes = db.collection("cobros")
-                            .whereEqualTo("solicitudId", doc.id)
-                            .whereEqualTo("estado", "pendiente")
-                            .get().await()
-                        
-                        cobrosPendientes.documents.forEach { cobroDoc ->
-                            cobroDoc.reference.update(mapOf("estado" to "pagado", "pagadoPorBloqueo" to true)).await()
+                        when (doc.getString("estado")) {
+                            "cerrada" -> try {
+                                com.example.cuidaleapp.utils.FirebaseFunctionsApi.terminarContratoInmediato(
+                                    doc.id, "Bloqueo de contacto", causal = "bloqueo"
+                                )
+                            } catch (e: Exception) {
+                                if (e is kotlinx.coroutines.CancellationException) throw e
+                                pendientesPorTurno++
+                            }
+                            "abierta" -> if (doc.getString("representanteUid") == myUid) {
+                                runCatching { doc.reference.delete().await() }
+                            }
                         }
-
-                        // Limpiar chat dejando solo registros del sistema con motivo de bloqueo
-                        val vinculoId = if (myUid < targetUid) "${myUid}_$targetUid" else "${targetUid}_$myUid"
-                        val realtime = com.google.firebase.database.FirebaseDatabase.getInstance().reference
-                        val messagesRef = realtime.child("messages").child(vinculoId)
-                        val fechaTerminoStr = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
-                        
-                        val msgTerminoId = messagesRef.push().key ?: "termino_${System.currentTimeMillis()}"
-                        val msgTermino = mapOf(
-                            "id" to msgTerminoId,
-                            "senderId" to "system",
-                            "text" to "REGISTRO DE TÉRMINO DE CONTRATO\nFinalizado el: $fechaTerminoStr\nMotivo: Bloqueo de contacto",
-                            "timestamp" to System.currentTimeMillis(),
-                            "type" to "text",
-                            "metadata" to mapOf("tipoRegistro" to "termino_contrato", "solicitudId" to doc.id, "motivo" to "Bloqueo de contacto")
-                        )
-                        messagesRef.setValue(mapOf(msgTerminoId to msgTermino))
                     }
-                    
+                    if (pendientesPorTurno > 0) {
+                        avisoBloqueo = "Usuario bloqueado. Hay $pendientesPorTurno contrato(s) con turno en curso: termínalos cuando el turno se cierre."
+                    }
+
                     val vinculoId = if (myUid < targetUid) "${myUid}_$targetUid" else "${targetUid}_$myUid"
                     db.collection("vinculos").document(vinculoId).delete()
 
@@ -232,7 +197,9 @@ class FavoritosViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 
                 loadSocialData()
-                _uiState.value = FavoritosUiState.Success(if (isBlocked) "Usuario desbloqueado" else "Usuario bloqueado y servicios cancelados")
+                _uiState.value = FavoritosUiState.Success(
+                    avisoBloqueo ?: if (isBlocked) "Usuario desbloqueado" else "Usuario bloqueado y contratos terminados"
+                )
             } catch (e: Exception) {
                 _uiState.value = FavoritosUiState.Error("Error al actualizar bloqueo")
             }

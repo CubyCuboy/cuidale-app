@@ -693,6 +693,7 @@ exports.cleanupTrashScheduler = onSchedule(
 
 const {
   iniciarCobroTurno,
+  revisarTerminosContrato,
   webhookMercadoPago,
   retornoPago,
   crearRecarga,
@@ -712,6 +713,7 @@ const {
 } = require("./pagos");
 
 exports.iniciarCobroTurno = iniciarCobroTurno;
+exports.revisarTerminosContrato = revisarTerminosContrato;
 exports.webhookMercadoPago = webhookMercadoPago;
 exports.retornoPago = retornoPago;
 exports.crearRecarga = crearRecarga;

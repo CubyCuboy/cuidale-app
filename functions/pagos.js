@@ -1178,7 +1178,7 @@ function fechaFinContrato(sol) {
 
 function corteContrato(sol, termino) {
   const fin = fechaFinContrato(sol);
-  const acordado = ["acordado", "finalizado"].includes(termino?.estado) ? termino.fecha : null;
+  const acordado = ["acordado", "finalizado", "inmediato"].includes(termino?.estado) ? termino.fecha : null;
   return fin && acordado ? (fin < acordado ? fin : acordado) : fin || acordado;
 }
 
@@ -1223,7 +1223,9 @@ async function gestionarTerminoContrato(uid, solicitudId, datos) {
     const jornada = (await tx.get(db().collection("turnos_en_curso").doc(solicitudId))).data();
     if (datos.accion === "consultar_termino") {
       const cobros = await tx.get(db().collection("cobros").where("solicitudId", "==", solicitudId));
+      const extension = (await tx.get(extensionRef(solRef))).data();
       return {
+        extension: extension || null,
         ...resumenCobrosTermino(cobros, hoy, sol.estado === "finalizada"),
         contratoActivo: sol.estado === "cerrada", finPactado: fechaFinContrato(sol),
         turnoEnCurso: Boolean(jornada && !jornada.cerradoMs), termino: actual || null,
@@ -1292,7 +1294,9 @@ async function cerrarContratoSiCorresponde(solicitudId, ultimoTurnoCerrado = fal
     const jornada = (await tx.get(db().collection("turnos_en_curso").doc(solicitudId))).data();
     if (jornada && !jornada.cerradoMs) return null;
     const mutuoAcuerdo = termino?.estado === "acordado" && termino.fecha === corte;
-    if (corte === fechaHoyCL() && !(ultimoTurnoCerrado && jornada?.fecha === corte && jornada.cerradoMs)) return null;
+    const inmediato = termino?.estado === "inmediato" && termino.fecha === corte;
+    if (corte === fechaHoyCL() && !inmediato &&
+        !(ultimoTurnoCerrado && jornada?.fecha === corte && jornada.cerradoMs)) return null;
     const cobros = await tx.get(db().collection("cobros").where("solicitudId", "==", solicitudId));
     const { pagado } = resumenCobrosTermino(cobros, fechaHoyCL(), true);
     const horarioRef = db().collection("horarios_contrato").doc(solicitudId);
@@ -1311,25 +1315,350 @@ async function cerrarContratoSiCorresponde(solicitudId, ultimoTurnoCerrado = fal
       eliminadoPorRepresentante: false, eliminadoPorCuidador: false
     };
     const cierre = {
-      ...(mutuoAcuerdo ? termino : {}), estado: "finalizado", fecha: corte,
-      causal: mutuoAcuerdo ? "mutuo_acuerdo" : "vencimiento", cerradoMs: Date.now()
+      ...(mutuoAcuerdo || inmediato ? termino : {}), estado: "finalizado", fecha: corte,
+      causal: inmediato ? termino.causal : mutuoAcuerdo ? "mutuo_acuerdo" : "vencimiento", cerradoMs: Date.now()
     };
+    historico.causalTermino = cierre.causal;
+    historico.motivoTermino = cierre.motivo || "";
     tx.set(ref, cierre);
     tx.set(ref.collection("eventos").doc("cierre"), cierre);
     tx.set(db().collection("historial_servicios").doc(solicitudId), historico);
-    tx.update(solRef, { estado: "finalizada", fechaEfectivaTermino: corte });
-    return sol;
+    const resenaPendiente = cierre.causal !== "bloqueo";
+    tx.update(solRef, {
+      estado: "finalizada", fechaEfectivaTermino: corte, causalTermino: cierre.causal,
+      resenaPendienteRepresentante: resenaPendiente, resenaPendienteCuidador: resenaPendiente
+    });
+    return { sol, cierre };
   });
   if (resultado) {
-    await Promise.all([resultado.representanteUid, resultado.cuidadorUid].map((uid) =>
+    const { sol, cierre } = resultado;
+    await Promise.all([sol.representanteUid, sol.cuidadorUid].map((uid) =>
       notificar(uid, "horario_contrato", "", {
-        titulo: "Contrato finalizado", texto: "Revisa el resumen de cierre y los pagos.",
+        titulo: "Contrato finalizado",
+        texto: cierre.causal === "bloqueo" ? "Revisa el resumen de cierre y los pagos." :
+          "Revisa el resumen de cierre y los pagos, y deja tu reseña.",
         solicitudId, abrirTermino: "true"
       })));
+    await registrarCierreEnChat(sol, solicitudId, cierre);
   }
 }
 
-async function revisarTerminosContrato() {
+const CAUSALES_TERMINO = {
+  mutuo_acuerdo: "Mutuo acuerdo", vencimiento: "Vencimiento del plazo",
+  unilateral: "Término inmediato solicitado por una de las partes", bloqueo: "Bloqueo de contacto"
+};
+const TEXTO_MEDIA_ELIMINADA = "Archivo multimedia eliminado al finalizar el contrato.";
+
+function tieneMultimedia(m) {
+  return Boolean(m && (m.imageUrl || m.videoUrl || m.fileUrl || m.type === "media_group" || m.metadata?.mediaBatch));
+}
+
+function mensajeSinMultimedia(m) {
+  const metadata = { ...(m.metadata || {}) };
+  delete metadata.mediaBatch;
+  return {
+    imageUrl: null, videoUrl: null, fileUrl: null, fileName: null, type: "text",
+    text: TEXTO_MEDIA_ELIMINADA, metadata: { ...metadata, mediaEliminado: "true" }
+  };
+}
+
+// Elimina fotos, videos y documentos del chat (Storage, mensajes en vivo y archivados).
+// El texto de la conversación se conserva como registro.
+async function eliminarMultimediaChat(chatId) {
+  const mensajesRef = admin.database().ref(`messages/${chatId}`);
+  const snap = await mensajesRef.get();
+  const cambios = {};
+  snap.forEach((hijo) => {
+    const m = hijo.val();
+    if (tieneMultimedia(m)) {
+      for (const [campo, valor] of Object.entries(mensajeSinMultimedia(m))) cambios[`${hijo.key}/${campo}`] = valor;
+    }
+  });
+  if (Object.keys(cambios).length) await mensajesRef.update(cambios);
+
+  const archivados = await db().collection("archived_messages").doc(chatId).collection("history").get();
+  const conMedia = archivados.docs.filter((d) => tieneMultimedia(d.data()));
+  for (let i = 0; i < conMedia.length; i += 400) {
+    const batch = db().batch();
+    conMedia.slice(i, i + 400).forEach((d) => batch.update(d.ref, mensajeSinMultimedia(d.data())));
+    await batch.commit();
+  }
+  await admin.storage().bucket().deleteFiles({ prefix: `chat_media/${chatId}/` });
+}
+
+async function registrarCierreEnChat(sol, solicitudId, cierre) {
+  if (!sol.representanteUid || !sol.cuidadorUid) return;
+  const chatId = [sol.representanteUid, sol.cuidadorUid].sort().join("_");
+  try {
+    const activos = await db().collection("solicitudes")
+      .where("representanteUid", "==", sol.representanteUid)
+      .where("cuidadorUid", "==", sol.cuidadorUid)
+      .where("estado", "==", "cerrada").get();
+    // Si ambas partes mantienen otro contrato activo, la multimedia aún puede ser necesaria.
+    const otroActivo = activos.docs.some((d) => d.id !== solicitudId);
+    if (!otroActivo) await eliminarMultimediaChat(chatId);
+    const lineas = [
+      "REGISTRO DE TÉRMINO DE CONTRATO",
+      `Paciente: ${sol.nombrePaciente || "-"}`,
+      `Fecha efectiva: ${cierre.fecha}`,
+      `Causal: ${CAUSALES_TERMINO[cierre.causal] || cierre.causal}`
+    ];
+    if (cierre.motivo) lineas.push(`Motivo: ${cierre.motivo}`);
+    if (!otroActivo) lineas.push("Por privacidad, se eliminaron las fotos, videos y documentos de esta conversación.");
+    const ref = admin.database().ref(`messages/${chatId}`).push();
+    await ref.set({
+      id: ref.key, senderId: "system", text: lineas.join("\n"), timestamp: Date.now(), type: "text",
+      metadata: { tipoRegistro: "termino_contrato", solicitudId, causal: String(cierre.causal || "") },
+      readBy: {}
+    });
+  } catch (error) {
+    console.error("No se pudo registrar el cierre en el chat", solicitudId, error);
+  }
+}
+
+// Término inmediato (unilateral o por bloqueo): conserva cobros e historial, corta la agenda desde hoy.
+async function terminarInmediato(uid, solicitudId, datos) {
+  const motivo = typeof datos.motivo === "string" ? datos.motivo.trim() : "";
+  if (motivo.length < 5 || motivo.length > 300) {
+    throw new HttpsError("invalid-argument", "Indica el motivo del término (5 a 300 caracteres).");
+  }
+  const causal = datos.causal === "bloqueo" ? "bloqueo" : "unilateral";
+  const solRef = db().collection("solicitudes").doc(solicitudId);
+  const ref = terminoRef(solRef);
+  const receptor = await db().runTransaction(async (tx) => {
+    const sol = (await tx.get(solRef)).data();
+    if (!sol || !sol.cuidadorUid || ![sol.representanteUid, sol.cuidadorUid].includes(uid)) {
+      throw new HttpsError("permission-denied", "Solo las partes pueden terminar este contrato.");
+    }
+    if (sol.estado !== "cerrada") throw new HttpsError("failed-precondition", "El contrato ya no está activo.");
+    const jornada = (await tx.get(db().collection("turnos_en_curso").doc(solicitudId))).data();
+    if (jornada && !jornada.cerradoMs) {
+      throw new HttpsError("failed-precondition", "Hay un turno en curso. Debe cerrarse antes de terminar el contrato.");
+    }
+    const anterior = (await tx.get(ref)).data();
+    const termino = {
+      id: nuevoMovimientoId(), estado: "inmediato", fecha: fechaHoyCL(), motivo, causal,
+      autorUid: uid, creadoMs: Date.now(), estadoAnterior: anterior?.estado || null
+    };
+    tx.set(ref, termino);
+    tx.set(ref.collection("eventos").doc(nuevoMovimientoId()), termino);
+    return uid === sol.representanteUid ? sol.cuidadorUid : sol.representanteUid;
+  });
+  await notificar(receptor, "horario_contrato", uid, {
+    titulo: causal === "bloqueo" ? "Contrato terminado por bloqueo" : "Contrato terminado",
+    texto: `La otra parte terminó el contrato. Motivo: ${motivo}. Los pagos pendientes se conservan.`,
+    solicitudId, abrirTermino: "true"
+  });
+  await cerrarContratoSiCorresponde(solicitudId);
+  const sol = (await solRef.get()).data();
+  return { estado: sol?.estado || "" };
+}
+
+// Calificación de un servicio terminado. Solo las partes, una vez cada una; el promedio lo calcula el servidor.
+async function calificarServicio(uid, historialId, datos) {
+  const nota = Number(datos.calificacion);
+  const comentario = typeof datos.comentario === "string" ? datos.comentario.trim().slice(0, 500) : "";
+  if (!Number.isInteger(nota) || nota < 1 || nota > 5) {
+    throw new HttpsError("invalid-argument", "La calificación debe ser de 1 a 5 estrellas.");
+  }
+  const histRef = db().collection("historial_servicios").doc(historialId);
+  const r = await db().runTransaction(async (tx) => {
+    const h = (await tx.get(histRef)).data();
+    if (!h || ![h.representanteUid, h.cuidadorUid].includes(uid)) {
+      throw new HttpsError("permission-denied", "Solo las partes del servicio pueden calificarlo.");
+    }
+    const esRep = uid === h.representanteUid;
+    if (h[esRep ? "calificacion" : "calificacionCuidador"] != null) {
+      throw new HttpsError("failed-precondition", "Ya calificaste este servicio.");
+    }
+    const destino = esRep ? h.cuidadorUid : h.representanteUid;
+    if (!destino) throw new HttpsError("failed-precondition", "El servicio no tiene contraparte.");
+    const fichaRef = db().collection("fichas").doc(destino);
+    const ficha = (await tx.get(fichaRef)).data() || {};
+    const solRef = db().collection("solicitudes").doc(historialId);
+    const sol = (await tx.get(solRef)).data();
+    const total = Number(ficha.total_resenas || 0);
+    const promedio = Number(ficha.rating_promedio || 0);
+    const autor = (esRep ? h.representanteNombre : h.cuidadorNombre) || (esRep ? "Representante" : "Cuidador");
+    tx.update(histRef, esRep ?
+      { calificacion: nota, observacionCalificacion: comentario } :
+      { calificacionCuidador: nota, observacionCuidador: comentario });
+    tx.set(fichaRef.collection("resenas").doc(`${historialId}_${esRep ? "rep" : "cui"}`), {
+      autorNombre: autor, autorUid: uid, calificacion: nota, comentario,
+      fecha: admin.firestore.Timestamp.now(), historialId
+    });
+    tx.set(fichaRef, {
+      total_resenas: total + 1,
+      rating_promedio: Math.round(((promedio * total + nota) / (total + 1)) * 100) / 100
+    }, { merge: true });
+    let reabiertaId = null;
+    if (sol && sol.estado === "finalizada") {
+      const cambios = esRep ? { resenaPendienteRepresentante: false } : { resenaPendienteCuidador: false };
+      if (esRep && sol.resenaPendienteRepresentante === true && !sol.reabiertaComo) {
+        const nuevaRef = db().collection("solicitudes").doc();
+        reabiertaId = nuevaRef.id;
+        tx.set(nuevaRef, solicitudReabierta(sol, nuevaRef.id, historialId));
+        cambios.reabiertaComo = nuevaRef.id;
+      }
+      tx.update(solRef, cambios);
+    }
+    return { destino, autor, reabiertaId };
+  });
+  await notificar(r.destino, "nueva_calificacion", uid, {
+    titulo: "Nueva calificación", body: `${r.autor} te calificó con ${nota} ★`, calificacion: String(nota)
+  });
+  return { calificacion: nota, reabiertaId: r.reabiertaId };
+}
+
+function milisDe(valor) {
+  if (!valor) return null;
+  if (typeof valor.toMillis === "function") return valor.toMillis();
+  if (valor instanceof Date) return valor.getTime();
+  const ms = typeof valor === "number" ? valor : Date.parse(valor);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+// Copia la configuración del contrato terminado en una solicitud nueva, abierta y sin cuidador.
+// Se crea un documento nuevo para no mezclar los cobros, turnos y término del contrato anterior.
+function solicitudReabierta(sol, nuevoId, anteriorId) {
+  const hoy = fechaHoyCL();
+  const inicio = fechaDesplazada(hoy, 1);
+  const tipo = sol.esIndefinido ? "INDEFINIDO" : (sol.tipoDuracion || "TEMPORAL_CORTO");
+  let fechaFin = null;
+  let diasPlanificados = [];
+  if (tipo === "PLAZO_FIJO") {
+    const ini = milisDe(sol.fechaInicio);
+    const fin = milisDe(sol.fechaFin);
+    const duracion = ini && fin && fin > ini ? Math.round((fin - ini) / 86400000) : 30;
+    fechaFin = admin.firestore.Timestamp.fromDate(new Date(`${fechaDesplazada(inicio, Math.max(7, duracion))}T16:00:00Z`));
+  } else if (tipo === "TEMPORAL_CORTO") {
+    diasPlanificados = (Array.isArray(sol.diasPlanificados) ? sol.diasPlanificados : []).filter((d) => d > hoy).sort();
+    if (diasPlanificados.length) {
+      fechaFin = admin.firestore.Timestamp.fromDate(new Date(`${diasPlanificados[diasPlanificados.length - 1]}T16:00:00Z`));
+    }
+  }
+  const copiar = [
+    "representanteUid", "representanteNombre", "representanteRut", "representanteTelefono", "representanteFoto",
+    "pacienteFichaId", "nombrePaciente", "fotoPaciente", "horarioStr", "periodos", "exigirFotoTareas",
+    "tarifaHora", "patronSemanal", "configuracionFeriados", "frecuenciaPago"
+  ];
+  const base = {};
+  for (const campo of copiar) if (sol[campo] !== undefined) base[campo] = sol[campo];
+  return {
+    ...base,
+    id: nuevoId, estado: "abierta", tipoDuracion: tipo, esIndefinido: tipo === "INDEFINIDO",
+    fechaInicio: admin.firestore.Timestamp.fromDate(new Date(`${inicio}T16:00:00Z`)), fechaFin, diasPlanificados,
+    cuidadorUid: null, cuidadorNombre: "", cuidadorFoto: "", aceptadoAt: null,
+    tarifaHoraReferencia: sol.tarifaHora || sol.tarifaHoraReferencia || null,
+    estadoAcuerdo: "acordado", acuerdoAceptadoRepresentante: false, acuerdoAceptadoCuidador: false,
+    modificaciones: [], frecuenciaPagoPropuesta: null,
+    frecuenciaPagoAceptadaRepresentante: true, frecuenciaPagoAceptadaCuidador: false,
+    createdAt: admin.firestore.Timestamp.now(), reabiertaDe: anteriorId
+  };
+}
+
+function extensionRef(solRef) {
+  return solRef.collection("extension_contrato").doc("actual");
+}
+
+function fechaDesplazada(fecha, dias) {
+  const d = fechaCalendario(fecha);
+  d.setUTCDate(d.getUTCDate() + dias);
+  return d.toISOString().slice(0, 10);
+}
+
+// Extensión de contrato: una parte propone y la otra acepta; recién ahí se cambian las fechas.
+async function gestionarExtension(uid, solicitudId, datos) {
+  const solRef = db().collection("solicitudes").doc(solicitudId);
+  const ref = extensionRef(solRef);
+  const hoy = fechaHoyCL();
+  const r = await db().runTransaction(async (tx) => {
+    const sol = (await tx.get(solRef)).data();
+    if (!sol || !sol.cuidadorUid || ![sol.representanteUid, sol.cuidadorUid].includes(uid)) {
+      throw new HttpsError("permission-denied", "Solo las partes pueden extender este contrato.");
+    }
+    if (sol.estado !== "cerrada") throw new HttpsError("failed-precondition", "Solo se puede extender un contrato activo.");
+    const termino = (await tx.get(terminoRef(solRef))).data();
+    if (["acordado", "inmediato", "finalizado"].includes(termino?.estado)) {
+      throw new HttpsError("failed-precondition", "El contrato ya tiene un término acordado.");
+    }
+    const actual = (await tx.get(ref)).data();
+    const tipoDur = sol.tipoDuracion || (sol.esIndefinido ? "INDEFINIDO" : "");
+    let siguiente;
+    if (datos.accion === "proponer_extension") {
+      if (actual?.estado === "propuesta") {
+        throw new HttpsError("failed-precondition", "Ya hay una propuesta de extensión pendiente.");
+      }
+      const motivo = typeof datos.motivo === "string" ? datos.motivo.trim().slice(0, 300) : "";
+      const tipo = datos.tipo;
+      let fecha = null;
+      let dias = [];
+      if (tipo === "fecha" || tipo === "indefinido") {
+        if (tipoDur !== "PLAZO_FIJO") {
+          throw new HttpsError("failed-precondition", "Solo los contratos a plazo fijo se extienden por fecha.");
+        }
+        if (tipo === "fecha") {
+          fecha = datos.fecha;
+          const finActual = fechaFinContrato(sol) || hoy;
+          if (!fechaCalendario(fecha) || fecha <= hoy || fecha <= finActual || fecha > fechaDesplazada(hoy, 730)) {
+            throw new HttpsError("invalid-argument", "La nueva fecha debe ser posterior al término actual (máximo 2 años).");
+          }
+        }
+      } else if (tipo === "dias") {
+        if (tipoDur !== "TEMPORAL_CORTO") {
+          throw new HttpsError("failed-precondition", "Solo los contratos eventuales se extienden por días.");
+        }
+        dias = Array.isArray(datos.dias) ? [...new Set(datos.dias)] : [];
+        const existentes = new Set(sol.diasPlanificados || []);
+        if (!dias.length || dias.length > 31 ||
+            dias.some((d) => !fechaCalendario(d) || d < hoy || existentes.has(d))) {
+          throw new HttpsError("invalid-argument", "Indica de 1 a 31 días nuevos, desde hoy en adelante.");
+        }
+        const porSemana = {};
+        for (const d of [...existentes, ...dias]) {
+          const semana = periodoCalendario(d, "semana").desde;
+          porSemana[semana] = (porSemana[semana] || 0) + 1;
+        }
+        if (Object.values(porSemana).some((n) => n > 6)) {
+          throw new HttpsError("invalid-argument", "Máximo 6 días de trabajo por semana (1 día de descanso obligatorio).");
+        }
+        dias.sort();
+      } else {
+        throw new HttpsError("invalid-argument", "Tipo de extensión inválido.");
+      }
+      siguiente = { id: nuevoMovimientoId(), estado: "propuesta", tipo, fecha, dias, motivo, autorUid: uid, creadoMs: Date.now() };
+    } else {
+      if (actual?.estado !== "propuesta" || actual.autorUid === uid || actual.id !== datos.propuestaId) {
+        throw new HttpsError("failed-precondition", "Revisa la propuesta vigente de la otra parte.");
+      }
+      const acepta = datos.acepta === true;
+      if (acepta) {
+        if (actual.tipo === "fecha") {
+          if (actual.fecha <= hoy) throw new HttpsError("failed-precondition", "La fecha propuesta ya pasó.");
+          tx.update(solRef, { fechaFin: admin.firestore.Timestamp.fromDate(new Date(`${actual.fecha}T16:00:00Z`)) });
+        } else if (actual.tipo === "indefinido") {
+          tx.update(solRef, { esIndefinido: true, tipoDuracion: "INDEFINIDO", fechaFin: null });
+        } else {
+          const vigentes = actual.dias.filter((d) => d >= hoy);
+          if (!vigentes.length) throw new HttpsError("failed-precondition", "Los días propuestos ya pasaron.");
+          tx.update(solRef, { diasPlanificados: [...new Set([...(sol.diasPlanificados || []), ...vigentes])].sort() });
+        }
+      }
+      siguiente = { ...actual, estado: acepta ? "aceptada" : "rechazada", respondidoUid: uid, respondidoMs: Date.now() };
+    }
+    tx.set(ref, siguiente);
+    tx.set(ref.collection("eventos").doc(nuevoMovimientoId()), siguiente);
+    return { receptor: uid === sol.representanteUid ? sol.cuidadorUid : sol.representanteUid, extension: siguiente };
+  });
+  const titulos = { propuesta: "Propuesta de extensión de contrato", aceptada: "Extensión de contrato aceptada",
+    rechazada: "Extensión de contrato rechazada" };
+  await notificar(r.receptor, "horario_contrato", uid, {
+    titulo: titulos[r.extension.estado], texto: "Revisa la extensión desde el contrato.", solicitudId, abrirTermino: "true"
+  });
+  return r;
+}
+
+async function revisarTerminos() {
   const activos = await db().collection("solicitudes").where("estado", "==", "cerrada").get();
   for (const doc of activos.docs) {
     try {
@@ -1339,7 +1668,10 @@ async function revisarTerminosContrato() {
     }
   }
 }
-exports.revisarTerminosContrato = revisarTerminosContrato;
+exports.revisarTerminosContrato = onSchedule(
+  { schedule: "every 60 minutes", timeZone: "America/Santiago", region: "southamerica-east1" },
+  revisarTerminos
+);
 
 exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
   const uid = requireAuth(req);
@@ -1350,6 +1682,9 @@ exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
     if (["consultar_termino", "proponer_termino", "aceptar_termino", "revisar_termino"].includes(d.accion)) {
       return gestionarTerminoContrato(uid, solicitudId, d);
     }
+    if (d.accion === "terminar_inmediato") return terminarInmediato(uid, solicitudId, d);
+    if (d.accion === "calificar_servicio") return calificarServicio(uid, solicitudId, d);
+    if (["proponer_extension", "responder_extension"].includes(d.accion)) return gestionarExtension(uid, solicitudId, d);
     if (d.accion === "detalle_dia") return detalleDiaTurno(uid, solicitudId, d.fecha);
     if (["responder_cambio_dia", "proponer_cambio_horario"].includes(d.accion)) return gestionarCambioHorario(uid, solicitudId, d);
     if (["proponer_horario", "responder_horario"].includes(d.accion)) return gestionarHorario(uid, solicitudId, d);

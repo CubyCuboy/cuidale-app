@@ -118,7 +118,8 @@ fun ReviewSolicitudScreen(
     val tipoDur = solicitud.resolvedTipoDuracion()
     val patron = solicitud.patronSemanal
     val tienePatron = tipoDur != TipoDuracion.TEMPORAL_CORTO && patron != null && patron.diasSemana.isNotEmpty()
-    val tieneContrato = solicitud.estado in listOf("activa", "acordada", "cerrada", "finalizada") || isAccepted || !solicitud.cuidadorUid.isNullOrEmpty()
+    // Solo contratos aceptados (activos) o ya finalizados; una propuesta pendiente no tiene término que gestionar.
+    val tieneContrato = isAccepted || solicitud.estado == "finalizada"
     val mostrarCancelar = tieneContrato
 
     Scaffold(
