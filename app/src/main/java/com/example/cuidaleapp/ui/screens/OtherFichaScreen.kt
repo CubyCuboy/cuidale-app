@@ -91,9 +91,6 @@ import com.example.cuidaleapp.utils.ConnectivityObserver
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.compose.ui.platform.LocalLifecycleOwner
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1011,51 +1008,9 @@ private fun CaregiverPublicProfile(
             }
         }
 
-        val resenasState = remember { mutableStateOf<List<com.example.cuidaleapp.models.CalificacionPublica>>(emptyList()) }
-        val cargarResenas: suspend () -> Unit = {
-            runCatching {
-                val snap = com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                    .collection("fichas").document(user.uid)
-                    .collection("resenas")
-                    .get().await()
-                resenasState.value = snap.documents.mapNotNull { doc ->
-                    com.example.cuidaleapp.models.CalificacionPublica(
-                        autorNombre = doc.getString("autorNombre") ?: "",
-                        calificacion = doc.getDouble("calificacion") ?: 0.0,
-                        observacion = doc.getString("comentario") ?: "",
-                        fecha = doc.getTimestamp("fecha")
-                    )
-                }
-            }
+        if (user.rol == "cuidador") {
+            com.example.cuidaleapp.ui.components.ResenasPublicas(user.uid)
         }
-        DisposableEffect(user.uid) {
-            val registration = com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                .collection("fichas").document(user.uid)
-                .collection("resenas")
-                .addSnapshotListener { snapshot, _ ->
-                    resenasState.value = snapshot?.documents?.mapNotNull { doc ->
-                        com.example.cuidaleapp.models.CalificacionPublica(
-                            autorNombre = doc.getString("autorNombre") ?: "",
-                            calificacion = doc.getDouble("calificacion") ?: 0.0,
-                            observacion = doc.getString("comentario") ?: "",
-                            fecha = doc.getTimestamp("fecha")
-                        )
-                    } ?: emptyList()
-                }
-            onDispose { registration.remove() }
-        }
-        val scope = rememberCoroutineScope()
-        val lifecycleOwner = LocalLifecycleOwner.current
-        DisposableEffect(lifecycleOwner) {
-            val observer = LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) {
-                    scope.launch { cargarResenas() }
-                }
-            }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-        }
-        com.example.cuidaleapp.ui.components.CalificacionesSection(resenasState.value)
     }
 }
 

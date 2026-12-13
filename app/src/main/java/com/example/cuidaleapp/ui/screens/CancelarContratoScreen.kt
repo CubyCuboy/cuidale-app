@@ -52,8 +52,7 @@ fun CancelarContratoScreen(
     viewModel: SolicitudViewModel,
     chatViewModel: ChatViewModel? = null,
     onNavigateBack: () -> Unit,
-    onRedirectToRequests: () -> Unit,
-    onCrearSolicitudConPlantilla: (String) -> Unit = {}
+    onRedirectToRequests: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
@@ -109,9 +108,6 @@ fun CancelarContratoScreen(
     var terminoEjecutado by remember { mutableStateOf(solicitud.estado in listOf("finalizada", "cancelada")) }
     var extensionExitosa by remember { mutableStateOf(false) }
 
-    var calificacionRating by remember { mutableFloatStateOf(5f) }
-    var resenaTexto by remember { mutableStateOf("") }
-    var resenaEnviada by remember { mutableStateOf(false) }
 
     var isProcessingAction by remember { mutableStateOf(false) }
 
@@ -157,7 +153,7 @@ fun CancelarContratoScreen(
         try {
             val r = FirebaseFunctionsApi.gestionarTermino(solicitud.id)
             resumenTermino = r
-            if (r != null && !r.contratoActivo) terminoEjecutado = true
+            if (r?.estado == "finalizado" && !r.contratoActivo) terminoEjecutado = true
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
         } finally {
@@ -1041,125 +1037,17 @@ fun CancelarContratoScreen(
                     }
                 }
 
-                // Interactive Rating & Review Section
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = colors.surface),
-                    border = BorderStroke(1.dp, colors.outlineVariant)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Star, contentDescription = null, tint = customColors.warning)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Deja una reseña a $otherName",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        if (resenaEnviada) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = colors.primaryContainer.copy(alpha = 0.5f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = colors.primary)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = if (isRepresentative) "Reseña publicada. Tu solicitud volvió a quedar publicada sin cuidador."
-                                        else "Reseña publicada. El trabajo quedó en tu historial.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colors.primary
-                                    )
-                                }
-                            }
-                        } else {
-                            Text(
-                                text = "Evalúa el desempeño o trato durante este contrato:",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.onSurfaceVariant
-                            )
-
-                            // 5-Star Rating Selector
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                (1..5).forEach { starIndex ->
-                                    val isSelected = starIndex <= calificacionRating
-                                    IconButton(onClick = { calificacionRating = starIndex.toFloat() }) {
-                                        Icon(
-                                            imageVector = if (isSelected) Icons.Default.Star else Icons.Default.StarBorder,
-                                            contentDescription = "Estrella $starIndex",
-                                            tint = if (isSelected) customColors.warning else colors.outline,
-                                            modifier = Modifier.size(36.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            OutlinedTextField(
-                                value = resenaTexto,
-                                onValueChange = { resenaTexto = it },
-                                label = { Text("Escribe tu reseña o comentario") },
-                                placeholder = { Text("Comenta aspectos positivos o a mejorar...") },
-                                modifier = Modifier.fillMaxWidth(),
-                                minLines = 2,
-                                maxLines = 4,
-                                shape = RoundedCornerShape(12.dp)
-                            )
-
-                            Button(
-                                enabled = !isProcessingAction,
-                                onClick = {
-                                    isProcessingAction = true
-                                    viewModel.calificarServicio(solicitud.id, calificacionRating.toDouble(), resenaTexto) { error ->
-                                        isProcessingAction = false
-                                        if (error == null) resenaEnviada = true
-                                        else scope.launch { snackbarHostState.showSnackbar(error) }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Guardar Reseña")
-                            }
-                        }
+                if (isRepresentative && solicitud.estado != "cancelada") {
+                    solicitud.cuidadorUid?.let { uid ->
+                        ResenaContrato(solicitud.id, uid, solicitud.representanteUid, true, viewModel)
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Bottom Action Buttons: Go back / Reuse template
+                // Bottom Action Buttons: Go back
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (isRepresentative) Button(
-                        onClick = { onCrearSolicitudConPlantilla(solicitud.id) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Iniciar Nueva Contratación con esta Plantilla", fontWeight = FontWeight.Bold)
-                    }
-
                     OutlinedButton(
                         onClick = onRedirectToRequests,
                         modifier = Modifier

@@ -470,6 +470,10 @@ class MenuActivity : ComponentActivity() {
                                                     scope.launch { drawerState.close() }
                                                     currentScreen = Billetera
                                                 },
+                                                onHistorialClick = {
+                                                    scope.launch { drawerState.close() }
+                                                    currentScreen = History(returnTo = currentScreen)
+                                                },
                                                 onSocialClick = {
                                                     scope.launch { drawerState.close() }
                                                     currentScreen = SocialManagement(currentScreen)
@@ -734,7 +738,8 @@ class MenuActivity : ComponentActivity() {
                                                                 unreadCount = unreadCount,
                                                                 pendingNotifs = pendingNotifs,
                                                                 solicitudViewModel = solicitudViewModel,
-                                                                resaltarCalificaciones = resaltarCalificaciones
+                                                                resaltarCalificaciones = resaltarCalificaciones,
+                                                                onNavigateToHistory = { currentScreen = History(returnTo = Profile) }
                                                             )
                                                             LaunchedEffect(Unit) {
                                                                 if (resaltarCalificaciones) resaltarCalificaciones = false
@@ -933,10 +938,7 @@ class MenuActivity : ComponentActivity() {
                                                                 viewModel = solicitudViewModel,
                                                                 chatViewModel = chatViewModel,
                                                                 onNavigateBack = { currentScreen = cs.returnTo },
-                                                                onRedirectToRequests = { currentScreen = Requests },
-                                                                onCrearSolicitudConPlantilla = { _: String ->
-                                                                    currentScreen = CreateRequest(requestId = null, returnTo = Requests)
-                                                                }
+                                                                onRedirectToRequests = { currentScreen = Requests }
                                                             )
                                                         }
                                                         is Chat -> {
@@ -1069,22 +1071,7 @@ class MenuActivity : ComponentActivity() {
                                                                 viewModel = solicitudViewModel,
                                                                 userData = userData,
                                                                 onNavigateBack = { currentScreen = cs.returnTo },
-                                                                onViewProfile = { uid -> currentScreen = OtherFicha(uid, returnTo = cs) },
-                                                                onViewAgenda = { item ->
-                                                                    val fecha = item.fechaEfectivaTermino?.let {
-                                                                        runCatching { java.time.LocalDate.parse(it) }.getOrNull()
-                                                                    } ?: com.example.cuidaleapp.utils.HorarioUtils.timestampToLocalDate(item.fechaTermino)
-                                                                    val contrato = SolicitudCuidado(
-                                                                        id = item.solicitudId,
-                                                                        representanteUid = item.representanteUid,
-                                                                        cuidadorUid = item.cuidadorUid,
-                                                                        nombrePaciente = item.pacienteNombre,
-                                                                        fechaInicio = item.fechaInicio,
-                                                                        fechaFin = item.fechaTermino,
-                                                                        estado = "finalizada"
-                                                                    )
-                                                                    currentScreen = Horarios(contrato, returnTo = cs, fechaInicial = fecha)
-                                                                }
+                                                                onViewProfile = { uid -> currentScreen = OtherFicha(uid, returnTo = cs) }
                                                             )
                                                         }
                                                         Billetera -> {

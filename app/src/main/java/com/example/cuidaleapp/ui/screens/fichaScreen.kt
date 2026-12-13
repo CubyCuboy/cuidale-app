@@ -207,6 +207,9 @@ fun FichaScreen(
                                             isEditMode = false
                                         )
                                     }
+                                    if (role == "cuidador") {
+                                        com.example.cuidaleapp.ui.components.ResenasPublicas(userData.uid)
+                                    }
                                     SearchPreferencesCard(
                                         role = role,
                                         data = targetState.data,

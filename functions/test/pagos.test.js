@@ -623,35 +623,46 @@ test("La revisión automática de términos queda programada", () => {
   assert.equal(typeof P.revisarTerminosContrato, "function");
 });
 
-test("Calificación: cada parte califica una vez y el promedio lo calcula el servidor", async () => {
+const notasDe = n => ({ trato: n, puntualidad: n, atencion: n, profesionalismo: n });
+test("Solo el representante edita su reseña y cada autor aporta un promedio", async () => {
   await accion(REP, "terminar_inmediato", { motivo: "Fin del servicio" });
-  const calificar = (uid, extra) => call(P.iniciarCobroTurno, uid, { solicitudId: SOL, accion: "calificar_servicio", ...extra });
-  await assert.rejects(calificar(REP, { calificacion: 6 }), { code: "invalid-argument" });
-  await assert.rejects(calificar("tercero", { calificacion: 4 }), { code: "permission-denied" });
-  await calificar(REP, { calificacion: 4, comentario: "Muy puntual" });
-  await assert.rejects(calificar(REP, { calificacion: 5 }), { code: "failed-precondition" });
-  assert.equal(store.get(`historial_servicios/${SOL}`).calificacion, 4);
-  assert.equal(store.get(`fichas/${CUI}/resenas/${SOL}_rep`).comentario, "Muy puntual");
-  assert.equal(store.get(`fichas/${CUI}`).total_resenas, 1);
-  assert.equal(store.get(`fichas/${CUI}`).rating_promedio, 4);
+  const calificar = (uid, notas) => accion(uid, "calificar_servicio", { notas, comentario: "Muy puntual" });
+  for (const notas of [notasDe(6), notasDe(0), notasDe(2.5), { trato: 4 }]) {
+    await assert.rejects(calificar(REP, notas), { code: "invalid-argument" });
+  }
+  for (const uid of [CUI, "tercero"]) await assert.rejects(calificar(uid, notasDe(4)), { code: "permission-denied" });
+  const ruta = "fichas/" + CUI;
+  store.set(ruta + "/resenas/rep_otro", { autorUid: "otro", calificacion: 3 });
+  store.set(ruta + "/resenas/antigua", { autorUid: REP, calificacion: 1 });
+  const r = await calificar(REP, { ...notasDe(4), trato: 5 });
+  assert.equal(r.calificacion, 4.25);
+  assert.equal(store.get(ruta).rating_promedio, 3.63);
+  assert.equal(store.has(ruta + "/resenas/antigua"), false);
+  const segunda = "otroContrato";
+  store.set("historial_servicios/" + segunda, { ...store.get("historial_servicios/" + SOL), solicitudId: segunda });
+  store.set("solicitudes/" + segunda, store.get("solicitudes/" + SOL));
+  await call(P.iniciarCobroTurno, REP, { solicitudId: segunda, accion: "calificar_servicio", notas: notasDe(5) });
+  assert.equal(store.get(ruta).total_resenas, 2);
+  assert.equal(store.get(ruta).rating_promedio, 4);
+  assert.equal(store.get(ruta + "/resenas/rep_otro").calificacion, 3);
+  assert.equal(store.get(ruta + "/resenas/rep_" + REP).notas.trato, 5);
   assert.ok(notifs("hashCui").includes("nueva_calificacion"));
 });
 
-test("Reseña pendiente: tras un término normal ambas partes deben calificar; el representante recupera la solicitud sin cuidador", async () => {
+test("Reseña pendiente solo para el representante; el representante recupera la solicitud sin cuidador", async () => {
   store.set(`solicitudes/${SOL}`, {
     ...store.get(`solicitudes/${SOL}`), tipoDuracion: "PLAZO_FIJO", tarifaHora: 9000,
     fechaInicio: `${masDias(-20)}T16:00:00.000Z`, fechaFin: `${masDias(10)}T16:00:00.000Z`
   });
   await accion(REP, "terminar_inmediato", { motivo: "Fin anticipado" });
   const cerrada = store.get(`solicitudes/${SOL}`);
+  assert.ok(cerrada.reabiertaComo);
+  assert.equal(store.get(`solicitudes/${cerrada.reabiertaComo}`).fechaFin, cerrada.fechaFin);
   assert.equal(cerrada.resenaPendienteRepresentante, true);
-  assert.equal(cerrada.resenaPendienteCuidador, true);
+  assert.equal(cerrada.resenaPendienteCuidador, false);
 
-  const calificar = (uid, nota) => call(P.iniciarCobroTurno, uid, { solicitudId: SOL, accion: "calificar_servicio", calificacion: nota });
-  await calificar(CUI, 5);
-  assert.equal(store.get(`solicitudes/${SOL}`).resenaPendienteCuidador, false);
-  assert.equal(store.get(`fichas/${REP}/resenas/${SOL}_cui`).calificacion, 5, "la reseña al representante es pública");
-
+  const calificar = (uid, nota) => call(P.iniciarCobroTurno, uid, { solicitudId: SOL, accion: "calificar_servicio", notas: notasDe(nota) });
+  await assert.rejects(calificar(CUI, 5), { code: "permission-denied" });
   const r = await calificar(REP, 4);
   const anterior = store.get(`solicitudes/${SOL}`);
   assert.equal(anterior.resenaPendienteRepresentante, false);
@@ -662,7 +673,7 @@ test("Reseña pendiente: tras un término normal ambas partes deben calificar; e
   assert.equal(nueva.representanteUid, REP);
   assert.equal(nueva.tipoDuracion, "PLAZO_FIJO");
   assert.equal(nueva.reabiertaDe, SOL);
-  assert.ok(nueva.fechaFin > nueva.fechaInicio);
+  assert.equal(r.reabiertaId, cerrada.reabiertaComo);
 });
 
 test("Reseña pendiente: un término por bloqueo no deja reseña pendiente ni reabre la solicitud", async () => {
@@ -670,6 +681,64 @@ test("Reseña pendiente: un término por bloqueo no deja reseña pendiente ni re
   const sol = store.get(`solicitudes/${SOL}`);
   assert.equal(sol.resenaPendienteRepresentante, false);
   assert.equal(sol.resenaPendienteCuidador, false);
-  const r = await call(P.iniciarCobroTurno, REP, { solicitudId: SOL, accion: "calificar_servicio", calificacion: 2 });
+  const r = await call(P.iniciarCobroTurno, REP, { solicitudId: SOL, accion: "calificar_servicio", notas: notasDe(2) });
   assert.equal(r.reabiertaId, null);
+});
+
+test("Al vencer el plazo hay historial y reseña sin republicar", async () => {
+  store.set(`solicitudes/${SOL}`, { ...store.get(`solicitudes/${SOL}`), esIndefinido: false,
+    tipoDuracion: "PLAZO_FIJO", fechaFin: masDias(-1) + "T16:00:00.000Z" });
+  await accion(REP, "terminar_inmediato", { motivo: "Periodo cumplido" });
+  assert.equal(store.get(`historial_servicios/${SOL}`).causalTermino, "vencimiento");
+  const r = await accion(REP, "calificar_servicio", { notas: notasDe(5) });
+  assert.equal(r.reabiertaId, null);
+});
+
+for (const tipo of ["INDEFINIDO", "TEMPORAL_CORTO", "SIN_DIAS"]) {
+  test("Reapertura antes de calificar: " + tipo, async () => {
+    const futuro = masDias(3);
+    const dias = tipo === "SIN_DIAS" ? [masDias(-1)] : [masDias(-1), futuro];
+    store.set(`solicitudes/${SOL}`, { ...store.get(`solicitudes/${SOL}`),
+      tipoDuracion: tipo === "SIN_DIAS" ? "TEMPORAL_CORTO" : tipo,
+      diasPlanificados: dias, esIndefinido: tipo === "INDEFINIDO", fechaFin: null, tarifaHora: 8500 });
+    await accion(CUI, "terminar_inmediato", { motivo: "Cambio de horario" });
+    const hist = store.get(`historial_servicios/${SOL}`);
+    assert.equal(hist.representanteUid, REP);
+    assert.equal(hist.cuidadorUid, CUI);
+    const id = store.get(`solicitudes/${SOL}`).reabiertaComo;
+    if (tipo === "SIN_DIAS") return assert.ok(!id);
+    const nueva = store.get(`solicitudes/${id}`);
+    assert.equal(nueva.cuidadorUid, null);
+    assert.equal(nueva.tarifaHora, 8500);
+    assert.deepEqual(nueva.diasPlanificados, [futuro]);
+    assert.equal(nueva.esIndefinido, tipo === "INDEFINIDO");
+  });
+}
+
+test("Una reseña anterior evita otra solicitud de calificación sin impedir la reapertura", async () => {
+  store.set("fichas/" + CUI + "/resenas/rep_" + REP, { autorUid: REP, calificacion: 4 });
+  store.set("solicitudes/" + SOL, { ...store.get("solicitudes/" + SOL), esIndefinido: true });
+  await accion(REP, "terminar_inmediato", { motivo: "Cambio anticipado" });
+  const sol = store.get("solicitudes/" + SOL);
+  assert.equal(sol.resenaPendienteRepresentante, false);
+  assert.ok(sol.reabiertaComo);
+  store.set("solicitudes/" + SOL, { ...sol, estado: "cerrada" });
+  await assert.rejects(accion(REP, "calificar_servicio", { notas: notasDe(2) }), { code: "failed-precondition" });
+});
+
+test("publicarResena edita reseñas antiguas sin usar acciones de turno ni tocar otros autores", async () => {
+  await accion(REP, "terminar_inmediato", { motivo: "Fin del contrato" });
+  const ruta = "fichas/" + CUI + "/resenas/";
+  store.set(ruta + "antigua", { historialId: SOL, calificacion: 2, comentario: "Anterior" });
+  store.set(ruta + "previa", { autorId: REP, calificacion: 3 });
+  store.set(ruta + "ajena", { autorId: "otro", calificacion: 4 });
+  const datos = { historialId: SOL, notas: notasDe(5), comentario: "Actualizada" };
+  await assert.rejects(call(P.publicarResena, CUI, datos), { code: "permission-denied" });
+  await assert.rejects(call(P.publicarResena, REP, { ...datos, historialId: "a/b" }), { code: "invalid-argument" });
+  await call(P.publicarResena, REP, datos);
+  assert.equal(store.has(ruta + "antigua"), false);
+  assert.equal(store.has(ruta + "previa"), false);
+  assert.equal(store.get(ruta + "ajena").calificacion, 4);
+  assert.equal(store.get(ruta + "rep_" + REP).comentario, "Actualizada");
+  assert.equal(store.get("fichas/" + CUI).rating_promedio, 4.5);
 });

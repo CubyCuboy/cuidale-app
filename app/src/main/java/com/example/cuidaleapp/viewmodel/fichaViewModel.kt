@@ -198,7 +198,7 @@ class FichaViewModel(application: Application) : AndroidViewModel(application) {
                     userDocs.documents[0].getString("verificacionOficial") ?: "pendiente"
                 } else "pendiente"
                 data["verificacionOficial"] = estadoVerificacion
-                db.collection("fichas").document(user.uid).set(data).await()
+                db.collection("fichas").document(user.uid).set(data, com.google.firebase.firestore.SetOptions.merge()).await()
 
                 checkProfile()
                 onSuccess()
@@ -295,7 +295,7 @@ class FichaViewModel(application: Application) : AndroidViewModel(application) {
                     "activa" to true,
                     "ultima_actualizacion" to Timestamp.now()
                 )
-                db.collection("fichas").document(user.uid).set(data).await()
+                db.collection("fichas").document(user.uid).set(data, com.google.firebase.firestore.SetOptions.merge()).await()
 
                 val batch = db.batch()
                 val tareasRef = db.collection("fichas").document(user.uid).collection("tareas_plantilla")
@@ -364,27 +364,8 @@ class FichaViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     _resenas.value = list
                     
-                    if (list.isNotEmpty()) {
-                        val promedio = list.map { it.calificacion }.average().toFloat()
-                        val total = list.size
-                        
-                        updateFichaRatings(uid, promedio, total)
-                    }
                 }
             }
-    }
-
-    private fun updateFichaRatings(uid: String, promedio: Float, total: Int) {
-        viewModelScope.launch {
-            try {
-                db.collection("fichas").document(uid).update(
-                    mapOf(
-                        "rating_promedio" to promedio,
-                        "total_resenas" to total
-                    )
-                ).await()
-            } catch (e: Exception) {}
-        }
     }
 
     private var tareasListener: ListenerRegistration? = null

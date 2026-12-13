@@ -83,11 +83,14 @@ service cloud.firestore {
     // --- FICHAS TÉCNICAS ---
     match /fichas/{userId} {
       allow read: if isAuthenticated();
-      allow write: if isOwner(userId);
+      allow create: if isOwner(userId) && !request.resource.data.keys().hasAny(['rating_promedio', 'total_resenas']);
+      allow update: if isOwner(userId) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rating_promedio', 'total_resenas']);
+      allow delete: if isOwner(userId) && !resource.data.keys().hasAny(['rating_promedio', 'total_resenas']);
 
-      match /{allSubcollections=**} {
+      match /{subcollection}/{documentId}/{rest=**} {
         allow read: if isAuthenticated();
-        allow write: if isOwner(userId);
+        allow write: if subcollection != 'resenas' && isOwner(userId);
       }
     }
 
@@ -214,13 +217,7 @@ service cloud.firestore {
         resource.data.representanteUid == request.auth.uid ||
         resource.data.cuidadorUid == request.auth.uid
       );
-      allow create, delete: if false;
-      allow update: if isAuthenticated() && (
-        (resource.data.representanteUid == request.auth.uid &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['eliminadoPorRepresentante'])) ||
-        (resource.data.cuidadorUid == request.auth.uid &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['eliminadoPorCuidador']))
-      );
+      allow write: if false;
     }
 
     // --- INFORMES ---

@@ -136,7 +136,8 @@ object FirebaseFunctionsApi {
 
     /** Término inmediato (unilateral o por bloqueo). Conserva cobros e historial; el backend valida turnos en curso. */
     suspend fun terminarContratoInmediato(solicitudId: String, motivo: String, causal: String = "unilateral") {
-        accionContrato(solicitudId, "terminar_inmediato", mapOf("motivo" to motivo, "causal" to causal))
+        val cierre = accionContrato(solicitudId, "terminar_inmediato", mapOf("motivo" to motivo, "causal" to causal))
+        check(cierre?.get("estado") == "finalizada") { "El servidor aún no confirmó el cierre del contrato." }
     }
 
     /** tipo: "fecha" (plazo fijo), "indefinido" (plazo fijo) o "dias" (eventual). La otra parte debe aceptar. */
@@ -149,8 +150,10 @@ object FirebaseFunctionsApi {
     }
 
     /** Calificación de un servicio terminado (1 a 5). El promedio lo calcula el servidor. */
-    suspend fun calificarServicio(historialId: String, calificacion: Int, comentario: String) {
-        accionContrato(historialId, "calificar_servicio", mapOf("calificacion" to calificacion, "comentario" to comentario))
+    suspend fun calificarServicio(historialId: String, notas: Map<String, Int>, comentario: String) {
+        functions.getHttpsCallable("publicarResena").call(
+            mapOf("historialId" to historialId, "notas" to notas, "comentario" to comentario)
+        ).await()
     }
 
     suspend fun gestionarTermino(

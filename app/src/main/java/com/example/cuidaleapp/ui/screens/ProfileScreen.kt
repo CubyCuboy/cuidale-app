@@ -70,7 +70,8 @@ fun ProfileScreen(
     unreadCount: Int = 0,
     pendingNotifs: Int = 0,
     solicitudViewModel: com.example.cuidaleapp.viewmodel.SolicitudViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
-    resaltarCalificaciones: Boolean = false
+    resaltarCalificaciones: Boolean = false,
+    onNavigateToHistory: () -> Unit = {}
 ) {
     val isOnline by ConnectivityObserver.isOnline.collectAsState()
     val userData by viewModel.userData.collectAsState()
@@ -588,33 +589,9 @@ fun ProfileScreen(
                                 }
                             }
 
-                            if (userData.rol == "cuidador" || userData.rol == "representante") {
+                            if (userData.rol == "cuidador") {
                                 Spacer(modifier = Modifier.height(24.dp))
-                                var misResenas by remember { mutableStateOf<List<com.example.cuidaleapp.models.CalificacionPublica>>(emptyList()) }
                                 var califOffset by remember { mutableStateOf(0) }
-
-                                DisposableEffect(userData.uid) {
-                                    val uid = userData.uid
-                                    if (uid.isBlank()) {
-                                        onDispose {}
-                                    } else {
-                                        val registration = FirebaseFirestore.getInstance()
-                                            .collection("fichas").document(uid)
-                                            .collection("resenas")
-                                            .addSnapshotListener { snapshot, _ ->
-                                                misResenas = snapshot?.documents?.mapNotNull { doc ->
-                                                    com.example.cuidaleapp.models.CalificacionPublica(
-                                                        autorNombre = doc.getString("autorNombre") ?: "",
-                                                        calificacion = doc.getDouble("calificacion") ?: 0.0,
-                                                        observacion = doc.getString("comentario") ?: "",
-                                                        fecha = doc.getTimestamp("fecha")
-                                                    )
-                                                } ?: emptyList()
-                                            }
-                                        onDispose { registration.remove() }
-                                    }
-                                }
-
                                 LaunchedEffect(resaltarCalificaciones) {
                                     if (resaltarCalificaciones) {
                                         delay(400)
@@ -626,48 +603,87 @@ fun ProfileScreen(
                                     }
                                 }
 
-                                com.example.cuidaleapp.ui.components.CalificacionesSection(
-                                    misResenas,
+                                Surface(
+                                    onClick = onNavigateToHistory,
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.History,
+                                            contentDescription = null,
+                                            tint = accentColor,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Historial de contrataciones completadas",
+                                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                            Text(
+                                                text = "Ver solicitudes terminadas y calificaciones",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = secondaryTextColor
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronRight,
+                                            contentDescription = null,
+                                            tint = secondaryTextColor
+                                        )
+                                    }
+                                }
+
+                                com.example.cuidaleapp.ui.components.ResenasPublicas(
+                                    uid = userData.uid,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .onGloballyPositioned { califOffset = it.positionInRoot().y.toInt() },
                                     resaltada = resaltarCalificaciones
                                 )
 
-                                // Reseñas que el usuario dio (desde su historial de servicios)
-                                var resenasHechas by remember { mutableStateOf<List<com.example.cuidaleapp.models.CalificacionPublica>>(emptyList()) }
-                                DisposableEffect(userData.uid, userData.rol) {
-                                    val esRep = userData.rol == "representante"
-                                    if (userData.uid.isBlank()) {
-                                        onDispose {}
-                                    } else {
-                                        val registro = FirebaseFirestore.getInstance()
-                                            .collection("historial_servicios")
-                                            .whereEqualTo(if (esRep) "representanteUid" else "cuidadorUid", userData.uid)
-                                            .addSnapshotListener { snapshot, _ ->
-                                                resenasHechas = snapshot?.documents?.mapNotNull { doc ->
-                                                    val nota = doc.getDouble(if (esRep) "calificacion" else "calificacionCuidador")
-                                                        ?: return@mapNotNull null
-                                                    val para = doc.getString(if (esRep) "cuidadorNombre" else "representanteNombre").orEmpty()
-                                                    com.example.cuidaleapp.models.CalificacionPublica(
-                                                        autorNombre = "Para ${para.ifBlank { if (esRep) "cuidador" else "representante" }}",
-                                                        calificacion = nota,
-                                                        observacion = doc.getString(if (esRep) "observacionCalificacion" else "observacionCuidador").orEmpty(),
-                                                        fecha = doc.getTimestamp("fechaTermino")
-                                                    )
-                                                }.orEmpty()
-                                            }
-                                        onDispose { registro.remove() }
+                            } else if (userData.rol == "representante") {
+                                Spacer(modifier = Modifier.height(24.dp))
+                                Surface(
+                                    onClick = onNavigateToHistory,
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.History,
+                                            contentDescription = null,
+                                            tint = accentColor,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Historial de solicitudes completadas",
+                                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                            Text(
+                                                text = "Ver solicitudes terminadas y calificaciones",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = secondaryTextColor
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronRight,
+                                            contentDescription = null,
+                                            tint = secondaryTextColor
+                                        )
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(16.dp))
-                                com.example.cuidaleapp.ui.components.CalificacionesSection(
-                                    resenasHechas,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    titulo = "Reseñas que hiciste",
-                                    textoVacio = "Aún no has calificado ningún servicio.",
-                                    mostrarPromedio = false
-                                )
                             }
                         }
                         

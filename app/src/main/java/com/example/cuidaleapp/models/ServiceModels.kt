@@ -204,6 +204,11 @@ data class HistorialServicio(
     val eliminadoPorRepresentante: Boolean = false,
     val eliminadoPorCuidador: Boolean = false,
     val estadoFinal: String? = null,
+    val causalTermino: String = "",
+    val motivoTermino: String = "",
+    val horarioStr: String = "",
+    val tarifaHora: Long = 0,
+    val frecuenciaPago: String = "",
     val fechaEfectivaTermino: String? = null
 )
 

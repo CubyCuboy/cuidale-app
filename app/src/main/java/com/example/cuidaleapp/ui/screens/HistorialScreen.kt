@@ -1,6 +1,11 @@
 package com.example.cuidaleapp.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.example.cuidaleapp.utils.HorarioUtils
+import com.example.cuidaleapp.utils.FirebaseFunctionsApi
+import com.google.firebase.firestore.FirebaseFirestore
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,49 +37,52 @@ fun HistorialScreen(
     viewModel: SolicitudViewModel,
     userData: UserData,
     onNavigateBack: () -> Unit,
-    onViewProfile: (String) -> Unit,
-    onViewAgenda: (HistorialServicio) -> Unit
+    onViewProfile: (String) -> Unit
 ) {
     val historial by viewModel.historial.collectAsState()
-    var showDeleteAllDialog by remember { mutableStateOf(false) }
     
     var sortOrder by remember { mutableStateOf("fecha_desc") }
     var showSortMenu by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { viewModel.migrarCalificacionesHistoricas() }
+    var turnos by remember(userData.uid) { mutableStateOf<Map<String, List<TurnoHistorico>>?>(null) }
+    var errorTurnos by remember { mutableStateOf(false) }
+    var intento by remember { mutableIntStateOf(0) }
+    DisposableEffect(userData.uid, userData.rol, intento) {
+        val campo = if (userData.rol == "representante") "representanteUid" else "cuidadorUid"
+        val registro = FirebaseFirestore.getInstance().collection("turnos").whereEqualTo(campo, userData.uid)
+            .addSnapshotListener { snap, error ->
+                errorTurnos = error != null
+                if (snap != null) turnos = snap.documents.mapNotNull { doc ->
+                    val id = doc.getString("solicitudId") ?: return@mapNotNull null
+                    val horas = (doc.get("horasTrabajadas") as? Number ?: doc.get("horas") as? Number)
+                        ?.toDouble() ?: return@mapNotNull null
+                    id to TurnoHistorico(doc.get("fecha") as? String, kotlin.math.round(horas * 60).toInt())
+                }.groupBy({ it.first }, { it.second })
+            }
+        onDispose { registro.remove() }
+    }
 
     val sortedHistorial = remember(historial, sortOrder) {
         when (sortOrder) {
             "fecha_desc" -> historial.sortedByDescending { it.fechaTermino }
             "fecha_asc" -> historial.sortedBy { it.fechaTermino }
-            "calificacion" -> historial.sortedByDescending { it.calificacion ?: 0.0 }
-            "paciente_alf" -> historial.sortedBy { it.pacienteNombre }
-            "aceptacion" -> historial.sortedByDescending { it.aceptadoAt }
             else -> historial
         }
-    }
-
-    if (showDeleteAllDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteAllDialog = false },
-            title = { Text(stringResource(R.string.historial_borrar_todo_titulo)) },
-            text = { Text(stringResource(R.string.historial_borrar_todo_mensaje)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.borrarTodoElHistorial(userData.rol)
-                    showDeleteAllDialog = false
-                }) { Text(stringResource(R.string.historial_borrar_todo_accion), color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteAllDialog = false }) { Text(stringResource(R.string.action_cancel)) }
-            }
-        )
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.historial_titulo), fontWeight = FontWeight.Bold) },
+                title = {
+                    Column {
+                        Text(stringResource(R.string.historial_titulo), fontWeight = FontWeight.Bold)
+                        Text(
+                            "Historial de solicitudes completadas",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
@@ -96,26 +104,6 @@ fun HistorialScreen(
                                 onClick = { sortOrder = "fecha_asc"; showSortMenu = false },
                                 leadingIcon = { Icon(Icons.Default.Update, null) }
                             )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.historial_orden_calificacion)) },
-                                onClick = { sortOrder = "calificacion"; showSortMenu = false },
-                                leadingIcon = { Icon(Icons.Default.Star, null) }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.historial_orden_paciente)) },
-                                onClick = { sortOrder = "paciente_alf"; showSortMenu = false },
-                                leadingIcon = { Icon(Icons.Default.SortByAlpha, null) }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.historial_orden_aceptacion)) },
-                                onClick = { sortOrder = "aceptacion"; showSortMenu = false },
-                                leadingIcon = { Icon(Icons.Default.CheckCircle, null) }
-                            )
-                        }
-                    }
-                    if (historial.isNotEmpty()) {
-                        IconButton(onClick = { showDeleteAllDialog = true }) {
-                            Icon(Icons.Default.DeleteSweep, stringResource(R.string.historial_borrar_todo), tint = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
@@ -150,13 +138,12 @@ fun HistorialScreen(
                         HistorialCard(
                             item = item,
                             role = userData.rol,
-                            onDelete = { viewModel.eliminarDelHistorial(item.id, userData.rol) },
                             onViewProfile = { uid -> onViewProfile(uid) },
-                            onViewAgenda = { onViewAgenda(item) },
                             modifier = Modifier.animateItem(),
-                            onRate = { rating, obs ->
-                                viewModel.calificarServicio(item.id, rating, obs)
-                            }
+                            viewModel = viewModel,
+                            turnos = turnos?.get(item.id) ?: if (turnos != null) emptyList() else null,
+                            errorTurnos = errorTurnos,
+                            reintentar = { errorTurnos = false; intento++ }
                         )
                     }
                 }
@@ -166,187 +153,383 @@ fun HistorialScreen(
 }
 
 @Composable
-fun HistorialCard(
+private fun HistorialCard(
     item: HistorialServicio,
     role: String,
-    onDelete: () -> Unit,
     onViewProfile: (String) -> Unit,
-    onRate: (Double, String) -> Unit,
-    onViewAgenda: () -> Unit,
+    viewModel: SolicitudViewModel,
+    turnos: List<TurnoHistorico>?,
+    errorTurnos: Boolean,
+    reintentar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = MaterialTheme.colorScheme
-    val estadoFinal = item.estadoFinal ?: if (item.montoPagado != null || item.cobroId != null) "pagada" else "finalizada"
-    val (estado, indicador, fondoEstado) = when (estadoFinal) {
-        "pagada", "pagado" -> Triple("Pagada", CuidaleThemeExtras.customColors.success, CuidaleThemeExtras.successContainer)
-        "cancelada", "rechazada" -> Triple(estadoFinal.replaceFirstChar { it.uppercase() }, colors.error, colors.errorContainer)
-        "finalizada", "completada" -> Triple("Finalizada", colors.primary, colors.primaryContainer)
-        else -> Triple(estadoFinal.replaceFirstChar { it.uppercase() }, colors.onSurfaceVariant, colors.surfaceVariant)
+    var detalle by remember(item.id) { mutableStateOf(false) }
+    val rep = role == "representante"
+    val original = if (item.fechaInicio == null) {
+        remember(item.id) { viewModel.observarSolicitud(item.id) }.collectAsState(initial = null).value
+    } else null
+    val inicio = HorarioUtils.timestampToLocalDate(item.fechaInicio ?: original?.fechaInicio)?.toString()
+        ?: original?.diasPlanificados?.minOrNull()
+    val primerTurno = turnos?.mapNotNull { it.fecha }?.minOrNull()
+    val aceptacion = HorarioUtils.timestampToLocalDate(item.aceptadoAt ?: original?.aceptadoAt)?.toString()
+    val inicioVisible = inicio ?: primerTurno ?: aceptacion
+    val etiqueta = when {
+        inicio != null -> "Inicio"
+        primerTurno != null -> "Primer turno"
+        aceptacion != null -> "Aceptación"
+        else -> "Inicio"
     }
-    val currentRating = if (role == "representante") item.calificacion else item.calificacionCuidador
-    val currentObs = if (role == "representante") item.observacionCalificacion else item.observacionCuidador
-    var showRatingDialog by remember { mutableStateOf(false) }
-    var ratingVal by remember { mutableStateOf(currentRating ?: 5.0) }
-    var obsVal by remember { mutableStateOf(currentObs) }
-
-    if (showRatingDialog) {
-        AlertDialog(
-            onDismissRequest = { showRatingDialog = false },
-            title = { Text(stringResource(R.string.historial_dialogo_titulo)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.historial_dialogo_pregunta))
-                    Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
-                        (1..5).forEach { estrella ->
-                            IconButton(onClick = { ratingVal = estrella.toDouble() }) {
-                                Icon(
-                                    if (estrella <= ratingVal) Icons.Default.Star else Icons.Default.StarBorder,
-                                    contentDescription = "$estrella estrellas",
-                                    tint = Color(0xFFFFB300),
-                                    modifier = Modifier.size(32.dp)
-                                )
-                            }
-                        }
+    val fin = item.fechaEfectivaTermino ?: HorarioUtils.timestampToLocalDate(item.fechaTermino)?.toString()
+    val causa = when (item.causalTermino) {
+        "mutuo_acuerdo" -> "Mutuo acuerdo"
+        "unilateral" -> "Término anticipado"
+        "vencimiento" -> "Fin del período"
+        "bloqueo" -> "Bloqueo"
+        else -> "Cierre registrado"
+    }
+    Box(modifier.fillMaxWidth()) {
+        BaseSolicitudCard(
+            title = item.pacienteNombre.ifBlank { "Servicio de cuidado" },
+            subtitle = causa,
+            imageUrl = "",
+            status = "Finalizado",
+            statusColor = CuidaleThemeExtras.customColors.success
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                listOf(etiqueta to inicioVisible, "Término" to fin).forEach { (nombre, valor) ->
+                    Column(Modifier.weight(1f)) {
+                        Text(nombre, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(fechaLocal(valor), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                     }
-                    Text("La reseña es pública y no se puede editar después.", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-                    OutlinedTextField(
-                        value = obsVal,
-                        onValueChange = { obsVal = it },
-                        label = { Text(stringResource(R.string.historial_dialogo_observaciones)) }
-                    )
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onRate(ratingVal, obsVal)
-                    showRatingDialog = false
-                }) { Text(stringResource(R.string.historial_guardar)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRatingDialog = false }) { Text(stringResource(R.string.action_cancel)) }
             }
-        )
+            HorizontalDivider(color = CuidaleThemeExtras.requestBorder)
+            Text("Representante · ${item.representanteNombre.ifBlank { "Sin nombre" }}")
+            Text("Cuidador · ${item.cuidadorNombre.ifBlank { "Sin nombre" }}")
+            if (errorTurnos) TextButton(onClick = reintentar) { Text("No se pudieron cargar las horas. Reintentar") }
+            else Text(when {
+                turnos == null -> "Consultando horas…"
+                turnos.isEmpty() -> "Sin horas registradas"
+                else -> "${duracion(turnos.sumOf { it.minutos })} trabajadas · ${turnos.size} turnos"
+            }, fontWeight = FontWeight.SemiBold)
+            TextButton(onClick = { detalle = !detalle }) { Text(if (detalle) "Ocultar detalle" else "Ver más detalles") }
+            if (detalle) {
+                HorizontalDivider()
+                if (item.horarioStr.isNotBlank()) Text("Horario · ${item.horarioStr}")
+                if (item.tarifaHora > 0) Text("Tarifa por hora · ${pesos(item.tarifaHora)}")
+                if (item.frecuenciaPago.isNotBlank()) Text("Frecuencia · " + item.frecuenciaPago.replace('_', ' ').lowercase())
+                turnos.orEmpty().sortedBy { it.fecha }.forEach { turno ->
+                    Text("${fechaLocal(turno.fecha)}  ·  ${duracion(turno.minutos)}", style = MaterialTheme.typography.bodySmall)
+                }
+                PagosContrato(item)
+                TextButton(onClick = { onViewProfile(if (rep) item.cuidadorUid else item.representanteUid) }) {
+                    Text(if (rep) "Ver perfil del cuidador" else "Ver perfil del representante")
+                }
+            }
+            HorizontalDivider()
+            ResenaContrato(item.id, item.cuidadorUid, item.representanteUid, rep, viewModel)
+        }
     }
+}
 
-    HardShadowPanel(
-        modifier = modifier,
-        backgroundColor = CuidaleThemeExtras.customColors.panelBackground,
-        shadowColor = Color.Black.copy(alpha = 0.05f)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    if (estadoFinal == "cancelada" || estadoFinal == "rechazada") Icons.Default.Cancel else Icons.Default.TaskAlt,
-                    null,
-                    tint = indicador,
-                    modifier = Modifier.size(24.dp)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    val dateTermino = item.fechaEfectivaTermino?.let { fecha ->
-                        runCatching {
-                            java.time.LocalDate.parse(fecha).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
-                        }.getOrNull()
-                    } ?: DateUtils.formatDate(item.fechaTermino?.toDate()?.time)
-                    val dateInicio = DateUtils.formatDate(item.fechaInicio?.toDate()?.time)
-                    
-                    Text("Inicio de Contrato: $dateInicio", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-                    Text(stringResource(R.string.historial_periodo_formato, dateInicio, dateTermino), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, null, tint = colors.error.copy(alpha = 0.6f), modifier = Modifier.size(20.dp))
-                }
-            }
-            
-            Spacer(modifier = Modifier.height(8.dp))
-            CuidaleStatusBadge(text = estado, indicator = indicador, container = fondoEstado)
-            Spacer(modifier = Modifier.height(8.dp))
-            HorizontalDivider(color = colors.onSurface.copy(alpha = 0.05f))
-            Spacer(modifier = Modifier.height(16.dp))
+private data class TurnoHistorico(val fecha: String?, val minutos: Int)
+private fun duracion(min: Int) = "${min / 60} h ${min % 60} min"
+private fun pesos(valor: Long) = java.text.NumberFormat.getCurrencyInstance(Locale.forLanguageTag("es-CL")).format(valor)
+private fun fechaLocal(valor: String?) = runCatching {
+    java.time.LocalDate.parse(valor).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+}.getOrDefault("Sin fecha")
 
-            CuidaleDetailRow(Icons.Default.FamilyRestroom, stringResource(R.string.historial_paciente), stringResource(R.string.historial_paciente_con_edad, item.pacienteNombre, item.pacienteEdad))
-            CuidaleDetailRow(Icons.Default.Person, stringResource(R.string.historial_representante), item.representanteNombre)
-            
-            if (role == "representante") {
-                CuidaleDetailRow(Icons.Default.MedicalServices, stringResource(R.string.historial_cuidador), item.cuidadorNombre)
-                CuidaleDetailRow(Icons.Default.School, stringResource(R.string.historial_especialidad), item.cuidadorEspecialidad)
-            } else {
-                val censoredPhone = if (item.representanteTelefono.length >= 4) {
-                    "*******" + item.representanteTelefono.takeLast(4)
-                } else if (item.representanteTelefono.isNotEmpty()) {
-                    item.representanteTelefono
-                } else stringResource(R.string.historial_no_registrado)
-                
-                if (item.representanteTelefono.isNotEmpty()) {
-                    CuidaleDetailRow(Icons.Default.Phone, stringResource(R.string.historial_telefono), censoredPhone)
-                }
-            }
+@Composable
+private fun PagosContrato(item: HistorialServicio) {
+    val id = item.id
+    var pagos by remember(id) { mutableStateOf<FirebaseFunctionsApi.ResumenTermino?>(null) }
+    var error by remember(id) { mutableStateOf(false) }
+    var intento by remember(id) { mutableIntStateOf(0) }
+    LaunchedEffect(id, intento) {
+        error = false
+        try {
+            pagos = FirebaseFunctionsApi.gestionarTermino(id)
+            error = pagos == null
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            error = true
+        }
+    }
+    if (item.motivoTermino.isNotBlank()) Text("Motivo del cierre · ${item.motivoTermino}")
+    Text("Detalle de pagos", style = MaterialTheme.typography.titleMedium)
+    if (error) {
+        TextButton(onClick = { intento++ }) { Text("No se pudieron cargar los pagos. Reintentar") }
+        return
+    }
+    val p = pagos
+    if (p == null) { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
+    if (item.motivoTermino.isBlank() && p.motivo.isNotBlank()) Text("Motivo del cierre · ${p.motivo}")
+    Text("Pagado · ${pesos(p.pagado)}")
+    Text("Pendiente · ${pesos(p.pendiente)}")
+    Text("Vencido · ${pesos(p.vencido)}")
+    Text("En revisión · ${pesos(p.enRevision)}")
+    p.cobros.sortedBy { it.vencimiento }.forEach { c ->
+        val estado = when (c.estado) {
+            "enRevision" -> "En revisión"
+            "pagado" -> "Pagado"
+            "pendiente" -> "Pendiente"
+            "vencido" -> "Vencido"
+            else -> c.estado
+        }
+        val vencimiento = if (c.vencimiento.isBlank()) "" else " · Vence ${fechaLocal(c.vencimiento)}"
+        Text("${pesos(c.monto)} · $estado$vencimiento", style = MaterialTheme.typography.bodySmall)
+    }
+}
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (item.solicitudId.isNotBlank()) {
-                OutlinedButton(onClick = onViewAgenda, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.DateRange, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Ver días y turnos")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Surface(
-                color = colors.primary.copy(alpha = 0.05f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Star, null, tint = Color(0xFFFFB300), modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (currentRating != null) {
-                                    stringResource(R.string.historial_calificacion_formato, currentRating.toString())
-                                } else {
-                                    stringResource(R.string.historial_sin_calificacion)
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold
+@Composable
+internal fun ResenaContrato(
+    contratoId: String, cuidadorUid: String, representanteUid: String,
+    puedeEditar: Boolean, viewModel: SolicitudViewModel
+) {
+    if (cuidadorUid.isBlank() || representanteUid.isBlank()) return
+    var actual by remember(cuidadorUid, representanteUid) { mutableStateOf<com.example.cuidaleapp.models.CalificacionPublica?>(null) }
+    var lista by remember(cuidadorUid, representanteUid) { mutableStateOf(false) }
+    var fallo by remember { mutableStateOf(false) }
+    var intento by remember { mutableIntStateOf(0) }
+    var editar by remember(contratoId) { mutableStateOf(false) }
+    val historial by viewModel.historial.collectAsState()
+    val anteriores = remember(historial, cuidadorUid, representanteUid) {
+        historial.filter { it.cuidadorUid == cuidadorUid && it.representanteUid == representanteUid }
+    }
+    DisposableEffect(cuidadorUid, representanteUid, intento, anteriores) {
+        val registro = FirebaseFirestore.getInstance().collection("fichas").document(cuidadorUid)
+            .collection("resenas")
+            .addSnapshotListener { snap, error ->
+                fallo = error != null
+                if (snap != null) {
+                    val ids = anteriores.map { it.id }.toSet() + contratoId
+                    actual = snap.documents.mapNotNull { doc ->
+                        val resena = leerResena(doc) ?: return@mapNotNull null
+                        when {
+                            resena.autorUid.isNotBlank() -> resena.takeIf { it.autorUid == representanteUid }
+                            doc.getString("historialId") in ids -> resena
+                            else -> null
+                        }
+                    }.maxByOrNull { it.fecha?.seconds ?: 0L }
+                        ?: anteriores.firstOrNull { it.calificacion != null }?.let {
+                            com.example.cuidaleapp.models.CalificacionPublica(
+                                calificacion = it.calificacion ?: 0.0,
+                                observacion = it.observacionCalificacion,
+                                autorUid = representanteUid
                             )
                         }
-                        if (currentRating == null) {
-                            TextButton(onClick = { showRatingDialog = true }) {
-                                Text(stringResource(R.string.historial_calificar))
-                            }
-                        }
-                    }
-                    if (currentObs.isNotEmpty()) {
+                    lista = true
+                }
+            }
+        onDispose { registro.remove() }
+    }
+    if (fallo) {
+        TextButton(onClick = { fallo = false; intento++ }) { Text("No se pudo leer la reseña. Reintentar") }
+        return
+    }
+    if (!lista) { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
+
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        actual?.let { r ->
+            Surface(
+                color = Color(0xFFFFF8E1),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Text(
-                            text = currentObs,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.Gray,
-                            modifier = Modifier.padding(top = 4.dp)
+                            text = if (puedeEditar) "Tu reseña" else "Reseña recibida",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFB47800)
                         )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RatingStars(rating = r.calificacion, starSize = 14.dp)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                String.format("%.1f", r.calificacion),
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFFB47800)
+                            )
+                        }
                     }
-
-                    val otherRating = if (role == "representante") item.calificacionCuidador else item.calificacion
-                    val otherObs = if (role == "representante") item.observacionCuidador else item.observacionCalificacion
-                    val otherTitle = if (role == "representante") "Calificación del cuidador hacia ti:" else "Calificación del representante:"
-
-                    if (otherRating != null || otherObs.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        HorizontalDivider(color = colors.onSurface.copy(alpha = 0.05f))
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(otherTitle, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = colors.primary)
-                        if (otherRating != null) {
-                            Text("Puntuación: $otherRating ★", style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (otherObs.isNotEmpty()) {
-                            Text("Observación: $otherObs", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                        }
+                    DesgloseResena(r)
+                    if (r.observacion.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(r.observacion, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
+        if (!puedeEditar) {
+            if (actual == null) Text("Sin reseña recibida", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Button(
+                onClick = { editar = true },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (actual == null) Color(0xFFFFB300) else MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = if (actual == null) Color.Black else MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            ) {
+                Icon(
+                    imageVector = if (actual == null) Icons.Default.Star else Icons.Default.Edit,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(if (actual == null) "Calificar al servicio" else "Editar mi reseña", fontWeight = FontWeight.Bold)
+            }
+        }
     }
+
+    if (!editar) return
+    var notas by remember { mutableStateOf(actual?.notas.orEmpty()) }
+    var texto by remember { mutableStateOf(actual?.observacion.orEmpty()) }
+    var guardando by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val completa = criteriosResena.keys.all { notas[it] in 1..5 }
+    val promedioCalculado = if (completa) notas.values.average() else 0.0
+
+    AlertDialog(
+        onDismissRequest = { if (!guardando) editar = false },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Star, null, tint = Color(0xFFFFB300), modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (actual == null) "Calificar servicio" else "Editar reseña",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleLarge
+                )
+            }
+        },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "Tu reseña es pública y ayuda a otros usuarios en la comunidad. Omite datos privados.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (actual != null && actual?.notas.isNullOrEmpty()) {
+                    Text(
+                        "Calificación anterior: ${actual?.calificacion} / 5. Completa las 4 notas para actualizar.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        criteriosResena.forEach { (clave, nombre) ->
+                            Column {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(nombre, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                    notas[clave]?.let { nota ->
+                                        Text("$nota/5", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall, color = Color(0xFFB47800))
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    for (n in 1..5) {
+                                        val activa = n <= (notas[clave] ?: 0)
+                                        IconButton(
+                                            onClick = { notas = notas + (clave to n) },
+                                            enabled = !guardando,
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (activa) Icons.Default.Star else Icons.Default.StarBorder,
+                                                contentDescription = "$nombre $n de 5",
+                                                tint = if (activa) Color(0xFFFFB300) else MaterialTheme.colorScheme.outline
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (completa) {
+                    Surface(
+                        color = Color(0xFFFFF8E1),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text("Promedio: ", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                            Text(String.format("%.2f", promedioCalculado), fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium, color = Color(0xFFB47800))
+                            Spacer(Modifier.width(8.dp))
+                            RatingStars(rating = promedioCalculado, starSize = 18.dp)
+                        }
+                    }
+                } else {
+                    Text(
+                        "Selecciona una calificación de 1 a 5 para las cuatro categorías",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                OutlinedTextField(
+                    value = texto,
+                    onValueChange = { texto = it.take(500) },
+                    enabled = !guardando,
+                    label = { Text("Comentario u observación (opcional)") },
+                    minLines = 3,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    supportingText = { Text("${texto.length}/500") }
+                )
+
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = completa && !guardando,
+                onClick = {
+                    guardando = true
+                    viewModel.calificarServicio(contratoId, notas, texto) { resultado ->
+                        guardando = false
+                        error = resultado
+                        if (resultado == null) editar = false
+                    }
+                },
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                if (guardando) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(if (guardando) "Guardando…" else if (actual == null) "Publicar reseña" else "Guardar cambios")
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !guardando, onClick = { editar = false }) {
+                Text("Cancelar")
+            }
+        }
+    )
 }

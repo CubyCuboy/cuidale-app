@@ -78,27 +78,48 @@ fun SolicitudesScreen(
             modifier = Modifier.weight(1f)
         ) {
             Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                if (!LocalMainTabHeader.current || userData.rol == "representante") Row(
-                    Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (LocalMainTabHeader.current) Spacer(Modifier.weight(1f)) else Text(
-                        text = stringResource(R.string.solicitudes_titulo),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Surface(
+                        onClick = { onNavigateToHistory() },
+                        shape = RoundedCornerShape(10.dp),
+                        color = CuidaleThemeExtras.buttonHistorialContainer.copy(alpha = 0.12f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CuidaleThemeExtras.buttonHistorialContainer.copy(alpha = 0.3f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.History,
+                                contentDescription = null,
+                                tint = CuidaleThemeExtras.buttonHistorialContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Historial",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = CuidaleThemeExtras.buttonHistorialContainer
+                            )
+                        }
+                    }
+
+                    if (!LocalMainTabHeader.current) {
+                        Text(
+                            text = stringResource(R.string.solicitudes_titulo),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+
                     if (userData.rol == "representante") {
                         CreateRequestButton(isOnline, onCreateRequest)
-                    }
-                }
-
-                Row(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { onNavigateToHistory() }) {
-                        Icon(Icons.Default.History, null, tint = CuidaleThemeExtras.buttonHistorialContainer)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.solicitudes_historial), color = CuidaleThemeExtras.buttonHistorialContainer, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -217,7 +238,7 @@ private fun RepresentanteRequestsLayout(
                         ResenaPendienteCard(
                             solicitud = sol,
                             contraparte = sol.cuidadorNombre.ifBlank { "el cuidador" },
-                            nota = "Al calificar, la solicitud vuelve a quedar publicada sin cuidador.",
+                            nota = if (sol.reabiertaComo != null) "La solicitud quedó abierta sin cuidador." else "El servicio quedó en tu historial.",
                             enabled = isOnline,
                             onCalificar = { onDarResena(sol) }
                         )
@@ -329,16 +350,6 @@ fun CuidadorRequestsContent(
         if (solicitudesAceptadas.isNotEmpty()) {
             item { Text(stringResource(R.string.solicitudes_servicios_activos), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground) }
             items(solicitudesAceptadas, key = { it.id }) { sol ->
-                if (sol.estado == "finalizada") {
-                    ResenaPendienteCard(
-                        solicitud = sol,
-                        contraparte = sol.representanteNombre.ifBlank { "el representante" },
-                        nota = "Al calificar, este trabajo pasa a tu historial.",
-                        enabled = isOnline,
-                        onCalificar = { onDarResena(sol) }
-                    )
-                    return@items
-                }
                 val horario by observarHorarioContrato(sol.id)
                 val diaLibre = horario.esDiaLibre(sol, HorarioUtils.hoyChile())
                 BaseSolicitudCard(

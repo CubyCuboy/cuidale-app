@@ -22,7 +22,6 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
-import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -99,16 +98,18 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         val query = if (role == "representante") {
             db.collection("historial_servicios")
                 .whereEqualTo("representanteUid", uid)
-                .whereEqualTo("eliminadoPorRepresentante", false)
         } else {
             db.collection("historial_servicios")
                 .whereEqualTo("cuidadorUid", uid)
-                .whereEqualTo("eliminadoPorCuidador", false)
         }
         
         historialListener = query.addSnapshotListener { snapshot, _ ->
             if (snapshot != null) {
-                _historial.value = snapshot.toObjects(HistorialServicio::class.java)
+                _historial.value = snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(HistorialServicio::class.java)?.copy(id = doc.id)
+                }.filter { it.estadoFinal == "finalizada" && it.id == it.solicitudId &&
+                    it.turnoId.isNullOrBlank() && it.fechaTermino != null
+                }
                     .sortedByDescending { it.fechaTermino }
             }
         }
@@ -123,7 +124,7 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                 if (snapshot != null) {
                     val list = snapshot.toObjects(SolicitudCuidado::class.java)
                         .filter { it.estado != "finalizada" || it.resenaPendienteRepresentante }
-                        .sortedByDescending { it.createdAt }
+                        .sortedWith(compareByDescending<SolicitudCuidado> { it.resenaPendienteRepresentante }.thenByDescending { it.createdAt })
                     _misSolicitudes.value = list
                     cargarFotosRepresentantes(list.map { it.representanteUid })
 
@@ -159,7 +160,8 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                     .whereEqualTo("representanteUid", uid)
                     .get().await()
                 val list = snapshot.toObjects(SolicitudCuidado::class.java)
-                    .sortedByDescending { it.createdAt }
+                    .filter { it.estado != "finalizada" || it.resenaPendienteRepresentante }
+                    .sortedWith(compareByDescending<SolicitudCuidado> { it.resenaPendienteRepresentante }.thenByDescending { it.createdAt })
                 _misSolicitudes.value = list
                 
                 val solIds = list.map { it.id }
@@ -224,7 +226,7 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                 if (snapshot != null) {
                     val todas = snapshot.toObjects(SolicitudCuidado::class.java)
                     val aceptadas = todas.filter {
-                        it.estado == "cerrada" || (it.estado == "finalizada" && it.resenaPendienteCuidador)
+                        it.estado == "cerrada"
                     }
                     val dirigidas = todas.filter { it.estado !in setOf("cerrada", "finalizada", "cancelada") }
                     _solicitudesAceptadas.value = aceptadas
@@ -671,96 +673,21 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun eliminarDelHistorial(histId: String, role: String) {
-        val field = if (role == "representante") "eliminadoPorRepresentante" else "eliminadoPorCuidador"
-        db.collection("historial_servicios").document(histId).update(field, true)
-    }
-
-    fun borrarTodoElHistorial(role: String) {
-        val uid = currentUid ?: return
-        val field = if (role == "representante") "eliminadoPorRepresentante" else "eliminadoPorCuidador"
-        val queryField = if (role == "representante") "representanteUid" else "cuidadorUid"
-        
-        viewModelScope.launch {
-            try {
-                val snapshot = db.collection("historial_servicios")
-                    .whereEqualTo(queryField, uid)
-                    .get().await()
-                for (doc in snapshot.documents) {
-                    doc.reference.update(field, true).await()
-                }
-            } catch (e: Exception) { }
-        }
-    }
-
-    /** Calificación validada en el backend: una por parte y servicio; el promedio lo calcula el servidor. */
+    /** Una reseña editable por representante y cuidador. */
     fun calificarServicio(
         historialId: String,
-        calificacion: Double,
+        notas: Map<String, Int>,
         observacion: String,
         onResult: (String?) -> Unit = {}
     ) {
         viewModelScope.launch {
             try {
-                val estrellas = kotlin.math.round(calificacion).toInt().coerceIn(1, 5)
-                FirebaseFunctionsApi.calificarServicio(historialId, estrellas, observacion.trim().take(500))
+                FirebaseFunctionsApi.calificarServicio(historialId, notas, observacion.trim().take(500))
                 onResult(null)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 onResult(mensajeError(e, "No se pudo guardar la calificación."))
             }
-        }
-    }
-
-    fun migrarCalificacionesHistoricas() {
-        val uid = auth.currentUser?.uid ?: return
-        viewModelScope.launch {
-            try {
-                val snapshot = db.collection("historial_servicios")
-                    .whereEqualTo("representanteUid", uid)
-                    .get().await()
-                val fichasActualizar = mutableMapOf<String, MutableList<Pair<Double, String>>>()
-                for (doc in snapshot.documents) {
-                    val calif = doc.getDouble("calificacion") ?: continue
-                    val cuidadorUid = doc.getString("cuidadorUid") ?: continue
-                    val historialId = doc.id
-                    val autor = doc.getString("representanteNombre") ?: "Representante"
-                    val comentario = doc.getString("observacionCalificacion") ?: ""
-                    // idempotence: skip if review already exists for this historialId
-                    val existente = db.collection("fichas").document(cuidadorUid)
-                        .collection("resenas")
-                        .whereEqualTo("historialId", historialId)
-                        .get().await()
-                    if (!existente.isEmpty) continue
-                    val fecha = doc.getTimestamp("fechaTermino") ?: doc.getTimestamp("fechaInicio") ?: Timestamp.now()
-                    db.collection("fichas").document(cuidadorUid)
-                        .collection("resenas").document(UUID.randomUUID().toString())
-                        .set(mapOf(
-                            "autorNombre" to autor,
-                            "calificacion" to calif,
-                            "comentario" to comentario,
-                            "fecha" to fecha,
-                            "historialId" to historialId
-                        )).await()
-                    val list = fichasActualizar.getOrPut(cuidadorUid) { mutableListOf() }
-                    list.add(calif to comentario)
-                }
-                // recompute aggregates
-                for ((cuidadorUid, _) in fichasActualizar) {
-                    val resenas = db.collection("fichas").document(cuidadorUid)
-                        .collection("resenas").get().await()
-                    val notas = resenas.documents.mapNotNull { it.getDouble("calificacion") }
-                    val promedio = if (notas.isNotEmpty()) notas.average().toFloat() else 0f
-                    val total = notas.size
-                    try {
-                        db.collection("fichas").document(cuidadorUid)
-                            .update(mapOf("rating_promedio" to promedio, "total_resenas" to total)).await()
-                    } catch (e: Exception) {
-                        db.collection("fichas").document(cuidadorUid)
-                            .set(mapOf("rating_promedio" to promedio, "total_resenas" to total), SetOptions.merge()).await()
-                    }
-                }
-            } catch (e: Exception) { }
         }
     }
 

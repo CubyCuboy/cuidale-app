@@ -142,7 +142,9 @@ data class CalificacionPublica(
     val autorNombre: String = "",
     val calificacion: Double = 0.0,
     val observacion: String = "",
-    val fecha: Timestamp? = null
+    val fecha: Timestamp? = null,
+    val notas: Map<String, Int> = emptyMap(),
+    val autorUid: String = ""
 )
 
 data class ViewerPermissions(

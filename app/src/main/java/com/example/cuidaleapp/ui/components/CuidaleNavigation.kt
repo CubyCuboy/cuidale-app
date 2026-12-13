@@ -53,6 +53,7 @@ fun CuidaleDrawerContent(
     onFichaClick: () -> Unit, 
     onBilleteraClick: () -> Unit = {},
     onMapClick: () -> Unit = {},
+    onHistorialClick: () -> Unit = {},
     onSettingsClick: () -> Unit,
     onSocialClick: () -> Unit,
     onLogoutClick: () -> Unit, 
@@ -211,6 +212,13 @@ fun CuidaleDrawerContent(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         )
 
+        NavigationDrawerItem(
+            label = { Text("Historial de solicitudes", fontWeight = FontWeight.Bold) }, 
+            selected = false, 
+            onClick = onHistorialClick, 
+            icon = { Icon(Icons.Default.History, contentDescription = null) }, 
+            colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent)
+        )
         NavigationDrawerItem(
             label = { Text(stringResource(R.string.nav_social), fontWeight = FontWeight.Bold) }, 
             selected = false, 

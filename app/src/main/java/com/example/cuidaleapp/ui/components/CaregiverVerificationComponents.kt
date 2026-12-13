@@ -12,7 +12,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -101,6 +104,150 @@ fun ConsejoFotoPerfil(onUploadPhoto: () -> Unit = {}) {
     }
 }
 
+internal val criteriosResena = linkedMapOf(
+    "trato" to "Trato con el paciente", "puntualidad" to "Puntualidad",
+    "atencion" to "Atención", "profesionalismo" to "Profesionalismo"
+)
+
+internal fun leerResena(doc: com.google.firebase.firestore.DocumentSnapshot): CalificacionPublica? {
+    val nota = (doc.get("calificacion") as? Number)?.toDouble()?.takeIf { it in 1.0..5.0 } ?: return null
+    val campos = doc.get("notas") as? Map<*, *>
+    return CalificacionPublica(
+        autorNombre = doc.getString("autorNombre").orEmpty(),
+        autorUid = doc.getString("autorUid") ?: doc.getString("autorId").orEmpty(),
+        calificacion = nota,
+        observacion = doc.getString("comentario") ?: doc.getString("observacion").orEmpty(),
+        fecha = doc.get("fecha") as? com.google.firebase.Timestamp,
+        notas = criteriosResena.keys.mapNotNull { k ->
+            (campos?.get(k) as? Number)?.toInt()?.let { k to it }
+        }.toMap()
+    )
+}
+
+@Composable
+fun RatingStars(
+    rating: Double,
+    modifier: Modifier = Modifier,
+    maxStars: Int = 5,
+    starSize: androidx.compose.ui.unit.Dp = 16.dp,
+    starColor: Color = Color(0xFFFFB300),
+    emptyColor: Color = Color(0xFFD1D5DB),
+    spacing: androidx.compose.ui.unit.Dp = 2.dp
+) {
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        for (i in 1..maxStars) {
+            val starValue = i.toDouble()
+            val fillFraction = when {
+                rating >= starValue - 0.25 -> 1.0f
+                rating >= starValue - 0.75 -> 0.5f
+                else -> 0.0f
+            }
+            
+            Box(modifier = Modifier.size(starSize), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.StarBorder,
+                    contentDescription = null,
+                    tint = emptyColor,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (fillFraction > 0f) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = null,
+                        tint = starColor,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithContent {
+                                clipRect(
+                                    left = 0f,
+                                    top = 0f,
+                                    right = size.width * fillFraction,
+                                    bottom = size.height
+                                ) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            }
+                    )
+                }
+            }
+            if (i < maxStars && spacing > 0.dp) {
+                Spacer(modifier = Modifier.width(spacing))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DesgloseResena(resena: CalificacionPublica) {
+    if (resena.notas.isEmpty()) return
+    Spacer(Modifier.height(6.dp))
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        criteriosResena.forEach { (clave, nombre) ->
+            resena.notas[clave]?.let { nota ->
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(nombre, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RatingStars(rating = nota.toDouble(), starSize = 12.dp, spacing = 1.dp)
+                        Spacer(Modifier.width(4.dp))
+                        Text("$nota / 5", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ResenasPublicas(
+    uid: String,
+    modifier: Modifier = Modifier,
+    resaltada: Boolean = false
+) {
+    var resenas by remember(uid) { mutableStateOf<List<CalificacionPublica>?>(null) }
+    var fallo by remember(uid) { mutableStateOf(false) }
+    var intento by remember(uid) { mutableIntStateOf(0) }
+    if (uid.isBlank()) return
+
+    DisposableEffect(uid, intento) {
+        val registro = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+            .collection("fichas").document(uid).collection("resenas")
+            .addSnapshotListener { snapshot, error ->
+                fallo = error != null
+                if (snapshot != null) {
+                    resenas = snapshot.documents.mapNotNull(::leerResena)
+                        .sortedByDescending { it.fecha }
+                        .distinctBy { it.autorUid.ifBlank { it.toString() } }
+                }
+            }
+        onDispose { registro.remove() }
+    }
+    Column(modifier = modifier.fillMaxWidth()) {
+        CalificacionesSection(
+            calificaciones = resenas.orEmpty(),
+            resaltada = resaltada,
+            titulo = "Reseñas públicas",
+            textoVacio = when {
+                fallo -> "No se pudieron cargar las reseñas."
+                resenas == null -> "Cargando reseñas…"
+                else -> null
+            }
+        )
+        if (fallo) {
+            TextButton(onClick = { fallo = false; intento++ }) { Text("Reintentar") }
+        }
+    }
+}
+
 @Composable
 fun CalificacionesSection(
     calificaciones: List<CalificacionPublica>,
@@ -149,10 +296,10 @@ fun CalificacionesSection(
                     Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Star, null, tint = Color(0xFFFFB300), modifier = Modifier.size(22.dp))
+                    Text(String.format("%.2f", promedio), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black, color = Color(0xFFB47800))
                     Spacer(Modifier.width(8.dp))
-                    Text(String.format("%.1f", promedio), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
-                    Spacer(Modifier.width(6.dp))
+                    RatingStars(rating = promedio, starSize = 18.dp, spacing = 2.dp)
+                    Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.caregiver_profile_de_5_0), style = MaterialTheme.typography.bodySmall, color = Color.Gray, modifier = Modifier.weight(1f))
                     var expanded by remember { mutableStateOf(false) }
                     Box {
@@ -171,14 +318,14 @@ fun CalificacionesSection(
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                 ) {
                     Column(Modifier.padding(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Surface(
-                                modifier = Modifier.size(34.dp),
+                                modifier = Modifier.size(36.dp),
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(c.autorNombre.take(1).uppercase(), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
@@ -193,15 +340,16 @@ fun CalificacionesSection(
                             }
                             Surface(color = Color(0xFFFFF8E1), shape = RoundedCornerShape(50)) {
                                 Row(
-                                    Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.Star, null, modifier = Modifier.size(14.dp), tint = Color(0xFFFFB300))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(String.format("%.1f", c.calificacion), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                                    RatingStars(rating = c.calificacion, starSize = 13.dp, spacing = 1.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(String.format("%.1f", c.calificacion), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, color = Color(0xFFB47800))
                                 }
                             }
                         }
+                        DesgloseResena(c)
                         if (c.observacion.isNotBlank()) {
                             Spacer(Modifier.height(8.dp))
                             Text(c.observacion, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

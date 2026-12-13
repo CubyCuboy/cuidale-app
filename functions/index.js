@@ -712,6 +712,7 @@ const {
   sincronizarRecargasPendientes
 } = require("./pagos");
 
+exports.publicarResena = require("./pagos").publicarResena;
 exports.iniciarCobroTurno = iniciarCobroTurno;
 exports.revisarTerminosContrato = revisarTerminosContrato;
 exports.webhookMercadoPago = webhookMercadoPago;
