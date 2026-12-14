@@ -742,3 +742,167 @@ test("publicarResena edita reseñas antiguas sin usar acciones de turno ni tocar
   assert.equal(store.get(ruta + "rep_" + REP).comentario, "Actualizada");
   assert.equal(store.get("fichas/" + CUI).rating_promedio, 4.5);
 });
+
+// ---------------- Período de prueba ----------------
+const PATRON = { diasSemana: [1, 2, 3, 4, 5], horaEntrada: "09:00", horaSalida: "18:00" };
+const conPrueba = (cantidad, extra = {}) => store.set(`solicitudes/${SOL}`, {
+  ...store.get(`solicitudes/${SOL}`), tipoDuracion: "PLAZO_FIJO", tarifaHora: 9000, fechaInicio: `${hoyCL()}T16:00:00.000Z`,
+  fechaFin: `${masDias(60)}T16:00:00.000Z`, patronSemanal: PATRON, horarioStr: "De 09:00 a 18:00",
+  periodoPrueba: { activo: true, tipo: "turnos", cantidad, etiqueta: `${cantidad} turnos` }, ...extra
+});
+const prueba = () => store.get(`solicitudes/${SOL}`).prueba;
+const turnoRealizado = (id, fecha, estado = "pendiente_confirmacion_rep") =>
+  store.set(`turnos/${id}`, { id, solicitudId: SOL, fecha, estado });
+const moverInicioPrueba = (dias) => store.set(`solicitudes/${SOL}`, {
+  ...store.get(`solicitudes/${SOL}`), prueba: { ...prueba(), inicio: masDias(dias) }
+});
+
+test("Prueba: el cuidador acepta las condiciones y recién ahí puede iniciar turnos", async () => {
+  conPrueba(5);
+  await assert.rejects(accion(CUI, "iniciar"), /condiciones del período de prueba/);
+  await assert.rejects(accion(REP, "aceptar_prueba"), { code: "permission-denied" });
+  store.set(`horarios_contrato/${SOL}`, { turnos: Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [masDias(n), {}])) });
+  await accion(CUI, "aceptar_prueba");
+  assert.equal(prueba().estado, "en_curso");
+  assert.equal(prueba().cantidad, 5);
+  assert.equal(prueba().realizados, 0);
+  assert.equal(prueba().finEstimado, masDias(5), "el último turno estimado sale de la agenda");
+  await assert.rejects(accion(CUI, "aceptar_prueba"), { code: "failed-precondition" });
+});
+
+test("Prueba: rechazar las condiciones deja la solicitud abierta para otro cuidador", async () => {
+  conPrueba(3);
+  store.set("postulaciones/p1", { solicitudId: SOL, cuidadorUid: CUI, estado: "aceptada" });
+  await assert.rejects(accion(CUI, "rechazar_prueba", { motivo: "" }), { code: "invalid-argument" });
+  await accion(CUI, "rechazar_prueba", { motivo: "No me acomodan las fechas" });
+  const sol = store.get(`solicitudes/${SOL}`);
+  assert.equal(sol.estado, "abierta");
+  assert.equal(sol.cuidadorUid, null);
+  assert.equal(store.get("postulaciones/p1").estado, "rechazada");
+});
+
+test("Prueba: solo cuentan los turnos realizados; al completarlos sin confirmación el contrato termina", async () => {
+  conPrueba(3);
+  await accion(CUI, "aceptar_prueba");
+  moverInicioPrueba(-6);
+  // Agenda con 5 días, pero solo 2 turnos se realizaron y uno fue rechazado: no completa la prueba.
+  turnoRealizado("t1", masDias(-5));
+  turnoRealizado("t2", masDias(-3), "rechazado");
+  turnoRealizado("t3", masDias(-2));
+  turnoRealizado("t0", masDias(-9), "pagado"); // anterior a la prueba
+  await P.revisarTerminosContrato();
+  assert.equal(prueba().realizados, 2);
+  assert.equal(store.get(`solicitudes/${SOL}`).estado, "cerrada");
+  turnoRealizado("t4", masDias(-1));
+  await P.revisarTerminosContrato();
+  const sol = store.get(`solicitudes/${SOL}`);
+  assert.equal(sol.estado, "finalizada");
+  assert.equal(sol.causalTermino, "prueba_vencida");
+  assert.equal(sol.prueba.estado, "vencida");
+  assert.equal(sol.fechaEfectivaTermino, masDias(-1));
+  assert.ok(store.get(`solicitudes/${sol.reabiertaComo}`).periodoPrueba.activo, "la solicitud se vuelve a publicar con prueba");
+});
+
+test("Prueba: confirmada, el contrato sigue aunque se completen los turnos", async () => {
+  conPrueba(3);
+  await accion(CUI, "aceptar_prueba");
+  await assert.rejects(accion(CUI, "confirmar_prueba"), { code: "permission-denied" });
+  await accion(REP, "confirmar_prueba");
+  assert.equal(prueba().estado, "superada");
+  moverInicioPrueba(-6);
+  ["a", "b", "c"].forEach((id, i) => turnoRealizado(id, masDias(-3 + i)));
+  await P.revisarTerminosContrato();
+  assert.equal(store.get(`solicitudes/${SOL}`).estado, "cerrada");
+  assert.ok(notifs("hashCui").includes("horario_contrato"));
+});
+
+test("Prueba: cancelación inmediata por el representante cierra el contrato y reabre la solicitud", async () => {
+  conPrueba(10);
+  await accion(CUI, "aceptar_prueba");
+  await assert.rejects(accion(CUI, "cancelar_prueba", { causal: "no_cumple_expectativas", momento: "al_terminar_turno" }),
+    { code: "invalid-argument" });
+  await accion(REP, "cancelar_prueba", { causal: "no_cumple_expectativas", momento: "al_terminar_turno" });
+  const sol = store.get(`solicitudes/${SOL}`);
+  assert.equal(sol.estado, "finalizada");
+  assert.equal(sol.causalTermino, "prueba_cancelada");
+  assert.equal(sol.prueba.estado, "cancelada");
+  assert.equal(store.get(`historial_servicios/${SOL}`).periodoPrueba.estado, "cancelada");
+});
+
+test("Prueba: con un turno en curso, la cancelación espera a que se cierre; el cuidador debe explicar su motivo", async () => {
+  conPrueba(10);
+  await accion(CUI, "aceptar_prueba");
+  store.set(`turnos_en_curso/${SOL}`, { fecha: hoyCL(), cuidadorUid: CUI, cerradoMs: null });
+  await assert.rejects(accion(CUI, "cancelar_prueba", { causal: "motivo_cuidador", momento: "al_terminar_turno" }),
+    { code: "invalid-argument" });
+  await accion(CUI, "cancelar_prueba", { causal: "motivo_cuidador", momento: "al_terminar_turno", motivo: "Cambio de trabajo" });
+  assert.equal(store.get(`solicitudes/${SOL}`).estado, "cerrada");
+  assert.equal(store.get(`solicitudes/${SOL}/termino_contrato/actual`).estado, "acordado");
+  await assert.rejects(accion(REP, "confirmar_prueba"), /cuidador ya pidió terminar/);
+});
+
+test("Prueba: cancelar al final del período termina al completar los turnos y cuenta como cancelación", async () => {
+  conPrueba(3);
+  await accion(CUI, "aceptar_prueba");
+  await assert.rejects(accion(REP, "cancelar_prueba", { causal: "no_requerido", momento: "fecha", fecha: masDias(90) }),
+    { code: "invalid-argument" });
+  await accion(REP, "cancelar_prueba", { causal: "no_requerido", momento: "fin_periodo" });
+  assert.equal(store.has(`solicitudes/${SOL}/termino_contrato/actual`), false);
+  moverInicioPrueba(-6);
+  ["a", "b", "c"].forEach((id, i) => turnoRealizado(id, masDias(-4 + i)));
+  await P.revisarTerminosContrato();
+  assert.equal(store.get(`solicitudes/${SOL}`).causalTermino, "prueba_cancelada");
+  assert.equal(store.get(`solicitudes/${SOL}`).prueba.estado, "cancelada");
+});
+
+test("Prueba: la extensión suma turnos, cambia el horario, ajusta la agenda y extiende el contrato", async () => {
+  conPrueba(5, { fechaFin: `${masDias(10)}T16:00:00.000Z` });
+  store.set(`horarios_contrato/${SOL}`, {
+    turnos: Object.fromEntries([1, 2, 3].map((n) => [masDias(n), { dia: masDias(n), entrada: "09:00", salida: "18:00", frecuencia: "semana" }]))
+  });
+  await accion(CUI, "aceptar_prueba");
+  await assert.rejects(accion(REP, "proponer_extension_prueba", { turnos: 2 }), { code: "invalid-argument" });
+  const patron = { diasSemana: [1, 3, 5], horaEntrada: "08:00", horaSalida: "14:00" };
+  await accion(REP, "proponer_extension_prueba", { turnos: 6, patron, finEstimado: masDias(20) });
+  const ext = prueba().extension;
+  await assert.rejects(accion(REP, "responder_extension_prueba", { propuestaId: ext.id, acepta: true }), { code: "failed-precondition" });
+  await accion(CUI, "responder_extension_prueba", { propuestaId: ext.id, acepta: true });
+  const sol = store.get(`solicitudes/${SOL}`);
+  assert.equal(sol.prueba.cantidad, 11);
+  assert.equal(sol.prueba.extensiones, 1);
+  assert.equal(sol.fechaFin, `${masDias(20)}T16:00:00.000Z`, "el contrato se extiende hasta el fin estimado de la prueba");
+  assert.deepEqual(sol.patronSemanal.diasSemana, [1, 3, 5]);
+  const agenda = store.get(`horarios_contrato/${SOL}`).turnos;
+  const futuros = Object.values(agenda);
+  assert.ok(futuros.length > 0);
+  assert.ok(futuros.every((t) => t.entrada === "08:00" && t.salida === "14:00"), "la agenda futura usa el nuevo horario");
+  const dow = (f) => ((new Date(`${f}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
+  assert.ok(Object.keys(agenda).every((f) => [1, 3, 5].includes(dow(f))), "solo los días del nuevo patrón");
+});
+
+test("Prueba: un contrato eventual se extiende con días adicionales que cuentan como turnos", async () => {
+  conPrueba(3, { tipoDuracion: "TEMPORAL_CORTO", patronSemanal: null, diasPlanificados: [masDias(1), masDias(2), masDias(3)],
+    fechaFin: `${masDias(3)}T16:00:00.000Z` });
+  await accion(CUI, "aceptar_prueba");
+  const diasExtra = [masDias(8), masDias(9), masDias(10)];
+  await accion(CUI, "proponer_extension_prueba", { diasExtra, finEstimado: masDias(10) });
+  await accion(REP, "responder_extension_prueba", { propuestaId: prueba().extension.id, acepta: true });
+  const sol = store.get(`solicitudes/${SOL}`);
+  assert.equal(sol.prueba.cantidad, 6);
+  assert.deepEqual(sol.diasPlanificados, [masDias(1), masDias(2), masDias(3), ...diasExtra]);
+  assert.equal(sol.fechaFin, `${masDias(10)}T16:00:00.000Z`);
+});
+
+test("Prueba: avisa cuando queda alrededor de una semana y al iniciar el último turno", async () => {
+  conPrueba(8);
+  await accion(CUI, "aceptar_prueba");
+  moverInicioPrueba(-10);
+  ["a", "b", "c"].forEach((id, i) => turnoRealizado(id, masDias(-6 + i)));
+  await P.revisarTerminosContrato();
+  assert.equal(prueba().realizados, 3);
+  assert.deepEqual(prueba().avisos, ["semana"], "quedan 5 turnos, una semana de lunes a viernes");
+  ["d", "e", "f", "g"].forEach((id, i) => turnoRealizado(id, masDias(-3 + i)));
+  await P._pruebas.sincronizarPrueba(SOL, true);
+  assert.deepEqual(prueba().avisos, ["semana", "ultimo"]);
+  assert.equal(store.get(`solicitudes/${SOL}`).estado, "cerrada");
+});

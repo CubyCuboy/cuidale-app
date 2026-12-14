@@ -1179,7 +1179,9 @@ function fechaFinContrato(sol) {
 function corteContrato(sol, termino) {
   const fin = fechaFinContrato(sol);
   const acordado = ["acordado", "finalizado", "inmediato"].includes(termino?.estado) ? termino.fecha : null;
-  return fin && acordado ? (fin < acordado ? fin : acordado) : fin || acordado;
+  // Un período de prueba sin confirmar termina al cerrar su último turno realizado.
+  const prueba = sol?.prueba?.estado === "en_curso" ? sol.prueba.ultimoTurnoPrueba || null : null;
+  return [fin, acordado, prueba].filter(Boolean).sort()[0] || null;
 }
 
 function terminoRef(solRef) {
@@ -1323,10 +1325,20 @@ async function cerrarContratoSiCorresponde(solicitudId, ultimoTurnoCerrado = fal
       aceptadoAt: sol.aceptadoAt || null, montoPagado: pagado, estadoFinal: "finalizada",
       eliminadoPorRepresentante: false, eliminadoPorCuidador: false
     };
+    const vencePrueba = !mutuoAcuerdo && !inmediato && sol.prueba?.estado === "en_curso" &&
+      sol.prueba.ultimoTurnoPrueba === corte;
+    // Si se canceló "al final del período", el cierre por completar los turnos cuenta como cancelación.
+    const pruebaCancelada = sol.prueba?.estado === "en_curso" && Boolean(sol.prueba.cancelacion);
     const cierre = {
       ...(mutuoAcuerdo || inmediato ? termino : {}), estado: "finalizado", fecha: corte,
-      causal: inmediato ? termino.causal : mutuoAcuerdo ? "mutuo_acuerdo" : "vencimiento", cerradoMs: Date.now()
+      causal: (mutuoAcuerdo || inmediato) && termino.causal ? termino.causal :
+        mutuoAcuerdo ? "mutuo_acuerdo" : vencePrueba ? (pruebaCancelada ? "prueba_cancelada" : "prueba_vencida") : "vencimiento",
+      cerradoMs: Date.now()
     };
+    const estadoPrueba = vencePrueba && !pruebaCancelada ? "vencida" : "cancelada";
+    if (sol.prueba?.estado === "en_curso") {
+      historico.periodoPrueba = { ...sol.prueba, estado: estadoPrueba };
+    }
     historico.causalTermino = cierre.causal;
     historico.motivoTermino = cierre.motivo || "";
     if (pedido) tx.set(ref.collection("eventos").doc(nuevoMovimientoId()), termino);
@@ -1340,6 +1352,8 @@ async function cerrarContratoSiCorresponde(solicitudId, ultimoTurnoCerrado = fal
     if (nueva) tx.set(nuevaRef, nueva);
     tx.update(solRef, {
       ...(nueva ? { reabiertaComo: nuevaRef.id } : {}),
+      ...(sol.prueba?.estado === "en_curso" ?
+        { prueba: { ...sol.prueba, estado: estadoPrueba, cerradaMs: Date.now() } } : {}),
       estado: "finalizada", fechaEfectivaTermino: corte, causalTermino: cierre.causal,
       resenaPendienteRepresentante: resenaPendiente, resenaPendienteCuidador: false
     });
@@ -1360,6 +1374,7 @@ async function cerrarContratoSiCorresponde(solicitudId, ultimoTurnoCerrado = fal
 
 const CAUSALES_TERMINO = {
   mutuo_acuerdo: "Mutuo acuerdo", vencimiento: "Vencimiento del plazo",
+  prueba_cancelada: "Cancelación del período de prueba", prueba_vencida: "Vencimiento del período de prueba",
   unilateral: "Término inmediato solicitado por una de las partes", bloqueo: "Bloqueo de contacto"
 };
 const TEXTO_MEDIA_ELIMINADA = "Archivo multimedia eliminado al finalizar el contrato.";
@@ -1544,7 +1559,7 @@ function solicitudReabierta(sol, nuevoId, anteriorId) {
   const copiar = [
     "representanteUid", "representanteNombre", "representanteRut", "representanteTelefono", "representanteFoto",
     "pacienteFichaId", "nombrePaciente", "fotoPaciente", "horarioStr", "periodos", "horarioAcuerdo", "exigirFotoTareas",
-    "tarifaHora", "patronSemanal", "configuracionFeriados", "frecuenciaPago"
+    "tarifaHora", "patronSemanal", "configuracionFeriados", "frecuenciaPago", "periodoPrueba"
   ];
   const base = {};
   for (const campo of copiar) if (sol[campo] !== undefined) base[campo] = sol[campo];
@@ -1662,10 +1677,392 @@ async function gestionarExtension(uid, solicitudId, datos) {
   return r;
 }
 
+
+// ---------------- Período de prueba ----------------
+// Se define al crear la solicitud (periodoPrueba) y parte cuando el cuidador acepta sus condiciones.
+// Se mide en turnos REALIZADOS: un día sin turno o un turno que no se hizo no cuenta.
+// A diferencia del contrato: cualquiera de las partes la cancela sin acuerdo de la otra, termina sola al
+// completar sus turnos, avisa antes y el representante puede confirmar al cuidador en cualquier momento.
+const PRUEBA_MIN_TURNOS = 3;
+const PRUEBA_MAX_TURNOS = 78; // equivalente a 3 meses con 6 días por semana
+const PRUEBA_HORIZONTE_DIAS = 92;
+const CAUSALES_PRUEBA_REP = ["no_cumple_expectativas", "no_requerido", "motivo_representante"];
+const CAUSALES_PRUEBA_CUI = ["motivo_cuidador"];
+const ACCIONES_PRUEBA = [
+  "aceptar_prueba", "rechazar_prueba", "cancelar_prueba", "confirmar_prueba",
+  "proponer_extension_prueba", "responder_extension_prueba"
+];
+const TURNO_NO_REALIZADO = ["rechazado", "anulado"];
+
+function configPrueba(sol) {
+  const c = sol?.periodoPrueba;
+  if (!c || c.activo !== true) return null;
+  const cantidad = Number(c.cantidad);
+  if (!Number.isInteger(cantidad) || cantidad < PRUEBA_MIN_TURNOS || cantidad > PRUEBA_MAX_TURNOS) return null;
+  return { cantidad, etiqueta: typeof c.etiqueta === "string" ? c.etiqueta.slice(0, 40) : "" };
+}
+
+function fechaInicioContrato(sol) {
+  const valor = sol.fechaInicio;
+  const inicio = typeof valor === "string" && /^\d{4}-\d{2}-\d{2}T/.test(valor)
+    ? new Date(valor) : valor?.toDate?.() || valor;
+  if (!(inicio instanceof Date) || !Number.isFinite(inicio.getTime())) return null;
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Santiago", year: "numeric", month: "2-digit", day: "2-digit"
+  }).format(inicio);
+}
+
+function horaValida(hora) {
+  return typeof hora === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(hora);
+}
+
+function diaSemanaIso(fecha) {
+  return ((fechaCalendario(fecha).getUTCDay() + 6) % 7) + 1; // 1 = lunes ... 7 = domingo
+}
+
+// Fechas de los turnos de prueba ya realizados (cerrados por el cuidador), en orden.
+function fechasRealizadas(turnosSnap, inicio) {
+  return turnosSnap.docs.map((d) => d.data())
+    .filter((t) => t.fecha && t.fecha >= inicio && !TURNO_NO_REALIZADO.includes(t.estado))
+    .map((t) => t.fecha).sort();
+}
+
+// Fecha estimada del último turno de prueba según la agenda aceptada (null si la agenda no alcanza).
+function estimarFinPrueba(horario, hoy, realizadas, restantes) {
+  if (restantes <= 0) return realizadas[realizadas.length - 1] || null;
+  const hechas = new Set(realizadas);
+  const futuras = Object.keys(horario?.turnos || {}).filter((d) => d >= hoy && !hechas.has(d)).sort();
+  return futuras.length >= restantes ? futuras[restantes - 1] : null;
+}
+
+function turnosProximaSemana(sol, horario, hoy) {
+  const hasta = fechaDesplazada(hoy, 6);
+  const enAgenda = Object.keys(horario?.turnos || {}).filter((d) => d >= hoy && d <= hasta).length;
+  if (enAgenda) return enAgenda;
+  if (Array.isArray(sol.patronSemanal?.diasSemana) && sol.patronSemanal.diasSemana.length) {
+    return sol.patronSemanal.diasSemana.length;
+  }
+  return (sol.diasPlanificados || []).filter((d) => d >= hoy && d <= hasta).length;
+}
+
+// Rehace la agenda futura con el nuevo patrón acordado (desde mañana); respeta feriados sin atención.
+function agendaConPatron(turnosActuales, sol, patron, desde, hasta) {
+  const turnos = { ...turnosActuales };
+  const muestra = Object.values(turnos).find((t) => t && t.frecuencia) || {};
+  const frecuencia = muestra.frecuencia || "turno";
+  for (const dia of Object.keys(turnos)) if (dia >= desde) delete turnos[dia];
+  for (let dia = desde; dia <= hasta; dia = fechaDesplazada(dia, 1)) {
+    if (!patron.diasSemana.includes(diaSemanaIso(dia))) continue;
+    if (sol.configuracionFeriados?.[dia]?.estadoAtencion === "NO_TRABAJA") continue;
+    turnos[dia] = { dia, entrada: patron.horaEntrada, salida: patron.horaSalida, frecuencia, tarifaHora: Number(sol.tarifaHora) };
+  }
+  return turnos;
+}
+
+async function gestionarPrueba(uid, solicitudId, datos) {
+  const solRef = db().collection("solicitudes").doc(solicitudId);
+  const termRef = terminoRef(solRef);
+  const horarioRef = db().collection("horarios_contrato").doc(solicitudId);
+  const hoy = fechaHoyCL();
+  const motivo = typeof datos.motivo === "string" ? datos.motivo.trim() : "";
+  const r = await db().runTransaction(async (tx) => {
+    const sol = (await tx.get(solRef)).data();
+    if (!sol || !sol.cuidadorUid || ![sol.representanteUid, sol.cuidadorUid].includes(uid)) {
+      throw new HttpsError("permission-denied", "Solo las partes pueden gestionar el período de prueba.");
+    }
+    const config = configPrueba(sol);
+    if (!config) throw new HttpsError("failed-precondition", "Este contrato no tiene período de prueba.");
+    if (sol.estado !== "cerrada") throw new HttpsError("failed-precondition", "El contrato ya no está activo.");
+    const esRep = uid === sol.representanteUid;
+    const receptor = esRep ? sol.cuidadorUid : sol.representanteUid;
+    const prueba = sol.prueba || null;
+    const horario = (await tx.get(horarioRef)).data();
+    const jornada = (await tx.get(db().collection("turnos_en_curso").doc(solicitudId))).data();
+    const termino = (await tx.get(termRef)).data();
+    const postulaciones = datos.accion === "rechazar_prueba"
+      ? await tx.get(db().collection("postulaciones").where("solicitudId", "==", solicitudId)) : null;
+    const evento = (detalle) => tx.set(solRef.collection("prueba_eventos").doc(nuevoMovimientoId()), {
+      ...detalle, accion: datos.accion, autorUid: uid, ms: Date.now()
+    });
+    const enCurso = () => {
+      if (prueba?.estado !== "en_curso") {
+        throw new HttpsError("failed-precondition", "El período de prueba no está en curso.");
+      }
+    };
+    const finContrato = fechaFinContrato(sol);
+
+    if (datos.accion === "aceptar_prueba" || datos.accion === "rechazar_prueba") {
+      if (esRep) throw new HttpsError("permission-denied", "Solo el cuidador responde las condiciones de la prueba.");
+      if (prueba) throw new HttpsError("failed-precondition", "Las condiciones de la prueba ya fueron respondidas.");
+      if (datos.accion === "rechazar_prueba") {
+        if (motivo.length < 5 || motivo.length > 300) {
+          throw new HttpsError("invalid-argument", "Indica por qué no aceptas las condiciones (5 a 300 caracteres).");
+        }
+        // Aún no hubo turnos: la solicitud vuelve a quedar abierta para otros cuidadores.
+        tx.update(solRef, {
+          estado: "abierta", cuidadorUid: null, cuidadorNombre: "", cuidadorFoto: "", aceptadoAt: null
+        });
+        if (horario) tx.delete(horarioRef);
+        postulaciones.docs.filter((d) => d.get("cuidadorUid") === uid)
+          .forEach((d) => tx.update(d.ref, { estado: "rechazada", motivoRechazo: motivo }));
+        evento({ motivo });
+        return { receptor, titulo: "Período de prueba rechazado",
+          texto: `${sol.cuidadorNombre || "El cuidador"} no aceptó las condiciones de prueba. Tu solicitud volvió a quedar abierta.` };
+      }
+      const inicioContrato = fechaInicioContrato(sol);
+      const inicio = inicioContrato && inicioContrato > hoy ? inicioContrato : hoy;
+      let finEstimado = estimarFinPrueba(horario, inicio, [], config.cantidad);
+      if (!finEstimado && fechaCalendario(datos.finEstimado) && datos.finEstimado >= inicio &&
+          datos.finEstimado <= fechaDesplazada(inicio, PRUEBA_HORIZONTE_DIAS)) {
+        finEstimado = datos.finEstimado;
+      }
+      const siguiente = {
+        estado: "en_curso", cantidad: config.cantidad, etiqueta: config.etiqueta, realizados: 0, inicio,
+        finEstimado: finEstimado || null, ultimoTurnoPrueba: null, aceptadaMs: Date.now(),
+        extensiones: 0, avisos: [], cancelacion: null, extension: null
+      };
+      tx.update(solRef, { prueba: siguiente });
+      evento({ prueba: siguiente });
+      return { receptor, titulo: "Período de prueba aceptado",
+        texto: `${sol.cuidadorNombre || "El cuidador"} aceptó el período de prueba de ${config.cantidad} turnos.` };
+    }
+
+    if (datos.accion === "cancelar_prueba") {
+      enCurso();
+      if (prueba.cancelacion) throw new HttpsError("failed-precondition", "La cancelación de la prueba ya está registrada.");
+      if (["acordado", "inmediato"].includes(termino?.estado)) {
+        throw new HttpsError("failed-precondition", "El contrato ya tiene un término acordado.");
+      }
+      const causal = datos.causal;
+      if (!(esRep ? CAUSALES_PRUEBA_REP : CAUSALES_PRUEBA_CUI).includes(causal)) {
+        throw new HttpsError("invalid-argument", "Causal de cancelación inválida.");
+      }
+      const requiereMotivo = causal.startsWith("motivo_");
+      if ((requiereMotivo && motivo.length < 5) || motivo.length > 300) {
+        throw new HttpsError("invalid-argument", "Describe el motivo de la cancelación (5 a 300 caracteres).");
+      }
+      let fecha = null;
+      let estado = null;
+      if (datos.momento === "al_terminar_turno") {
+        estado = jornada && !jornada.cerradoMs ? "acordado" : "inmediato";
+        fecha = jornada && !jornada.cerradoMs ? jornada.fecha : hoy;
+      } else if (datos.momento === "fecha") {
+        fecha = datos.fecha;
+        if (!fechaCalendario(fecha) || fecha < hoy || (finContrato && fecha > finContrato)) {
+          throw new HttpsError("invalid-argument", "La fecha debe ser desde hoy y dentro del contrato.");
+        }
+        estado = "acordado";
+      } else if (datos.momento !== "fin_periodo") {
+        throw new HttpsError("invalid-argument", "Indica cuándo se hace efectiva la cancelación.");
+      }
+      // "Al final del período": termina al cerrar el último turno de prueba (no hace falta fijar fecha).
+      const cancelacion = { causal, momento: datos.momento, fecha: fecha || "", motivo, autorUid: uid, ms: Date.now() };
+      if (estado) {
+        const nuevoTermino = {
+          id: nuevoMovimientoId(), estado, fecha, motivo: motivo || causal, causal: "prueba_cancelada",
+          causalPrueba: causal, autorUid: uid, creadoMs: Date.now()
+        };
+        tx.set(termRef, nuevoTermino);
+        tx.set(termRef.collection("eventos").doc(nuevoMovimientoId()), nuevoTermino);
+      }
+      tx.update(solRef, { prueba: { ...prueba, cancelacion, extension: null } });
+      evento({ cancelacion });
+      return { receptor, cerrarAhora: estado === "inmediato", titulo: "Período de prueba cancelado",
+        texto: estado === "inmediato" ? "La otra parte canceló el período de prueba. El contrato terminó hoy." :
+          fecha ? `La otra parte canceló el período de prueba. El contrato termina el ${fecha}.` :
+            "La otra parte canceló el período de prueba. El contrato termina al cerrar el último turno de prueba." };
+    }
+
+    if (datos.accion === "confirmar_prueba") {
+      if (!esRep) throw new HttpsError("permission-denied", "Solo el representante confirma al cuidador.");
+      enCurso();
+      if (prueba.cancelacion && prueba.cancelacion.autorUid !== uid) {
+        throw new HttpsError("failed-precondition", "El cuidador ya pidió terminar la prueba.");
+      }
+      if (prueba.cancelacion && termino?.causal === "prueba_cancelada" && ["acordado", "inmediato"].includes(termino.estado)) {
+        tx.set(termRef, { ...termino, estado: "anulado", anuladoMs: Date.now() });
+      }
+      const siguiente = { ...prueba, estado: "superada", confirmadaMs: Date.now(), cancelacion: null, extension: null };
+      tx.update(solRef, { prueba: siguiente });
+      evento({});
+      return { receptor, titulo: "¡Período de prueba superado!",
+        texto: `${sol.representanteNombre || "El representante"} te confirmó como cuidador. El contrato sigue según lo pactado.` };
+    }
+
+    if (datos.accion === "proponer_extension_prueba") {
+      enCurso();
+      if (prueba.cancelacion) throw new HttpsError("failed-precondition", "La prueba tiene una cancelación registrada.");
+      if (prueba.extension?.estado === "propuesta") {
+        throw new HttpsError("failed-precondition", "Ya hay una extensión de prueba pendiente.");
+      }
+      const tipo = sol.esIndefinido ? "INDEFINIDO" : (sol.tipoDuracion || "TEMPORAL_CORTO");
+      let turnos = Number(datos.turnos);
+      let patron = null;
+      let diasExtra = [];
+      if (datos.patron) {
+        if (tipo === "TEMPORAL_CORTO") throw new HttpsError("invalid-argument", "Los contratos eventuales se extienden con días.");
+        const diasSemana = Array.isArray(datos.patron.diasSemana) ? [...new Set(datos.patron.diasSemana.map(Number))] : [];
+        const { horaEntrada, horaSalida } = datos.patron;
+        if (!diasSemana.length || diasSemana.length > 6 || diasSemana.some((d) => !Number.isInteger(d) || d < 1 || d > 7) ||
+            !horaValida(horaEntrada) || !horaValida(horaSalida) || horaSalida <= horaEntrada) {
+          throw new HttpsError("invalid-argument", "El nuevo horario necesita de 1 a 6 días y una salida posterior a la entrada.");
+        }
+        patron = { diasSemana: diasSemana.sort(), horaEntrada, horaSalida };
+      }
+      if (tipo === "TEMPORAL_CORTO") {
+        diasExtra = Array.isArray(datos.diasExtra) ? [...new Set(datos.diasExtra)].sort() : [];
+        const existentes = new Set(sol.diasPlanificados || []);
+        if (!diasExtra.length || diasExtra.some((d) => !fechaCalendario(d) || d < hoy || existentes.has(d) ||
+            d > fechaDesplazada(hoy, PRUEBA_HORIZONTE_DIAS * 2))) {
+          throw new HttpsError("invalid-argument", "Elige los días adicionales de la extensión.");
+        }
+        const porSemana = {};
+        for (const d of [...existentes, ...diasExtra]) {
+          const semana = periodoCalendario(d, "semana").desde;
+          porSemana[semana] = (porSemana[semana] || 0) + 1;
+        }
+        if (Object.values(porSemana).some((n) => n > 6)) {
+          throw new HttpsError("invalid-argument", "Máximo 6 días de trabajo por semana (1 día de descanso obligatorio).");
+        }
+        turnos = diasExtra.length;
+      }
+      if (!Number.isInteger(turnos) || turnos < PRUEBA_MIN_TURNOS || turnos > PRUEBA_MAX_TURNOS) {
+        throw new HttpsError("invalid-argument", "La extensión debe ser de 3 turnos a 3 meses.");
+      }
+      const finEstimado = fechaCalendario(datos.finEstimado) && datos.finEstimado >= hoy &&
+        datos.finEstimado <= fechaDesplazada(hoy, PRUEBA_HORIZONTE_DIAS * 2) ? datos.finEstimado : null;
+      const extension = {
+        id: nuevoMovimientoId(), estado: "propuesta", turnos, finEstimado, patron, diasExtra,
+        etiqueta: typeof datos.etiqueta === "string" ? datos.etiqueta.slice(0, 40) : "",
+        motivo: motivo.slice(0, 300), autorUid: uid, creadoMs: Date.now()
+      };
+      tx.update(solRef, { prueba: { ...prueba, extension } });
+      evento({ extension });
+      return { receptor, titulo: "Propuesta de extensión del período de prueba",
+        texto: `Se propone extender la prueba en ${turnos} turnos${patron ? " con un nuevo horario" : ""}.` };
+    }
+
+    if (datos.accion === "responder_extension_prueba") {
+      enCurso();
+      const ext = prueba.extension;
+      if (ext?.estado !== "propuesta" || ext.autorUid === uid || ext.id !== datos.propuestaId) {
+        throw new HttpsError("failed-precondition", "Revisa la propuesta vigente de la otra parte.");
+      }
+      const acepta = datos.acepta === true;
+      let siguiente = { ...prueba, extension: { ...ext, estado: acepta ? "aceptada" : "rechazada", respondidoMs: Date.now() } };
+      if (acepta) {
+        const cambios = {};
+        // Extender la prueba extiende el contrato hasta la misma fecha si hiciera falta.
+        const finNuevo = [ext.finEstimado, ...(ext.diasExtra || [])].filter(Boolean).sort().pop() || null;
+        if (finContrato && finNuevo && finNuevo > finContrato) {
+          cambios.fechaFin = admin.firestore.Timestamp.fromDate(new Date(`${finNuevo}T16:00:00Z`));
+        }
+        let turnosAgenda = horario ? { ...(horario.turnos || {}) } : null;
+        if (ext.patron) {
+          cambios.patronSemanal = { ...(sol.patronSemanal || {}), ...ext.patron };
+          cambios.horarioStr = `De ${ext.patron.horaEntrada} a ${ext.patron.horaSalida}`;
+          if (turnosAgenda) {
+            // La agenda futura se ajusta sola al nuevo horario (ambas partes ya lo aceptaron).
+            const ultimoAgenda = Object.keys(turnosAgenda).sort().pop() || hoy;
+            let limite = finNuevo && finNuevo > ultimoAgenda ? finNuevo : ultimoAgenda;
+            const horizonte = fechaDesplazada(hoy, PRUEBA_HORIZONTE_DIAS);
+            if (limite > horizonte) limite = horizonte;
+            const finVigente = cambios.fechaFin ? finNuevo : finContrato;
+            if (finVigente && finVigente < limite) limite = finVigente;
+            turnosAgenda = agendaConPatron(turnosAgenda, sol, ext.patron, fechaDesplazada(hoy, 1), limite);
+          }
+        }
+        if (ext.diasExtra?.length) {
+          cambios.diasPlanificados = [...new Set([...(sol.diasPlanificados || []), ...ext.diasExtra])].sort();
+          if (turnosAgenda) {
+            const muestra = Object.values(turnosAgenda).find((t) => t && t.entrada) || {};
+            const [entrada, salida] = muestra.entrada ? [muestra.entrada, muestra.salida] :
+              (String(sol.horarioStr || "").match(/\d{2}:\d{2}/g) || ["09:00", "18:00"]);
+            for (const dia of ext.diasExtra) {
+              turnosAgenda[dia] = { dia, entrada, salida, frecuencia: muestra.frecuencia || "turno", tarifaHora: Number(sol.tarifaHora) };
+            }
+          }
+        }
+        if (turnosAgenda) tx.update(horarioRef, { turnos: turnosAgenda, updatedAt: FieldValue.serverTimestamp() });
+        siguiente = {
+          ...siguiente, cantidad: Number(prueba.cantidad) + Number(ext.turnos),
+          extensiones: Number(prueba.extensiones || 0) + 1, avisos: [],
+          finEstimado: finNuevo || prueba.finEstimado || null
+        };
+        tx.update(solRef, { ...cambios, prueba: siguiente });
+      } else {
+        tx.update(solRef, { prueba: siguiente });
+      }
+      evento({ acepta });
+      return { receptor, sincronizar: acepta, titulo: acepta ? "Extensión de prueba aceptada" : "Extensión de prueba rechazada",
+        texto: acepta ? `El período de prueba ahora es de ${Number(prueba.cantidad) + Number(ext.turnos)} turnos.` :
+          "La prueba mantiene su duración." };
+    }
+    throw new HttpsError("invalid-argument", "Acción de prueba inválida.");
+  });
+  await notificar(r.receptor, "horario_contrato", uid, {
+    titulo: r.titulo, texto: r.texto, solicitudId, abrirPrueba: "true"
+  });
+  if (r.sincronizar) await sincronizarPrueba(solicitudId);
+  if (r.cerrarAhora) await cerrarContratoSiCorresponde(solicitudId);
+  return { ok: true };
+}
+
+// Recuenta los turnos de prueba realizados, estima el último y envía los avisos previos.
+// Se ejecuta al cerrar cada turno, al iniciar uno y cada hora.
+async function sincronizarPrueba(solicitudId, inicioTurno = false) {
+  const solRef = db().collection("solicitudes").doc(solicitudId);
+  const hoy = fechaHoyCL();
+  const avisos = await db().runTransaction(async (tx) => {
+    const sol = (await tx.get(solRef)).data();
+    const prueba = sol?.prueba;
+    if (sol?.estado !== "cerrada" || prueba?.estado !== "en_curso") return [];
+    const horario = (await tx.get(db().collection("horarios_contrato").doc(solicitudId))).data();
+    const turnosSnap = await tx.get(db().collection("turnos").where("solicitudId", "==", solicitudId));
+    const realizadas = fechasRealizadas(turnosSnap, prueba.inicio);
+    const cantidad = Number(prueba.cantidad);
+    const realizados = Math.min(realizadas.length, cantidad);
+    const restantes = cantidad - realizados;
+    const ultimoTurnoPrueba = realizadas.length >= cantidad ? realizadas[cantidad - 1] : null;
+    const finEstimado = estimarFinPrueba(horario, hoy, realizadas, restantes) || prueba.finEstimado || null;
+    const enviados = Array.isArray(prueba.avisos) ? [...prueba.avisos] : [];
+    const nuevos = [];
+    const porSemana = turnosProximaSemana(sol, horario, hoy);
+    if (!prueba.cancelacion && cantidad > porSemana && restantes > 1 && restantes <= porSemana && !enviados.includes("semana")) {
+      nuevos.push({ clave: "semana", titulo: "El período de prueba termina pronto",
+        texto: `Quedan ${restantes} turnos de prueba (alrededor de una semana). Confírmala, extiéndela o déjala terminar.` });
+    }
+    if (!prueba.cancelacion && restantes === 1 && !inicioTurno && !enviados.includes("proximo")) {
+      nuevos.push({ clave: "proximo", titulo: "El próximo turno es el último de prueba",
+        texto: "Si quieren seguir trabajando juntos, confirma o extiende la prueba antes de que termine." });
+    }
+    if (!prueba.cancelacion && restantes === 1 && inicioTurno && !enviados.includes("ultimo")) {
+      nuevos.push({ clave: "ultimo", titulo: "Comenzó el último turno de prueba",
+        texto: "Al cerrarlo, si la prueba no se confirma ni se extiende, el contrato termina." });
+    }
+    const cambio = realizados !== prueba.realizados || finEstimado !== prueba.finEstimado ||
+      ultimoTurnoPrueba !== (prueba.ultimoTurnoPrueba || null) || nuevos.length;
+    if (!cambio) return [];
+    tx.update(solRef, { prueba: {
+      ...prueba, realizados, finEstimado, ultimoTurnoPrueba, avisos: [...enviados, ...nuevos.map((n) => n.clave)]
+    } });
+    return nuevos.map((n) => ({ ...n, uids: [sol.representanteUid, sol.cuidadorUid] }));
+  });
+  for (const aviso of avisos) {
+    await Promise.all(aviso.uids.map((uid) => notificar(uid, "horario_contrato", "", {
+      titulo: aviso.titulo, texto: aviso.texto, solicitudId, abrirPrueba: "true"
+    })));
+  }
+}
+
+// Solo para las pruebas automatizadas del backend.
+exports._pruebas = { sincronizarPrueba };
+
 async function revisarTerminos() {
   const activos = await db().collection("solicitudes").where("estado", "==", "cerrada").get();
   for (const doc of activos.docs) {
     try {
+      await sincronizarPrueba(doc.id);
       await cerrarContratoSiCorresponde(doc.id);
     } catch (error) {
       console.error("Error al revisar término del contrato", doc.id, error);
@@ -1687,6 +2084,7 @@ exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
       return gestionarTerminoContrato(uid, solicitudId, d);
     }
     if (d.accion === "terminar_inmediato") return terminarInmediato(uid, solicitudId, d);
+    if (ACCIONES_PRUEBA.includes(d.accion)) return gestionarPrueba(uid, solicitudId, d);
     if (d.accion === "calificar_servicio") return calificarServicio(uid, solicitudId, d);
     if (["proponer_extension", "responder_extension"].includes(d.accion)) return gestionarExtension(uid, solicitudId, d);
     if (d.accion === "detalle_dia") return detalleDiaTurno(uid, solicitudId, d.fecha);
@@ -2285,6 +2683,9 @@ async function registrarTurno(uid, solicitudId, datos) {
     }
     if (datos.accion === "iniciar") {
       if (jornada?.cuidadorUid === uid && !jornada.cerradoMs) return { estado: "en_curso", fecha: jornada.fecha };
+      if (configPrueba(sol) && !sol.prueba) {
+        throw new HttpsError("failed-precondition", "Primero acepta las condiciones del período de prueba.");
+      }
       const fecha = fechaHoyCL();
       const termino = (await tx.get(terminoRef(solRef))).data();
       const corte = corteContrato(sol, termino);
@@ -2409,6 +2810,13 @@ async function registrarTurno(uid, solicitudId, datos) {
         "El cuidador registró su salida. Revisa el turno y el monto del cobro.",
       ...(resultado.cobroId ? { cobroId: resultado.cobroId } : {}), solicitudId
     });
+  }
+  if (["iniciar", "cerrar"].includes(datos.accion)) {
+    try {
+      await sincronizarPrueba(solicitudId, datos.accion === "iniciar");
+    } catch (error) {
+      console.error("No se pudo actualizar el período de prueba", solicitudId, error);
+    }
   }
   if (datos.accion === "cerrar" && resultado.cobroId) {
     try {

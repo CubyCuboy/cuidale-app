@@ -307,6 +307,16 @@ fun ReviewSolicitudScreen(
                 }
             }
 
+            // Período de prueba: panel propio, distinto del contrato
+            val configPrueba = solicitud.periodoPrueba?.takeIf { it.activo }
+            if (configPrueba != null) {
+                if (isAccepted || solicitud.estado == "finalizada") {
+                    PeriodoPruebaPanel(solicitudInicial = solicitud, currentUid = currentUid.orEmpty(), viewModel = viewModel)
+                } else {
+                    PeriodoPruebaResumen(configPrueba)
+                }
+            }
+
             // 2. ACCESO A HORARIOS Y TURNOS
             if (isAccepted) {
                 Button(

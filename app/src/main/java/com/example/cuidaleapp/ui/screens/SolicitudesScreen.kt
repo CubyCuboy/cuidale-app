@@ -254,12 +254,16 @@ private fun RepresentanteRequestsLayout(
                         imageUrl = "",
                         status = when {
                             sol.estado == "abierta" -> stringResource(R.string.solicitudes_estado_pendiente)
+                            sol.estado == "cerrada" && sol.periodoPrueba?.activo == true && sol.prueba == null -> "Prueba por aceptar"
+                            sol.estado == "cerrada" && sol.prueba?.estado == "en_curso" -> "En prueba"
                             sol.estado == "cerrada" && sol.estadoAcuerdo.isNotBlank() && sol.estadoAcuerdo != "acordado" -> "Acuerdo pendiente"
                             sol.estado == "cerrada" && diaLibre -> "Día libre"
                             sol.estado == "cerrada" -> stringResource(R.string.solicitudes_estado_activa)
                             else -> sol.estado.replaceFirstChar { it.uppercase() }
                         },
                         statusColor = when {
+                            sol.estado == "cerrada" && sol.periodoPrueba?.activo == true && sol.prueba == null -> CuidaleThemeExtras.customColors.warning
+                            sol.estado == "cerrada" && sol.prueba?.estado == "en_curso" -> MaterialTheme.colorScheme.tertiary
                             sol.estado == "abierta" || (sol.estado == "cerrada" &&
                                 sol.estadoAcuerdo.isNotBlank() && sol.estadoAcuerdo != "acordado") -> CuidaleThemeExtras.customColors.warning
                             sol.estado == "cerrada" && diaLibre -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -358,11 +362,15 @@ fun CuidadorRequestsContent(
                     imageUrl = sol.fotoPaciente,
                     representanteFoto = representantesFotos[sol.representanteUid] ?: "",
                     status = when {
+                        sol.periodoPrueba?.activo == true && sol.prueba == null -> "Acepta la prueba"
                         sol.estadoAcuerdo.isNotBlank() && sol.estadoAcuerdo != "acordado" -> "Acuerdo pendiente"
+                        sol.prueba?.estado == "en_curso" -> "En prueba"
                         diaLibre -> "Día libre"
                         else -> stringResource(R.string.solicitudes_estado_en_curso)
                     },
                     statusColor = when {
+                        sol.periodoPrueba?.activo == true && sol.prueba == null -> CuidaleThemeExtras.customColors.warning
+                        sol.prueba?.estado == "en_curso" -> MaterialTheme.colorScheme.tertiary
                         sol.estadoAcuerdo.isNotBlank() && sol.estadoAcuerdo != "acordado" -> CuidaleThemeExtras.customColors.warning
                         diaLibre -> MaterialTheme.colorScheme.onSurfaceVariant
                         else -> MaterialTheme.colorScheme.primary
@@ -596,6 +604,7 @@ private fun SolicitudHorarioResumenBadges(solicitud: SolicitudCuidado) {
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }
+        PruebaBadge(solicitud)
         val patron = solicitud.patronSemanal
         if (tipoDur != TipoDuracion.TEMPORAL_CORTO && patron != null && patron.diasSemana.isNotEmpty()) {
             Surface(

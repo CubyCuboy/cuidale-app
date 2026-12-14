@@ -287,6 +287,7 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         patronSemanal: PatronSemanal? = null,
         frecuenciaPago: String = FrecuenciaPago.SEMANAL.name,
         configuracionFeriados: Map<String, FeriadoConfig> = emptyMap(),
+        periodoPrueba: com.example.cuidaleapp.models.PeriodoPruebaConfig? = null,
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
@@ -339,7 +340,8 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                     configuracionFeriados = configuracionFeriados,
                     frecuenciaPago = frecuenciaPago,
                     frecuenciaPagoAceptadaRepresentante = true,
-                    frecuenciaPagoAceptadaCuidador = (cuidadorUid != null && estadoAcuerdo == "acordado")
+                    frecuenciaPagoAceptadaCuidador = (cuidadorUid != null && estadoAcuerdo == "acordado"),
+                    periodoPrueba = periodoPrueba?.takeIf { it.activo }
                 )
 
                 db.collection("solicitudes").document(id).set(solicitud).await()
@@ -497,6 +499,7 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         patronSemanal: PatronSemanal? = null,
         frecuenciaPago: String = FrecuenciaPago.SEMANAL.name,
         configuracionFeriados: Map<String, FeriadoConfig> = emptyMap(),
+        periodoPrueba: com.example.cuidaleapp.models.PeriodoPruebaConfig? = null,
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
@@ -504,6 +507,7 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
             _isLoading.value = true
             try {
                 val updates = hashMapOf<String, Any?>(
+                    "periodoPrueba" to periodoPrueba?.takeIf { it.activo },
                     "horarioStr" to horarioStr,
                     "diasPlanificados" to diasPlanificados.distinct().sorted().take(30),
                     "periodos" to periodos,
@@ -965,6 +969,24 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                 onComplete?.invoke()
             } catch (e: Exception) {
                 Log.e("SolicitudViewModel", "Error al guardar plantilla de solicitud", e)
+            }
+        }
+    }
+
+    fun accionPrueba(
+        solicitudId: String,
+        accion: String,
+        extra: Map<String, Any?> = emptyMap(),
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            try {
+                FirebaseFunctionsApi.accionPrueba(solicitudId, accion, extra)
+                onSuccess()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                onError(mensajeError(e, "No se pudo completar la acción del período de prueba."))
             }
         }
     }

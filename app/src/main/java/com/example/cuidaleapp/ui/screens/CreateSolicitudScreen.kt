@@ -110,6 +110,9 @@ fun CreateSolicitudScreen(
     val tarifaStr = tarifaTextFieldValue.text
     var frecuenciaPago by remember { mutableStateOf(FrecuenciaPago.SEMANAL) }
     var exigirFotoTareas by remember { mutableStateOf(false) }
+    var pruebaActiva by remember { mutableStateOf(false) }
+    var pruebaEtiqueta by remember { mutableStateOf("2 semanas") }
+    var pruebaCantidad by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(cuidadorUid, valorReferencial) {
         if (requestId == null && tarifaStr.isBlank() && valorReferencial > 0L) {
@@ -153,6 +156,11 @@ fun CreateSolicitudScreen(
                     }
                     configuracionFeriados = sol.configuracionFeriados
                     exigirFotoTareas = sol.exigirFotoTareas
+                    sol.periodoPrueba?.let { config ->
+                        pruebaActiva = config.activo
+                        pruebaEtiqueta = config.etiqueta
+                        pruebaCantidad = config.cantidad
+                    }
                     val tarifaGuardada = if (sol.tarifaHora > 0) sol.tarifaHora.toString() else ""
                 tarifaTextFieldValue = TextFieldValue(tarifaGuardada, TextRange(tarifaGuardada.length))
                     frecuenciaPago = FrecuenciaPago.fromString(sol.frecuenciaPago)
@@ -1129,6 +1137,58 @@ fun CreateSolicitudScreen(
 
                                 Spacer(modifier = Modifier.height(16.dp))
 
+                                // Período de prueba (opcional): se mide en turnos y no puede superar el contrato
+                                val duracionContratoDias = endLocalDate?.let { ChronoUnit.DAYS.between(startLocalDate, it) + 1 }
+                                val contarTurnosPrueba: (Int) -> Int = { ventana ->
+                                    val finVentana = startLocalDate.plusDays(ventana - 1L)
+                                    val tope = endLocalDate?.takeIf { it.isBefore(finVentana) } ?: finVentana
+                                    if (tipoDuracion == TipoDuracion.TEMPORAL_CORTO) {
+                                        diasPlanificados.count { !it.isBefore(startLocalDate) && !it.isAfter(tope) }
+                                    } else {
+                                        generateSequence(startLocalDate) { it.plusDays(1) }
+                                            .takeWhile { !it.isAfter(tope) }
+                                            .count { it.dayOfWeek.value in diasSemanaPatron }
+                                    }
+                                }
+                                val turnosContrato: Int? = when {
+                                    tipoDuracion == TipoDuracion.TEMPORAL_CORTO -> diasPlanificados.size
+                                    duracionContratoDias != null -> contarTurnosPrueba(duracionContratoDias.toInt())
+                                    else -> null
+                                }
+                                val opcionesPrueba = com.example.cuidaleapp.ui.components.PeriodoPrueba
+                                    .calcularOpciones(contarTurnosPrueba, turnosContrato, duracionContratoDias)
+                                LaunchedEffect(pruebaActiva, pruebaEtiqueta, opcionesPrueba) {
+                                    if (pruebaActiva) {
+                                        val actual = opcionesPrueba.firstOrNull { it.etiqueta == pruebaEtiqueta && it.valida }
+                                            ?: opcionesPrueba.lastOrNull { it.valida }
+                                        if (actual != null) {
+                                            pruebaEtiqueta = actual.etiqueta
+                                            pruebaCantidad = actual.turnos
+                                        } else {
+                                            pruebaActiva = false
+                                        }
+                                    }
+                                }
+                                HardShadowPanel(
+                                    backgroundColor = CuidaleThemeExtras.requestSurface,
+                                    shadowColor = Color.Transparent
+                                ) {
+                                    com.example.cuidaleapp.ui.components.PeriodoPruebaSelector(
+                                        activo = pruebaActiva,
+                                        etiqueta = pruebaEtiqueta,
+                                        opciones = opcionesPrueba,
+                                        onChange = { activo, opcion ->
+                                            pruebaActiva = activo && opcion != null
+                                            if (opcion != null) {
+                                                pruebaEtiqueta = opcion.etiqueta
+                                                pruebaCantidad = opcion.turnos
+                                            }
+                                        }
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
                                 HardShadowPanel(
                                     backgroundColor = CuidaleThemeExtras.requestSurface,
                                     shadowColor = Color.Transparent
@@ -1209,6 +1269,12 @@ fun CreateSolicitudScreen(
                                     )
                                     ResumenFinancieroRow("Horario por turno", "$hoursStr (${MontoUtils.formatHoras(horasPorTurno)} h)")
                                     ResumenFinancieroRow("Frecuencia de pago", HorarioUtils.labelFrecuenciaPago(frecuenciaPago.name))
+                                    if (pruebaActiva) {
+                                        ResumenFinancieroRow(
+                                            "Período de prueba",
+                                            com.example.cuidaleapp.ui.components.PeriodoPrueba.duracion(pruebaEtiqueta, pruebaCantidad)
+                                        )
+                                    }
 
                                     if (tipoDuracion == TipoDuracion.TEMPORAL_CORTO) {
                                         val diasEfectivos = HorarioUtils.generarDiasPlanificadosIniciales(
@@ -1323,6 +1389,7 @@ fun CreateSolicitudScreen(
                                                     patronSemanal = patronFinal,
                                                     frecuenciaPago = frecuenciaPago.name,
                                                     configuracionFeriados = configuracionFeriados,
+                                                    periodoPrueba = com.example.cuidaleapp.models.PeriodoPruebaConfig(pruebaActiva, "turnos", pruebaCantidad, pruebaEtiqueta),
                                                     onSuccess = {
                                                         isSaving = false
                                                         onSaved()
@@ -1347,6 +1414,7 @@ fun CreateSolicitudScreen(
                                                     patronSemanal = patronFinal,
                                                     frecuenciaPago = frecuenciaPago.name,
                                                     configuracionFeriados = configuracionFeriados,
+                                                    periodoPrueba = com.example.cuidaleapp.models.PeriodoPruebaConfig(pruebaActiva, "turnos", pruebaCantidad, pruebaEtiqueta),
                                                     onSuccess = {
                                                         isSaving = false
                                                         onSaved()
