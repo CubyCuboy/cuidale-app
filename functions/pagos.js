@@ -2334,7 +2334,13 @@ function minutoLocalTurno(ms) {
     Number(partes.find((p) => p.type === "minute").value);
 }
 
+function plantillaVigente(doc, fecha) {
+  const datos = doc.data();
+  return { id: doc.id, datos: datos.vigenteDesde > fecha ? datos.versionAnterior : datos };
+}
+
 function tareaProgramadaPara(tarea, fecha) {
+  if (!tarea) return false;
   if (tarea.activa === false) return false;
   const dia = new Date(`${fecha}T00:00:00Z`);
   const dias = Array.isArray(tarea.diasSeleccionados) ? tarea.diasSeleccionados : [];
@@ -2656,9 +2662,10 @@ async function detalleDiaTurno(uid, solicitudId, fecha) {
       exigirFoto: Boolean(tarea.exigirFoto || sol?.exigirFotoTareas),
       sinEvidenciaFotografica: Boolean(tarea.sinEvidenciaFotografica || (tarea.completada && (tarea.exigirFoto || sol?.exigirFotoTareas) && !tarea.fotoUrl))
     })),
-    previstas: plantillas.docs.filter((doc) => !tareas.has(doc.id) && tareaProgramadaPara(doc.data(), fecha))
+    previstas: plantillas.docs.map(doc => plantillaVigente(doc, fecha))
+      .filter(doc => !tareas.has(doc.id) && tareaProgramadaPara(doc.datos, fecha))
       .map((doc) => {
-        const tarea = doc.data();
+        const tarea = doc.datos;
         return { titulo: tarea.titulo || "Tarea", descripcion: tarea.descripcion || "", horario: tarea.horarioInicio || "" };
       })
   };
@@ -2718,8 +2725,9 @@ async function registrarTurno(uid, solicitudId, datos) {
       if (!minutosPrevistos) throw new HttpsError("failed-precondition", "El horario debe indicar el inicio y término del turno.");
       const minuto = minutoLocalTurno(momento);
       const plantillas = await tx.get(solRef.collection("tareas_servicio"));
-      const tareasPrevistas = plantillas.docs.filter((doc) => tareaProgramadaPara(doc.data(), fecha)).map((doc) => ({
-        id: doc.id, titulo: String(doc.data().titulo || "Tarea").slice(0, 100), exigirFoto: doc.data().exigirFoto === true
+      const tareasPrevistas = plantillas.docs.map(doc => plantillaVigente(doc, fecha))
+        .filter(doc => tareaProgramadaPara(doc.datos, fecha)).map((doc) => ({
+        id: doc.id, titulo: String(doc.datos.titulo || "Tarea").slice(0, 100), exigirFoto: doc.datos.exigirFoto === true
       }));
       tx.set(jornadaRef, {
         turnoId: db().collection("turnos").doc().id,
@@ -2740,8 +2748,8 @@ async function registrarTurno(uid, solicitudId, datos) {
     const registros = await tx.get(solRef.collection("registros_tareas").where("fecha", "==", jornada.fecha));
     const plantillas = await tx.get(solRef.collection("tareas_servicio"));
     const previstas = new Map((jornada.tareasPrevistas || []).map((tarea) => [tarea.id, tarea]));
-    const porId = new Map(plantillas.docs.filter((doc) => tareaProgramadaPara(doc.data(), jornada.fecha))
-      .map((doc) => [doc.id, doc.data()]));
+    const porId = new Map(plantillas.docs.map(doc => plantillaVigente(doc, jornada.fecha))
+      .filter(doc => tareaProgramadaPara(doc.datos, jornada.fecha)).map(doc => [doc.id, doc.datos]));
     for (const [id, tarea] of previstas) porId.set(id, tarea);
     const porTarea = new Map();
     for (const doc of registros.docs) {

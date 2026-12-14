@@ -174,8 +174,9 @@ fun PresetsPatronRow(
 fun DiaSemanaSelector(
     diasSeleccionados: List<Int>,
     onToggleDia: (Int) -> Unit,
-    onMaxDiasAlcanzado: () -> Unit,
-    modifier: Modifier = Modifier
+    onMaxDiasAlcanzado: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    maxDias: Int = 6
 ) {
     val colors = MaterialTheme.colorScheme
     val customColors = CuidaleThemeExtras.customColors
@@ -197,7 +198,7 @@ fun DiaSemanaSelector(
                             contentDescription = "$nombreDia ${if (isSelected) "seleccionado" else "no seleccionado"}"
                         }
                         .clickable {
-                            if (!isSelected && diasSeleccionados.distinct().size >= 6) {
+                            if (!isSelected && diasSeleccionados.distinct().size >= maxDias) {
                                 onMaxDiasAlcanzado()
                             } else {
                                 onToggleDia(diaNum)

@@ -456,7 +456,7 @@ class TareasViewModel : ViewModel() {
         msgRef.setValue(message)
     }
 
-    fun generarInstanciasParaHoy(solicitudId: String, pacienteFichaId: String) {
+    fun generarInstanciasParaHoy(solicitudId: String, pacienteFichaId: String, regenerar: Boolean = false) {
         val today = getTodayDate()
         val calendar = Calendar.getInstance(TimeZone.getTimeZone("America/Santiago"))
         val dayOfWeek = calendar.get(Calendar.DAY_OF_WEEK)
@@ -466,7 +466,7 @@ class TareasViewModel : ViewModel() {
             try {
                 val solRef = db.collection("solicitudes").document(solicitudId)
                 val solDoc = solRef.get().await()
-                if (solDoc.getString("ultimaGeneracion") == today) return@launch
+                if (!regenerar && solDoc.getString("ultimaGeneracion") == today) return@launch
 
                 var plantillas = solRef.collection("tareas_servicio")
                     .get().await().toObjects(Tarea::class.java)
@@ -500,7 +500,8 @@ class TareasViewModel : ViewModel() {
                 }
 
                 val monthOfYear = calendar.get(Calendar.MONTH) + 1
-                val tareasParaHoy = plantillas.filter { tarea ->
+                val tareasParaHoy = plantillas.mapNotNull { if (it.vigenteDesde > today) it.versionAnterior else it }.filter { tarea ->
+                    if (!tarea.activa) return@filter false
                     when (tarea.frecuencia) {
                         FrecuenciaTarea.DIARIA -> true
                         FrecuenciaTarea.SEMANAL -> {
@@ -532,7 +533,7 @@ class TareasViewModel : ViewModel() {
                             it.tareaId == tarea.id && it.horarioPrevisto == horario
                         }
                         if (existing == null) {
-                            val regId = UUID.randomUUID().toString()
+                            val regId = "${tarea.id}_${today}_${horario.replace(":", "")}"
                             val registro = RegistroTarea(
                                 id = regId, tareaId = tarea.id, solicitudId = solicitudId,
                                 fecha = today, horarioPrevisto = horario, titulo = tarea.titulo,
@@ -550,9 +551,9 @@ class TareasViewModel : ViewModel() {
                     }
                 }
                 
-                val plantillasIds = plantillas.map { it.id }
+                val horariosVigentes = tareasParaHoy.associate { it.id to (listOf(it.horarioInicio) + it.horariosAdicionales) }
                 existingRegistros.forEach { reg ->
-                    if (!plantillasIds.contains(reg.tareaId) && !reg.completada) {
+                    if (reg.horarioPrevisto !in horariosVigentes[reg.tareaId].orEmpty() && !reg.completada && !reg.postergada) {
                         val ref = solRef.collection("registros_tareas").document(reg.id)
                         batch.delete(ref)
                     }
@@ -578,24 +579,54 @@ class TareasViewModel : ViewModel() {
             }
     }
 
-    fun agregarTareaAServicio(solicitudId: String, tarea: Tarea) {
+    fun agregarTareaAServicio(
+        solicitudId: String,
+        tarea: Tarea,
+        alGuardar: ((Boolean) -> Unit)? = null
+    ) {
         viewModelScope.launch {
+            var guardado = false
             try {
-                val tareaActiva = tarea.copy(activa = true)
-                db.collection("solicitudes").document(solicitudId)
-                    .collection("tareas_servicio").document(tareaActiva.id)
-                    .set(tareaActiva).await()
-                
-                val currentPlantillas = _tareasPlantilla.value.toMutableList()
-                currentPlantillas.removeAll { it.id == tareaActiva.id }
-                currentPlantillas.add(tareaActiva)
-                _tareasPlantilla.value = currentPlantillas
-
-                if (debeEjecutarseHoy(tareaActiva)) {
-                    agregarTareaARegistroHoy(solicitudId, tareaActiva)
+                val sol = db.collection("solicitudes").document(solicitudId)
+                val ref = sol.collection("tareas_servicio").document(tarea.id)
+                val jornadaRef = db.collection("turnos_en_curso").document(solicitudId)
+                val hoy = getTodayDate()
+                val diferida = db.runTransaction { tx ->
+                    val jornada = tx.get(jornadaRef)
+                    val anterior = tx.get(ref).toObject(Tarea::class.java)
+                    val enCurso = jornada.exists() && jornada.get("cerradoMs") == null
+                    val fechaTurno = if (enCurso) jornada.getString("fecha") else null
+                    val fechaBase = fechaTurno?.let {
+                        runCatching { java.time.LocalDate.parse(it) }.getOrNull()
+                    }
+                    val fechaActual = java.time.LocalDate.parse(hoy)
+                    val vigente = if (enCurso) {
+                        maxOf(fechaActual, fechaBase ?: fechaActual).plusDays(1).toString()
+                    } else hoy
+                    val previa = if (anterior != null && anterior.vigenteDesde > hoy) anterior.versionAnterior else anterior
+                    tx.set(ref, tarea.copy(
+                        activa = true, vigenteDesde = vigente,
+                        versionAnterior = if (enCurso) previa?.copy(versionAnterior = null) else null
+                    ))
+                    enCurso
+                }.await()
+                guardado = true
+                alGuardar?.invoke(true)
+                if (!diferida) {
+                    val contrato = sol.get().await()
+                    if (contrato.getString("estado") == "cerrada") {
+                        generarInstanciasParaHoy(solicitudId, contrato.getString("pacienteFichaId").orEmpty(), regenerar = true)
+                    }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _error.value = "Error al guardar en servicio: ${e.localizedMessage}"
+                if (!guardado) alGuardar?.invoke(false)
+                _error.value = if (guardado) {
+                    "El registro se guardó, pero no se pudo actualizar el seguimiento de hoy."
+                } else {
+                    "No se pudo guardar: ${e.localizedMessage}"
+                }
             }
         }
     }

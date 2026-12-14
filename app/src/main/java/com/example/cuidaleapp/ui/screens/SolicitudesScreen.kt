@@ -355,13 +355,18 @@ private fun RepresentanteRequestsLayout(
                                 icon = Icons.AutoMirrored.Filled.Assignment,
                                 enabled = isOnline
                             ) { onViewTasks(sol) }
+                            CompactRequestAction(
+                                text = "Ver agenda",
+                                modifier = Modifier.fillMaxWidth(),
+                                icon = Icons.Default.DateRange
+                            ) { onNavigateToHorarios(sol) }
                         }
 
                         if (sol.estado == "cerrada") {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 val acuerdoOk = sol.estadoAcuerdo.isBlank() || sol.estadoAcuerdo == "acordado"
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    CompactRequestAction(text = stringResource(R.string.solicitudes_tareas), modifier = Modifier.weight(1f), icon = Icons.AutoMirrored.Filled.Assignment, primary = true, enabled = isOnline && acuerdoOk && !diaLibre) { onViewTasks(sol) }
+                                    CompactRequestAction(text = stringResource(R.string.solicitudes_tareas), modifier = Modifier.weight(1f), icon = Icons.AutoMirrored.Filled.Assignment, primary = true) { onViewTasks(sol) }
                                     CompactRequestAction(text = stringResource(R.string.solicitudes_detalles), modifier = Modifier.weight(1f), icon = Icons.Default.Info, containerColor = CuidaleThemeExtras.buttonDetallesContainer, contentColor = CuidaleThemeExtras.buttonDetallesContent) { onViewActiveService(sol) }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {

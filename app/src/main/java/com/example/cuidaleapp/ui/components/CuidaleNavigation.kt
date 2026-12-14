@@ -53,7 +53,6 @@ fun CuidaleDrawerContent(
     onFichaClick: () -> Unit, 
     onBilleteraClick: () -> Unit = {},
     onMapClick: () -> Unit = {},
-    onHistorialClick: () -> Unit = {},
     onSettingsClick: () -> Unit,
     onSocialClick: () -> Unit,
     onLogoutClick: () -> Unit, 
@@ -66,7 +65,10 @@ fun CuidaleDrawerContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(customColors.panelBackground)
+            .background(Brush.verticalGradient(listOf(
+                accentColor.copy(alpha = if (isDark) 0.17f else 0.12f),
+                Color.Transparent
+            ), endY = 1000f))
             .padding(24.dp)
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
@@ -172,7 +174,7 @@ fun CuidaleDrawerContent(
             }
         }
         
-        Spacer(modifier = Modifier.height(40.dp))
+        Spacer(modifier = Modifier.height(24.dp))
         
         Text(
             text = stringResource(R.string.nav_my_account),
@@ -186,7 +188,10 @@ fun CuidaleDrawerContent(
             selected = false, 
             onClick = onProfileClick, 
             icon = { Icon(Icons.Default.Person, contentDescription = null) }, 
-            colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent)
+            colors = NavigationDrawerItemDefaults.colors(
+                unselectedContainerColor = colors.surfaceContainerLow,
+                unselectedIconColor = accentColor
+            )
         )
         NavigationDrawerItem(
             label = { Text(stringResource(if (rol == "cuidador") R.string.nav_ficha else R.string.nav_ficha_familiar), fontWeight = FontWeight.Bold) }, 
@@ -212,13 +217,6 @@ fun CuidaleDrawerContent(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         )
 
-        NavigationDrawerItem(
-            label = { Text("Historial de solicitudes", fontWeight = FontWeight.Bold) }, 
-            selected = false, 
-            onClick = onHistorialClick, 
-            icon = { Icon(Icons.Default.History, contentDescription = null) }, 
-            colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent)
-        )
         NavigationDrawerItem(
             label = { Text(stringResource(R.string.nav_social), fontWeight = FontWeight.Bold) }, 
             selected = false, 

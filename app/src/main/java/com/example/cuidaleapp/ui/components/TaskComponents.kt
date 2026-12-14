@@ -216,7 +216,8 @@ fun TaskCreationScreen(
     accentColor: Color,
     defaultType: TipoTarea = TipoTarea.OTRO,
     initialTarea: Tarea? = null,
-    existingTasks: List<Tarea> = emptyList()
+    existingTasks: List<Tarea> = emptyList(),
+    mostrarCategoriaMedicamento: Boolean = true
 ) {
     var titulo by remember { mutableStateOf(initialTarea?.titulo ?: "") }
     var descripcion by remember { mutableStateOf(initialTarea?.descripcion ?: "") }
@@ -230,6 +231,7 @@ fun TaskCreationScreen(
     var unidades by remember { mutableStateOf(initialTarea?.unidades ?: "") }
     var viaAdministracion by remember { mutableStateOf(initialTarea?.viaAdministracion ?: "") }
 
+    var fechaPuntual by remember { mutableStateOf(initialTarea?.fechaEspecifica.orEmpty()) }
     var horarioStr by remember { mutableStateOf(initialTarea?.horarioInicio ?: "08:00") }
     var horariosAdicionalesStr by remember { mutableStateOf(initialTarea?.horariosAdicionales?.joinToString(", ").orEmpty()) }
 
@@ -363,7 +365,7 @@ fun TaskCreationScreen(
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(TipoTarea.entries) { item ->
+                        items(TipoTarea.entries.filter { mostrarCategoriaMedicamento || it != TipoTarea.MEDICACION }) { item ->
                             val selected = tipo == item
                             Surface(
                                 onClick = { tipo = item },
@@ -466,21 +468,30 @@ fun TaskCreationScreen(
                                 }
                             }
                         }
-                        Column(modifier = Modifier.weight(1.2f)) {
+                        if (mostrarCategoriaMedicamento) Column(modifier = Modifier.weight(1.2f)) {
                             InputFieldLabel(text = stringResource(R.string.task_frequency))
                             CuidaleExposedDropdown(
                                 label = "",
                                 options = frecuenciaOptions,
                                 selectedOption = getFrecuenciaOpcionLabel(frecuencia),
                                 onOptionSelected = {
-                                    val cleanName = it.replace(" ", "_")
-                                    frecuencia = FrecuenciaTarea.valueOf(cleanName)
+                                    val indice = frecuenciaOptions.indexOf(it)
+                                    if (indice >= 0) frecuencia = FrecuenciaTarea.entries[indice]
                                 }
                             )
                         }
                     }
 
-                    if (frecuencia == FrecuenciaTarea.SEMANAL) {
+                    if (mostrarCategoriaMedicamento && frecuencia == FrecuenciaTarea.UNA_VEZ) {
+                        OutlinedTextField(
+                            value = fechaPuntual,
+                            onValueChange = { fechaPuntual = it.take(10) },
+                            label = { Text("Fecha (AAAA-MM-DD)") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                    }
+                    if (mostrarCategoriaMedicamento && frecuencia == FrecuenciaTarea.SEMANAL) {
                         TaskSectionDivider()
                         Spacer(Modifier.height(16.dp))
                         InputFieldLabel(text = stringResource(R.string.task_repeat_days))
@@ -514,18 +525,7 @@ fun TaskCreationScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
-                    InputFieldLabel(text = "Repeticiones adicionales en el día")
-                    Text("Usa horas de 24 horas separadas por coma, por ejemplo 13:00, 19:30. La hora principal ya está arriba.", style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(
-                        value = horariosAdicionalesStr,
-                        onValueChange = { horariosAdicionalesStr = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        placeholder = { Text("13:00, 19:30") }
-                    )
-
-                    if (frecuencia == FrecuenciaTarea.MENSUAL) {
+                    if (mostrarCategoriaMedicamento && frecuencia == FrecuenciaTarea.MENSUAL) {
                         TaskSectionDivider()
                         Spacer(Modifier.height(16.dp))
                         val allMonths = (1..12).toList()
@@ -637,6 +637,8 @@ fun TaskCreationScreen(
                                         descripcion = descripcion,
                                         tipo = tipo,
                                         frecuencia = frecuencia,
+                                        fechaEspecifica = fechaPuntual.takeIf { frecuencia == FrecuenciaTarea.UNA_VEZ },
+                                        exigirFoto = initialTarea?.exigirFoto ?: false,
                                         horarioInicio = horarioStr,
                                         horariosAdicionales = horariosAdicionalesStr.split(",")
                                             .map { it.trim() }.filter { it.matches(Regex("(?:[01]\\d|2[0-3]):[0-5]\\d")) }.distinct(),
@@ -651,7 +653,8 @@ fun TaskCreationScreen(
                                     onCancel()
                                 }
                             },
-                            enabled = titulo.isNotBlank(),
+                            enabled = titulo.isNotBlank() && (frecuencia != FrecuenciaTarea.UNA_VEZ ||
+                                runCatching { java.time.LocalDate.parse(fechaPuntual) }.isSuccess),
                             modifier = Modifier.weight(1.5f).height(52.dp),
                             containerColor = accentColor,
                             contentColor = Color.White,

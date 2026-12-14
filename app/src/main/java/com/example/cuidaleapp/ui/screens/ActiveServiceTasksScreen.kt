@@ -26,8 +26,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -61,12 +61,15 @@ fun ActiveServiceTasksScreen(
     val tareasAtrasadas by tareasViewModel.tareasAtrasadas.collectAsState()
     val error by tareasViewModel.error.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
-    val gradient = CuidaleThemeExtras.gradient
     val isRepresentative = currentUserId == solicitud.representanteUid
     val otherUid = if (isRepresentative) solicitud.cuidadorUid ?: "" else solicitud.representanteUid
 
+    var elegirTipoDeRegistro by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf<TipoTarea?>(null) }
+    var mostrarPlan by remember { mutableStateOf(false) }
+    var plantillaEditada by remember { mutableStateOf<Tarea?>(null) }
     var mostrarMedicamentos by remember { mutableStateOf(false) }
+    var guardandoMedicamento by remember { mutableStateOf(false) }
     var editingRegistro by remember { mutableStateOf<RegistroTarea?>(null) }
     var taskToConfirm by remember { mutableStateOf<RegistroTarea?>(null) }
     var taskToPostpone by remember { mutableStateOf<RegistroTarea?>(null) }
@@ -86,7 +89,7 @@ fun ActiveServiceTasksScreen(
     var showMassPostponeDialog by remember { mutableStateOf(false) }
     var showMassConfirmDialog by remember { mutableStateOf(false) }
 
-    val isCreatingTask = showCreateDialog != null || editingRegistro != null
+    val isCreatingTask = showCreateDialog != null || editingRegistro != null || plantillaEditada != null
 
     val scope = rememberCoroutineScope()
 
@@ -150,68 +153,76 @@ fun ActiveServiceTasksScreen(
         }
     }
 
+    androidx.activity.compose.BackHandler(enabled = mostrarMedicamentos || isCreatingTask) {
+        if (guardandoMedicamento) return@BackHandler
+        if (isCreatingTask) {
+            showCreateDialog = null
+            editingRegistro = null
+            plantillaEditada = null
+        } else mostrarMedicamentos = false
+    }
+
     Scaffold(
         modifier = Modifier.background(CuidaleThemeExtras.screenBackground),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             Column {
-                CenterAlignedTopAppBar(
+                TopAppBar(
                     title = { 
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column {
                             Text(
                                 when {
+                                    showCreateDialog == TipoTarea.MEDICACION -> "Nuevo medicamento"
+                                    plantillaEditada?.tipo == TipoTarea.MEDICACION -> "Editar medicamento"
+                                    mostrarMedicamentos -> "Medicamentos"
                                     isCreatingTask -> (if (editingRegistro != null) stringResource(R.string.task_edit_title) else stringResource(R.string.task_new_title))
                                     isSelectionMode -> stringResource(R.string.tareas_seleccionadas_count, selectedIds.size)
-                                    else -> stringResource(R.string.tareas_titulo_seguimiento_diario)
+                                    else -> "Seguimiento diario"
                                 },
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onSurface
                             )
-                            if (isCreatingTask) {
+                            if (isCreatingTask && showCreateDialog != TipoTarea.MEDICACION && plantillaEditada?.tipo != TipoTarea.MEDICACION) {
                                 Text(
                                     if (editingRegistro != null) "Edita los detalles de la tarea" else "Nueva tarea para ${solicitud.nombrePaciente}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.7f)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             } else if (!isSelectionMode) {
-                                Text(solicitud.nombrePaciente, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f))
+                                Text(solicitud.nombrePaciente, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                             }
                         }
                     },
                     navigationIcon = {
-                        IconButton(onClick = {
+                        IconButton(enabled = !guardandoMedicamento, onClick = {
                             if (isSelectionMode) {
                                 isSelectionMode = false
                                 selectedIds.clear()
+                            } else if (isCreatingTask) {
+                                showCreateDialog = null
+                                editingRegistro = null
+                                plantillaEditada = null
+                            } else if (mostrarMedicamentos) {
+                                mostrarMedicamentos = false
                             } else {
                                 onNavigateBack()
                             }
                         }) {
-                            Icon(if (isSelectionMode) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White)
+                            Icon(if (isSelectionMode) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack, null, tint = MaterialTheme.colorScheme.onSurface)
                         }
                     },
                     actions = {
-                        if (!isSelectionMode && !isCreatingTask) {
-                            IconButton(onClick = { mostrarMedicamentos = true }) {
-                                Icon(Icons.Default.Medication, "Medicamentos", tint = Color.White)
-                            }
-                        }
-                        if (!isSelectionMode && !isCreatingTask) {
-                            IconButton(onClick = { onNavigateToHorarios(solicitud) }) {
-                                Icon(Icons.Default.DateRange, "Horario del contrato", tint = Color.White)
-                            }
-                        }
-                        if (isRepresentative && !isSelectionMode && tareasHoy.isNotEmpty() && isOnline && !isCreatingTask) {
+                        if (isRepresentative && !isSelectionMode && tareasHoy.isNotEmpty() && isOnline && !isCreatingTask && !mostrarMedicamentos) {
                             IconButton(onClick = { isSelectionMode = true }) {
-                                Icon(Icons.Default.Checklist, stringResource(R.string.tareas_cd_seleccionar), tint = Color.White)
+                                Icon(Icons.Default.Checklist, stringResource(R.string.tareas_cd_seleccionar), tint = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                         if (isSelectionMode && selectedIds.isNotEmpty() && isOnline) {
                             IconButton(onClick = { showMassConfirmDialog = true }) {
-                                Icon(Icons.Default.CheckCircle, stringResource(R.string.tareas_cd_finalizar), tint = Color.White)
+                                Icon(Icons.Default.CheckCircle, stringResource(R.string.tareas_cd_finalizar), tint = MaterialTheme.colorScheme.onSurface)
                             }
                             IconButton(onClick = { showMassPostponeDialog = true }) {
-                                Icon(Icons.Default.Schedule, stringResource(R.string.tareas_cd_postergar), tint = Color.White)
+                                Icon(Icons.Default.Schedule, stringResource(R.string.tareas_cd_postergar), tint = MaterialTheme.colorScheme.onSurface)
                             }
                             IconButton(onClick = {
                                 val selectedRegistros = tareasHoy.filter { selectedIds.contains(it.id) }
@@ -222,17 +233,35 @@ fun ActiveServiceTasksScreen(
                                 isSelectionMode = false
                                 selectedIds.clear()
                             }) {
-                                Icon(Icons.Default.Delete, stringResource(R.string.tareas_cd_eliminar), tint = Color.White)
+                                Icon(Icons.Default.Delete, stringResource(R.string.tareas_cd_eliminar), tint = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
                 )
+                if (!isSelectionMode && !isCreatingTask && !mostrarMedicamentos) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isRepresentative) {
+                            AccesoSeguimiento("Plan", Icons.AutoMirrored.Filled.FormatListBulleted,
+                                Modifier.weight(1f), MaterialTheme.colorScheme.primaryContainer,
+                                MaterialTheme.colorScheme.onPrimaryContainer) { mostrarPlan = true }
+                        }
+                        AccesoSeguimiento("Medicamentos", Icons.Default.Medication,
+                            Modifier.weight(1.4f), MaterialTheme.colorScheme.tertiaryContainer,
+                            MaterialTheme.colorScheme.onTertiaryContainer) { mostrarMedicamentos = true }
+                        AccesoSeguimiento("Horarios", Icons.Default.DateRange,
+                            Modifier.weight(1f), MaterialTheme.colorScheme.secondaryContainer,
+                            MaterialTheme.colorScheme.onSecondaryContainer) { onNavigateToHorarios(solicitud) }
+                    }
+                }
             }
         },
         floatingActionButton = {
             Column(horizontalAlignment = Alignment.End) {
-                if (!diaLibre && !isRepresentative && !isSelectionMode && isOnline && !isCreatingTask && (turnoIniciado || estadoTurno == "programado")) {
+                if (!diaLibre && !isRepresentative && !isSelectionMode && isOnline && !isCreatingTask && !mostrarMedicamentos && (turnoIniciado || estadoTurno == "programado")) {
                     val todasTareasListas = tareasHoy.isNotEmpty() && tareasHoy.all { it.completada }
                     ExtendedFloatingActionButton(
                         onClick = {
@@ -262,8 +291,8 @@ fun ActiveServiceTasksScreen(
                                 }
                             }
                         },
-                        containerColor = if (turnoIniciado && todasTareasListas) Color(0xFFE91E63) else Color(0xFF4CAF50),
-                        contentColor = Color.White,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         icon = { Icon(Icons.Default.AssignmentTurnedIn, null) },
                         text = { Text(when {
                             !turnoIniciado -> "Iniciar turno"
@@ -272,9 +301,9 @@ fun ActiveServiceTasksScreen(
                         }) }
                     )
                 }
-                if (!diaLibre && isRepresentative && !isSelectionMode && isOnline && !isCreatingTask) {
+                if (isRepresentative && !isSelectionMode && isOnline && !isCreatingTask && !mostrarMedicamentos) {
                     FloatingActionButton(
-                        onClick = { showCreateDialog = TipoTarea.OTRO },
+                        onClick = { elegirTipoDeRegistro = true },
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = Color.White
                     ) {
@@ -288,54 +317,146 @@ fun ActiveServiceTasksScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(gradient.top, gradient.bottom)))
+                .background(MaterialTheme.colorScheme.surface)
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
         ) {
 
 
 
-            if (diaLibre) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CuidaleEmptyState(
-                        title = "Día libre",
-                        subtitle = "Hoy no hay un turno programado para este servicio.",
-                        icon = Icons.Default.DateRange
-                    )
+            if (mostrarMedicamentos && !isCreatingTask) {
+                val hoy = HorarioUtils.hoyChile().toString()
+                val medicamentos = tareasPlantilla.mapNotNull { tarea ->
+                    if (!isRepresentative && tarea.vigenteDesde > hoy) tarea.versionAnterior else tarea
+                }.filter { it.activa && it.tipo == TipoTarea.MEDICACION }.sortedBy { it.horarioInicio }
+                val crearMedicamento = { showCreateDialog = TipoTarea.MEDICACION }
+                if (medicamentos.isEmpty()) {
+                    if (!isOnline) {
+                        OfflinePlaceholder(subtitle = stringResource(R.string.tareas_offline_subtitle))
+                    } else {
+                        CuidalePlaceholder(
+                            title = "Sin medicamentos planificados",
+                            subtitle = if (isRepresentative) {
+                                "Añade un medicamento para programar sus tomas."
+                            } else {
+                                "Aquí aparecerán los medicamentos programados para el cuidado."
+                            },
+                            icon = Icons.Default.Medication,
+                            actionText = if (isRepresentative) "Añadir medicamento" else null,
+                            onActionClick = if (isRepresentative) crearMedicamento else null
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (isRepresentative) item {
+                            Button(
+                                enabled = isOnline,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = crearMedicamento
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Añadir medicamento")
+                            }
+                        }
+                        items(medicamentos, key = { it.id }) { med ->
+                            val dosis = listOf(med.dosis, med.unidades)
+                                .filter { it.isNotBlank() }.joinToString(" ")
+                            val horas = (listOf(med.horarioInicio) + med.horariosAdicionales)
+                                .filter { it.isNotBlank() }.distinct().sorted().joinToString(" · ")
+                            Surface(
+                                color = CuidaleThemeExtras.requestSurface,
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.dp, CuidaleThemeExtras.requestBorder)
+                            ) {
+                                ListItem(
+                                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                                    headlineContent = { Text(med.titulo, fontWeight = FontWeight.SemiBold) },
+                                    leadingContent = {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                        ) {
+                                            Icon(Icons.Default.Medication, null, Modifier.padding(12.dp))
+                                        }
+                                    },
+                                    supportingContent = {
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            if (dosis.isNotBlank()) Text(dosis)
+                                            if (horas.isNotBlank()) {
+                                                Text(horas, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                                            }
+                                            Text(getFrecuenciaText(med))
+                                            if (med.descripcion.isNotBlank()) Text(med.descripcion)
+                                        }
+                                    },
+                                    trailingContent = if (isRepresentative) {
+                                        {
+                                            IconButton(enabled = isOnline, onClick = { plantillaEditada = med }) {
+                                                Icon(Icons.Default.Edit, "Editar ${med.titulo}")
+                                            }
+                                        }
+                                    } else null
+                                )
+                            }
+                        }
+                    }
                 }
+            } else if (diaLibre && !isCreatingTask) {
+                DiaLibreSeguimiento(
+                    cantidadTareas = tareasPlantilla.count { it.activa && it.tipo != TipoTarea.MEDICACION },
+                    puedePlanificar = isRepresentative,
+                    onPlan = { mostrarPlan = true },
+                    onAgenda = { onNavigateToHorarios(solicitud) }
+                )
             } else if (isCreatingTask) {
-                val initialTarea = editingRegistro?.let {
+                val initialTarea = plantillaEditada ?: editingRegistro?.let {
+                    tareasPlantilla.find { tarea -> tarea.id == it.tareaId } ?:
                     Tarea(id = it.tareaId, titulo = it.titulo, tipo = it.tipo, horarioInicio = it.horarioPrevisto, descripcion = it.descripcion, frecuencia = it.frecuencia, exigirFoto = it.exigirFoto)
                 }
                 val plantillas by tareasViewModel.tareasPlantilla.collectAsState()
-                TaskCreationScreen(
-                    onCancel = { showCreateDialog = null; editingRegistro = null },
-                    onConfirm = { nuevaTarea ->
-                        if (editingRegistro != null) {
-                            val tareaParaActualizar = nuevaTarea.copy(id = editingRegistro!!.tareaId)
-                            val updates = mapOf(
-                                "titulo" to tareaParaActualizar.titulo,
-                                "tipo" to tareaParaActualizar.tipo.name,
-                                "horarioPrevisto" to tareaParaActualizar.horarioInicio,
-                                "descripcion" to tareaParaActualizar.descripcion,
-                                "frecuencia" to tareaParaActualizar.frecuencia.name
-                            )
-                            com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                                .collection("solicitudes").document(solicitud.id)
-                                .collection("registros_tareas").document(editingRegistro!!.id)
-                                .update(updates)
-                            if (tareaParaActualizar.id.isNotEmpty()) {
-                                tareasViewModel.agregarTareaAServicio(solicitud.id, tareaParaActualizar)
+                if (initialTarea?.tipo == TipoTarea.MEDICACION || showCreateDialog == TipoTarea.MEDICACION) {
+                    FormularioMedicamento(
+                        inicial = initialTarea,
+                        puedeGuardar = isOnline,
+                        guardando = guardandoMedicamento,
+                        onCancelar = {
+                            showCreateDialog = null
+                            editingRegistro = null
+                            plantillaEditada = null
+                        },
+                        onGuardar = { medicamento ->
+                            if (!guardandoMedicamento) {
+                                guardandoMedicamento = true
+                                tareasViewModel.agregarTareaAServicio(solicitud.id, medicamento) { guardado ->
+                                    guardandoMedicamento = false
+                                    if (guardado) {
+                                        showCreateDialog = null
+                                        editingRegistro = null
+                                        plantillaEditada = null
+                                    }
+                                }
                             }
-                        } else {
-                            tareasViewModel.agregarTareaAServicio(solicitud.id, nuevaTarea)
                         }
+                    )
+                } else TaskCreationScreen(
+                    onCancel = { showCreateDialog = null; editingRegistro = null; plantillaEditada = null },
+                    onConfirm = { nuevaTarea ->
+                        tareasViewModel.agregarTareaAServicio(solicitud.id, nuevaTarea)
+                        plantillaEditada = null
                         showCreateDialog = null
                         editingRegistro = null
                     },
                     accentColor = MaterialTheme.colorScheme.primary,
                     defaultType = showCreateDialog ?: editingRegistro?.tipo ?: TipoTarea.OTRO,
                     initialTarea = initialTarea,
-                    existingTasks = plantillas
+                    existingTasks = plantillas,
+                    mostrarCategoriaMedicamento = false
                 )
             } else if (!isOnline && tareasHoy.isEmpty()) {
                 OfflinePlaceholder(subtitle = stringResource(R.string.tareas_offline_subtitle))
@@ -585,28 +706,48 @@ fun ActiveServiceTasksScreen(
             )
         }
 
-        if (mostrarMedicamentos) {
-            val medicamentos = tareasPlantilla.filter { it.tipo == TipoTarea.MEDICACION }
+        if (elegirTipoDeRegistro && isRepresentative) {
             AlertDialog(
-                onDismissRequest = { mostrarMedicamentos = false },
-                title = { Text("Plan de medicamentos") },
+                onDismissRequest = { elegirTipoDeRegistro = false },
+                title = { Text("Agregar al plan") },
                 text = {
-                    if (medicamentos.isEmpty()) Text("Aún no hay medicamentos planificados para este servicio.")
-                    else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        medicamentos.sortedBy { it.horarioInicio }.forEach { med ->
-                            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(12.dp)) {
-                                Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                                    Text(med.titulo, fontWeight = FontWeight.Bold)
-                                    Text("Dosis: ${med.dosis.ifBlank { "Según indicación" }} ${med.unidades}")
-                                    Text("Horario: ${(listOf(med.horarioInicio) + med.horariosAdicionales).filter { it.isNotBlank() }.joinToString(", ")}")
-                                    Text(com.example.cuidaleapp.ui.components.getFrecuenciaText(med), style = MaterialTheme.typography.bodySmall)
-                                    if (med.descripcion.isNotBlank()) Text(med.descripcion, style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
+                    Column {
+                        TextButton(onClick = {
+                            elegirTipoDeRegistro = false
+                            showCreateDialog = TipoTarea.OTRO
+                        }) { Text("Nueva tarea") }
+                        TextButton(onClick = {
+                            elegirTipoDeRegistro = false
+                            showCreateDialog = TipoTarea.MEDICACION
+                        }) { Text("Nuevo medicamento") }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { elegirTipoDeRegistro = false }) { Text("Cancelar") } }
+            )
+        }
+
+        if (mostrarPlan && isRepresentative) {
+            AlertDialog(
+                onDismissRequest = { mostrarPlan = false },
+                title = { Text("Plan de tareas") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        if (tareasPlantilla.isEmpty()) Text("Aún no hay tareas planificadas.")
+                        tareasPlantilla.filter { it.activa }.sortedBy { it.titulo }.forEach { tarea ->
+                            TextButton(enabled = isOnline, onClick = {
+                                plantillaEditada = tarea
+                                mostrarPlan = false
+                            }) { Text(tarea.titulo) }
                         }
                     }
                 },
-                confirmButton = { TextButton(onClick = { mostrarMedicamentos = false }) { Text("Cerrar") } }
+                confirmButton = {
+                    TextButton(enabled = isOnline, onClick = {
+                        mostrarPlan = false
+                        elegirTipoDeRegistro = true
+                    }) { Text("Nueva tarea") }
+                },
+                dismissButton = { TextButton(onClick = { mostrarPlan = false }) { Text("Cerrar") } }
             )
         }
 
@@ -828,15 +969,15 @@ fun TaskExpandableSection(
     var expanded by remember { mutableStateOf(title == "PENDIENTES") }
     val sectionColor = when(title) {
         "COMPLETADAS" -> Color(0xFF4CAF50)
-        "POSPUESTAS" -> Color.Red
+        "POSPUESTAS" -> MaterialTheme.colorScheme.error
         else -> MaterialTheme.colorScheme.primary
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Surface(
             onClick = { expanded = !expanded },
-            color = Color.White.copy(alpha = 0.05f),
-            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -846,14 +987,14 @@ fun TaskExpandableSection(
                 Icon(
                     if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                     null,
-                    tint = Color.White
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.width(12.dp))
                 Text(
                     title,
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Black,
-                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
                 Surface(
@@ -947,7 +1088,7 @@ fun DailyTaskCard(
 
     val statusColor = when {
         registro.completada -> Color(0xFF4CAF50)
-        registro.postergada -> Color.Red
+        registro.postergada -> MaterialTheme.colorScheme.error
         else -> MaterialTheme.colorScheme.primary
     }
 
@@ -1705,6 +1846,99 @@ private fun SeguimientoTareaBloqueCard(
                         color = estadoColor
                     )
                 }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun AccesoSeguimiento(
+    titulo: String,
+    icono: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier,
+    fondo: Color,
+    contenido: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 78.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = fondo,
+        contentColor = contenido
+    ) {
+        Column(
+            Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)
+        ) {
+            Icon(icono, null, Modifier.size(23.dp))
+            Text(titulo, style = MaterialTheme.typography.labelMedium,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun DiaLibreSeguimiento(
+    cantidadTareas: Int,
+    puedePlanificar: Boolean,
+    onPlan: () -> Unit,
+    onAgenda: () -> Unit
+) {
+    val colores = MaterialTheme.colorScheme
+    val hoy = HorarioUtils.hoyChile()
+    val fecha = hoy.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", Locale.forLanguageTag("es-CL")))
+        .replaceFirstChar { it.uppercase() }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 90.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
+                .background(Brush.linearGradient(listOf(colores.primaryContainer, colores.surfaceContainerHigh)))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Surface(shape = RoundedCornerShape(16.dp), color = colores.surface, contentColor = colores.primary) {
+                    Column(Modifier.width(60.dp).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.DateRange, null, Modifier.size(17.dp))
+                        Text(hoy.dayOfMonth.toString(), style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold)
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(fecha, style = MaterialTheme.typography.labelLarge, color = colores.onPrimaryContainer)
+                    Text("Día libre", style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold, color = colores.onPrimaryContainer)
+                }
+            }
+            Text("Hoy no hay turno programado.", color = colores.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = onAgenda) {
+                Icon(Icons.Default.CalendarMonth, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Ver agenda")
+            }
+        }
+        if (puedePlanificar) {
+            OutlinedCard(onClick = onPlan, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+                ListItem(
+                    headlineContent = { Text("Plan de tareas") },
+                    supportingContent = {
+                        Text(when (cantidadTareas) {
+                            0 -> "Sin tareas planificadas"
+                            1 -> "1 tarea planificada"
+                            else -> "$cantidadTareas tareas planificadas"
+                        })
+                    },
+                    leadingContent = { Icon(Icons.AutoMirrored.Filled.FormatListBulleted, null, tint = colores.primary) },
+                    trailingContent = { Icon(Icons.Default.ChevronRight, null) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                )
             }
         }
     }

@@ -36,6 +36,7 @@ import com.example.cuidaleapp.viewmodel.ChatViewModel
 import com.example.cuidaleapp.viewmodel.SolicitudViewModel
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.time.LocalTime
@@ -63,7 +64,20 @@ fun CancelarContratoScreen(
     val currentUid = FirebaseAuth.getInstance().currentUser?.uid ?: ""
     val isRepresentative = currentUid == solicitud.representanteUid
     val otherName = if (isRepresentative) solicitud.cuidadorNombre else solicitud.representanteNombre
-    val otherFoto = if (isRepresentative) solicitud.cuidadorFoto else solicitud.representanteFoto
+    val fotoPaciente by produceState(solicitud.fotoPaciente, solicitud.id, solicitud.fotoPaciente, solicitud.pacienteFichaId) {
+        if (value.isBlank() && solicitud.pacienteFichaId.isNotBlank()) {
+            try {
+                val ficha = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                    .collection("fichas").document(solicitud.pacienteFichaId).get().await()
+                value = (ficha.get("fotos") as? List<*>)?.filterIsInstance<String>()
+                    ?.firstOrNull { it.isNotBlank() } ?: ficha.getString("fotoUrl").orEmpty()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: com.google.firebase.firestore.FirebaseFirestoreException) {
+                // La ficha puede no estar disponible. Se conserva el avatar genérico.
+            }
+        }
+    }
 
     // Verificar si aplica la extensión de contrato:
     // Aplica si el contrato es de duración definida (corto o plazo fijo) y la fecha fin ha concluido,
@@ -161,8 +175,10 @@ fun CancelarContratoScreen(
         }
     }
 
+    val requiereOtroMotivo = motivoSeleccionado == "Otro motivo"
+    val motivoValido = !requiereOtroMotivo || motivoDetalle.trim().isNotEmpty()
     val motivoFinal = remember(motivoSeleccionado, motivoDetalle, tipoProgramacion, horaTerminoStr) {
-        val base = if (motivoDetalle.isNotBlank()) "$motivoSeleccionado: ${motivoDetalle.trim()}" else motivoSeleccionado
+        val base = if (motivoSeleccionado == "Otro motivo" && motivoDetalle.isNotBlank()) "$motivoSeleccionado: ${motivoDetalle.trim()}" else motivoSeleccionado
         (if (tipoProgramacion == "PROGRAMADO") "$base (hora referencial $horaTerminoStr)" else base).take(300)
     }
 
@@ -247,24 +263,18 @@ fun CancelarContratoScreen(
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (otherFoto.isNotBlank()) {
-                        AsyncImage(
-                            model = otherFoto,
-                            contentDescription = otherName,
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape),
-                            contentScale = ContentScale.Crop
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(colors.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Person, contentDescription = null, tint = colors.onPrimaryContainer)
+                    Box(
+                        modifier = Modifier.size(56.dp).clip(CircleShape).background(colors.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Person, null, tint = colors.onPrimaryContainer)
+                        if (fotoPaciente.isNotBlank()) {
+                            AsyncImage(
+                                model = fotoPaciente,
+                                contentDescription = solicitud.nombrePaciente,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
                         }
                     }
 
@@ -419,6 +429,18 @@ fun CancelarContratoScreen(
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
                             // Pregunta sobre la aplicación del término: Programado vs Inmediato
+                            if (requiereOtroMotivo) {
+                                OutlinedTextField(
+                                    value = motivoDetalle,
+                                    onValueChange = { motivoDetalle = it.take(240) },
+                                    label = { Text("Motivo de término") },
+                                    placeholder = { Text("Describe el motivo") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    minLines = 2,
+                                    maxLines = 4
+                                )
+                            }
+
                             Text(
                                 text = "¿Cuándo se aplicará el término del servicio?",
                                 style = MaterialTheme.typography.titleSmall,
@@ -426,89 +448,35 @@ fun CancelarContratoScreen(
                             )
 
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                val isProgramado = tipoProgramacion == "PROGRAMADO"
-                                OutlinedCard(
-                                    onClick = { tipoProgramacion = "PROGRAMADO" },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = CardDefaults.outlinedCardColors(
-                                        containerColor = if (isProgramado) colors.primaryContainer.copy(alpha = 0.4f) else colors.surface
-                                    ),
-                                    border = BorderStroke(
-                                        width = if (isProgramado) 2.dp else 1.dp,
-                                        color = if (isProgramado) colors.primary else colors.outlineVariant
-                                    )
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        RadioButton(
-                                            selected = isProgramado,
-                                            onClick = { tipoProgramacion = "PROGRAMADO" }
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Column {
-                                            Text(
-                                                text = "Programado",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (isProgramado) colors.primary else colors.onSurface
-                                            )
-                                            Text(
-                                                text = "Fecha acordada",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = colors.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-
-                                val isInmediato = tipoProgramacion == "INMEDIATO"
-                                OutlinedCard(
-                                    onClick = {
-                                        tipoProgramacion = "INMEDIATO"
-                                        fechaTerminoPersonalizada = hoyStr
-                                        horaTerminoStr = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = CardDefaults.outlinedCardColors(
-                                        containerColor = if (isInmediato) colors.errorContainer.copy(alpha = 0.4f) else colors.surface
-                                    ),
-                                    border = BorderStroke(
-                                        width = if (isInmediato) 2.dp else 1.dp,
-                                        color = if (isInmediato) colors.error else colors.outlineVariant
-                                    )
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        RadioButton(
-                                            selected = isInmediato,
-                                            onClick = {
-                                                tipoProgramacion = "INMEDIATO"
+                                listOf(
+                                    Triple("PROGRAMADO", "Programado", "En una fecha elegida"),
+                                    Triple("INMEDIATO", "Inmediato", "En este momento")
+                                ).forEach { (tipo, titulo, detalle) ->
+                                    val seleccionado = tipoProgramacion == tipo
+                                    val acento = if (tipo == "INMEDIATO") colors.error else colors.primary
+                                    val fondo = if (tipo == "INMEDIATO") colors.errorContainer else colors.primaryContainer
+                                    OutlinedCard(
+                                        onClick = {
+                                            tipoProgramacion = tipo
+                                            if (tipo == "INMEDIATO") {
                                                 fechaTerminoPersonalizada = hoyStr
                                                 horaTerminoStr = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
                                             }
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Column {
-                                            Text(
-                                                text = "Inmediato",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (isInmediato) colors.error else colors.onSurface
-                                            )
-                                            Text(
-                                                text = "En este momento",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = colors.onSurfaceVariant
-                                            )
+                                        },
+                                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = CardDefaults.outlinedCardColors(
+                                            containerColor = if (seleccionado) fondo.copy(alpha = 0.4f) else colors.surface
+                                        ),
+                                        border = BorderStroke(1.dp, if (seleccionado) acento else colors.outlineVariant)
+                                    ) {
+                                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            RadioButton(selected = seleccionado, onClick = null)
+                                            Text(titulo, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text(detalle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                                         }
                                     }
                                 }
@@ -617,16 +585,6 @@ fun CancelarContratoScreen(
                                 }
                             }
 
-                            OutlinedTextField(
-                                value = motivoDetalle,
-                                onValueChange = { motivoDetalle = it },
-                                label = { Text("Detalle u observaciones adicionales (opcional)") },
-                                placeholder = { Text("Añade justificación o detalles si aplica...") },
-                                modifier = Modifier.fillMaxWidth(),
-                                minLines = 2,
-                                maxLines = 4,
-                                shape = RoundedCornerShape(12.dp)
-                            )
                         }
                     }
 
@@ -725,7 +683,7 @@ fun CancelarContratoScreen(
                                 )
                             }
                         },
-                        enabled = !isProcessingAction,
+                        enabled = !isProcessingAction && motivoValido,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),

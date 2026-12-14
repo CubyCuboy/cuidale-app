@@ -451,6 +451,7 @@ class MenuActivity : ComponentActivity() {
                                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                         ModalDrawerSheet(
                                             modifier = Modifier.fillMaxHeight().width(320.dp),
+                                            drawerShape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
                                             drawerContainerColor = CuidaleThemeExtras.customColors.panelBackground,
                                             drawerTonalElevation = 0.dp
                                         ) {
@@ -473,10 +474,6 @@ class MenuActivity : ComponentActivity() {
                                                 onBilleteraClick = {
                                                     scope.launch { drawerState.close() }
                                                     currentScreen = Billetera
-                                                },
-                                                onHistorialClick = {
-                                                    scope.launch { drawerState.close() }
-                                                    currentScreen = History(returnTo = currentScreen)
                                                 },
                                                 onSocialClick = {
                                                     scope.launch { drawerState.close() }

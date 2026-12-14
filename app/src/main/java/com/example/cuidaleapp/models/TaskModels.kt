@@ -19,6 +19,8 @@ data class Tarea(
     val tipo: TipoTarea = TipoTarea.OTRO,
     val horarioInicio: String = "",
     val horariosAdicionales: List<String> = emptyList(),
+    val vigenteDesde: String = "",
+    val versionAnterior: Tarea? = null,
     val horarioFin: String? = null,
     val frecuencia: FrecuenciaTarea = FrecuenciaTarea.DIARIA,
     val diasSeleccionados: List<Int> = emptyList(),

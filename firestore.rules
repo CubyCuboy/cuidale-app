@@ -100,6 +100,10 @@ service cloud.firestore {
       return dias is list && dias.size() >= 1 && dias.size() <= 30 && dias.toSet().size() == dias.size();
     }
 
+    match /turnos_en_curso/{solicitudId} {
+      allow read: if esParteDeSolicitud(solicitudId);
+    }
+
     match /horarios_contrato/{solicitudId} {
       allow read: if esParteDeSolicitud(solicitudId);
     }
