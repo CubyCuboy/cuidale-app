@@ -161,7 +161,12 @@ fun ReviewSolicitudScreen(
                                     Text(textoTermino, fontWeight = FontWeight.Bold)
                                 }
                             }
-                            if (!isAccepted) {
+                            val puedeAceptar = if (isRepresentative) {
+                                solicitud.estadoAcuerdo == "negociando" && !solicitud.acuerdoAceptadoRepresentante
+                            } else {
+                                !isAccepted && !solicitud.acuerdoAceptadoCuidador
+                            }
+                            if (!isAccepted && puedeAceptar) {
                                 HardShadowButton(
                                     text = "Aceptar Solicitud / Propuesta",
                                     containerColor = primaryColor,
@@ -250,8 +255,7 @@ fun ReviewSolicitudScreen(
                                 contentDescription = null,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .clip(CircleShape)
-                                    .blur(if (isAccepted) 0.dp else 15.dp),
+                                    .clip(CircleShape),
                                 contentScale = ContentScale.Crop
                             )
                         } else {
@@ -461,8 +465,8 @@ fun ReviewSolicitudScreen(
                 val enfermedades = (ficha["enfermedades"] as? List<*>)?.joinToString(", ")?.ifBlank { null } ?: "Ninguna"
                 val movilidad = ficha["movilidad"]?.toString() ?: "No especificada"
                 val observaciones = ficha["condiciones"]?.toString()?.ifBlank { null } ?: "Sin observaciones"
-                val alergias = ficha["alergias"]?.toString()?.ifBlank { null } ?: "Ninguna"
-                val medicamentos = ficha["medicamentos"]?.toString()?.ifBlank { null } ?: "Ninguno"
+                val alergias = if (isAccepted) (ficha["alergias"]?.toString()?.ifBlank { null } ?: "Ninguna") else "Privado (Confidencial hasta confirmar servicio)"
+                val medicamentos = if (isAccepted) (ficha["medicamentos"]?.toString()?.ifBlank { null } ?: "Ninguno") else "Privado (Confidencial hasta confirmar servicio)"
 
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -473,7 +477,7 @@ fun ReviewSolicitudScreen(
                     InfoLinea(Icons.Default.HealthAndSafety, "Enfermedades", enfermedades)
                     InfoLinea(Icons.Default.Accessibility, "Movilidad", movilidad)
                     InfoLinea(Icons.Default.Medication, "Medicamentos", medicamentos)
-                    InfoLinea(Icons.Default.Warning, "Alergias", alergias, alerta = alergias != "Ninguna")
+                    InfoLinea(Icons.Default.Warning, "Alergias", alergias, alerta = isAccepted && alergias != "Ninguna")
                 }
 
                 Spacer(Modifier.height(14.dp))

@@ -227,12 +227,18 @@ internal fun CalendarioPlan(
 
 @Composable
 internal fun observarHorarioContrato(solicitudId: String): State<HorarioContrato> {
-    val horario = remember(solicitudId) { mutableStateOf(HorarioContrato()) }
+    val initial = remember(solicitudId) {
+        if (solicitudId.isBlank()) HorarioContrato()
+        else com.example.cuidaleapp.utils.AppDiskCacheStore.loadHorarioContrato(solicitudId) ?: HorarioContrato()
+    }
+    val horario = remember(solicitudId) { mutableStateOf(initial) }
     DisposableEffect(solicitudId) {
         if (solicitudId.isBlank()) return@DisposableEffect onDispose {}
         val listener = FirebaseFirestore.getInstance().collection("horarios_contrato")
             .document(solicitudId).addSnapshotListener { snap, _ ->
-                horario.value = snap?.toObject(HorarioContrato::class.java) ?: HorarioContrato()
+                val result = snap?.toObject(HorarioContrato::class.java) ?: HorarioContrato()
+                horario.value = result
+                com.example.cuidaleapp.utils.AppDiskCacheStore.saveHorarioContrato(solicitudId, result)
             }
         onDispose { listener.remove() }
     }

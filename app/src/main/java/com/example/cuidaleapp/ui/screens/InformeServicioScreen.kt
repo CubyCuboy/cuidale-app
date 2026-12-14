@@ -139,6 +139,27 @@ fun TaskReportItem(registro: RegistroTarea) {
                 }
             }
 
+            val obsCuidador = registro.observacionCuidador.ifBlank { registro.notas }
+            val obsRep = registro.observacionRepresentante
+
+            if (obsCuidador.isNotBlank() && !registro.postergada) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Observación del Cuidador: $obsCuidador",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.DarkGray
+                )
+            }
+
+            if (obsRep.isNotBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Observación del Representante: $obsRep",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
             if (registro.fotoUrl.isNotBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 coil3.compose.AsyncImage(

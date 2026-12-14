@@ -18,6 +18,7 @@ data class Tarea(
     val descripcion: String = "",
     val tipo: TipoTarea = TipoTarea.OTRO,
     val horarioInicio: String = "",
+    val horariosAdicionales: List<String> = emptyList(),
     val horarioFin: String? = null,
     val frecuencia: FrecuenciaTarea = FrecuenciaTarea.DIARIA,
     val diasSeleccionados: List<Int> = emptyList(),
@@ -55,7 +56,9 @@ data class RegistroTarea(
     val tipo: TipoTarea = TipoTarea.OTRO,
     val dosis: String = "",
     val unidades: String = "",
-    val viaAdministracion: String = ""
+    val viaAdministracion: String = "",
+    val observacionCuidador: String = "",
+    val observacionRepresentante: String = ""
 )
 
 data class InformeTurno(

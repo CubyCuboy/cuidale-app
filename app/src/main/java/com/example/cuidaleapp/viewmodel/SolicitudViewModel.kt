@@ -95,6 +95,12 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun listenHistorial(uid: String, role: String) {
         historialListener?.remove()
+
+        val cached = com.example.cuidaleapp.utils.AppDiskCacheStore.loadHistorial(uid)
+        if (cached.isNotEmpty()) {
+            _historial.value = cached
+        }
+
         val query = if (role == "representante") {
             db.collection("historial_servicios")
                 .whereEqualTo("representanteUid", uid)
@@ -105,12 +111,13 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         
         historialListener = query.addSnapshotListener { snapshot, _ ->
             if (snapshot != null) {
-                _historial.value = snapshot.documents.mapNotNull { doc ->
+                val list = snapshot.documents.mapNotNull { doc ->
                     doc.toObject(HistorialServicio::class.java)?.copy(id = doc.id)
                 }.filter { it.estadoFinal == "finalizada" && it.id == it.solicitudId &&
                     it.turnoId.isNullOrBlank() && it.fechaTermino != null
-                }
-                    .sortedByDescending { it.fechaTermino }
+                }.sortedByDescending { it.fechaTermino }
+                _historial.value = list
+                com.example.cuidaleapp.utils.AppDiskCacheStore.saveHistorial(uid, list)
             }
         }
     }
@@ -417,22 +424,34 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                 val esRepresentante = rol == "representante"
                 val esCuidador = rol == "cuidador"
                 val updates = hashMapOf<String, Any>()
-                if (esRepresentante) updates["acuerdoAceptadoRepresentante"] = true
-                if (esCuidador) updates["acuerdoAceptadoCuidador"] = true
-                val ambosAceptan = (esRepresentante || sol.acuerdoAceptadoCuidador) && (esCuidador || sol.acuerdoAceptadoRepresentante)
+                if (esRepresentante) {
+                    updates["acuerdoAceptadoRepresentante"] = true
+                }
+                if (esCuidador) {
+                    updates["acuerdoAceptadoCuidador"] = true
+                    if (sol.cuidadorUid.isNullOrBlank()) {
+                        updates["cuidadorUid"] = currentUid.orEmpty()
+                    }
+                }
+                
+                val finalCuidadorUid = if (esCuidador && sol.cuidadorUid.isNullOrBlank()) currentUid.orEmpty() else (sol.cuidadorUid ?: "")
+                val nuevoCuidadorAcepto = esCuidador || sol.acuerdoAceptadoCuidador
+                val nuevoRepAcepto = esRepresentante || sol.acuerdoAceptadoRepresentante || finalCuidadorUid.isNotBlank()
+                val ambosAceptan = nuevoCuidadorAcepto && nuevoRepAcepto
+
                 if (ambosAceptan) {
                     updates["estadoAcuerdo"] = "acordado"
                     updates["propuestaPrecio"] = sol.tarifaHora
-                    // Solicitud dirigida: al acordar el precio queda activa (cerrada) y
-                    // lista para iniciar el cuidado.
-                    if (!sol.cuidadorUid.isNullOrBlank()) {
+                    if (finalCuidadorUid.isNotBlank()) {
                         updates["estado"] = "cerrada"
                         updates["aceptadoAt"] = Timestamp.now()
                     }
                 }
                 docRef.update(updates).await()
                 onReady()
-            } catch (e: Exception) { }
+            } catch (e: Exception) {
+                android.util.Log.e("SolicitudViewModel", "Error al aceptar solicitud", e)
+            }
         }
     }
 
@@ -616,6 +635,12 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val myUid = solicitud.representanteUid
                 val targetUid = postulacion.cuidadorUid
+                val perfilCuidador = db.collection("usuarios").whereEqualTo("uid", targetUid).get().await()
+                    .documents.firstOrNull()?.toObject(UserData::class.java)
+                val nombreCuidador = postulacion.cuidadorNombre.ifBlank {
+                    listOfNotNull(perfilCuidador?.nombre, perfilCuidador?.apellido_pa).joinToString(" ").trim()
+                }
+                val fotoCuidador = postulacion.cuidadorFoto.ifBlank { perfilCuidador?.fotoUrl.orEmpty() }
                 val vinculoId = if (myUid < targetUid) "${myUid}_$targetUid" else "${targetUid}_$myUid"
                 
                 val vinculo = mapOf(
@@ -632,8 +657,8 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                 db.collection("solicitudes").document(solicitud.id).update(
                     mapOf(
                         "cuidadorUid" to targetUid,
-                        "cuidadorNombre" to postulacion.cuidadorNombre,
-                        "cuidadorFoto" to postulacion.cuidadorFoto,
+                        "cuidadorNombre" to nombreCuidador,
+                        "cuidadorFoto" to fotoCuidador,
                         "estado" to "cerrada",
                         "aceptadoAt" to Timestamp.now()
                     )
@@ -651,20 +676,18 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
 
-                db.collection("usuarios").whereEqualTo("uid", targetUid).get().addOnSuccessListener { targetQuery ->
-                    if (!targetQuery.isEmpty) {
-                        val notifRef = targetQuery.documents[0].reference.collection("notificaciones").document()
-                        val notif = Notification(
-                            id = notifRef.id,
-                            tipo = "postulacion_aceptada",
-                            emisor = myUid,
-                            receptor = targetUid,
-                            timestamp = System.currentTimeMillis(),
-                            data = mapOf("solicitudId" to solicitud.id, "vinculoId" to vinculoId)
-                        )
-                        notifRef.set(notif)
-                    }
+                suspend fun notificar(uid: String, tipo: String, emisor: String, data: Map<String, String>) {
+                    val usuario = db.collection("usuarios").whereEqualTo("uid", uid).get().await().documents.firstOrNull()
+                        ?: return
+                    val ref = usuario.reference.collection("notificaciones").document()
+                    ref.set(Notification(
+                        id = ref.id, tipo = tipo, emisor = emisor, receptor = uid,
+                        timestamp = System.currentTimeMillis(), data = data
+                    )).await()
                 }
+                val payload = mapOf("solicitudId" to solicitud.id, "vinculoId" to vinculoId)
+                notificar(targetUid, "postulacion_aceptada", myUid, payload)
+                notificar(myUid, "cuidador_asignado", targetUid, payload)
 
                 onReady()
             } catch (e: Exception) { } finally {
@@ -713,11 +736,16 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun observarTurnosContrato(solicitudId: String): Flow<List<Turno>> = callbackFlow {
+        val cached = com.example.cuidaleapp.utils.AppDiskCacheStore.loadTurnos(solicitudId)
+        if (cached.isNotEmpty()) trySend(cached)
+
         val reg = db.collection("turnos")
             .whereEqualTo("solicitudId", solicitudId)
             .addSnapshotListener { snapshot, error ->
                 if (error == null && snapshot != null) {
-                    trySend(snapshot.toObjects(Turno::class.java).sortedByDescending { it.fecha })
+                    val list = snapshot.toObjects(Turno::class.java).sortedByDescending { it.fecha }
+                    com.example.cuidaleapp.utils.AppDiskCacheStore.saveTurnos(solicitudId, list)
+                    trySend(list)
                 }
             }
         awaitClose { reg.remove() }

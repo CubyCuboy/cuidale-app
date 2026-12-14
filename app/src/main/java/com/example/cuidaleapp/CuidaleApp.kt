@@ -20,6 +20,7 @@ class CuidaleApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         ConnectivityObserver.initialize(this)
         ChatCacheStore.init(this)
+        com.example.cuidaleapp.utils.AppDiskCacheStore.init(this)
         registerActivityLifecycleCallbacks(VisibilityTracker())
     }
 

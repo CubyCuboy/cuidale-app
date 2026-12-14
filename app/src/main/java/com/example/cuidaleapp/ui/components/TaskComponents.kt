@@ -231,6 +231,7 @@ fun TaskCreationScreen(
     var viaAdministracion by remember { mutableStateOf(initialTarea?.viaAdministracion ?: "") }
 
     var horarioStr by remember { mutableStateOf(initialTarea?.horarioInicio ?: "08:00") }
+    var horariosAdicionalesStr by remember { mutableStateOf(initialTarea?.horariosAdicionales?.joinToString(", ").orEmpty()) }
 
     val customColors = CuidaleThemeExtras.customColors
     val isDark = customColors.isDark
@@ -513,6 +514,17 @@ fun TaskCreationScreen(
                         }
                     }
 
+                    Spacer(Modifier.height(12.dp))
+                    InputFieldLabel(text = "Repeticiones adicionales en el día")
+                    Text("Usa horas de 24 horas separadas por coma, por ejemplo 13:00, 19:30. La hora principal ya está arriba.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = horariosAdicionalesStr,
+                        onValueChange = { horariosAdicionalesStr = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("13:00, 19:30") }
+                    )
+
                     if (frecuencia == FrecuenciaTarea.MENSUAL) {
                         TaskSectionDivider()
                         Spacer(Modifier.height(16.dp))
@@ -626,6 +638,8 @@ fun TaskCreationScreen(
                                         tipo = tipo,
                                         frecuencia = frecuencia,
                                         horarioInicio = horarioStr,
+                                        horariosAdicionales = horariosAdicionalesStr.split(",")
+                                            .map { it.trim() }.filter { it.matches(Regex("(?:[01]\\d|2[0-3]):[0-5]\\d")) }.distinct(),
                                         diasSeleccionados = diasSeleccionados,
                                         mesesSeleccionados = mesesSeleccionados,
                                         dosis = dosis,

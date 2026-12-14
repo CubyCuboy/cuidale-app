@@ -289,14 +289,6 @@ fun HorariosScreen(
                         if (sol.estado in listOf("activa", "acordada", "cerrada", "finalizada") &&
                             (currentUserId == sol.representanteUid || currentUserId == sol.cuidadorUid)) {
                             item {
-                                OutlinedButton(onClick = { onNavigateToCancelarContrato(sol) }, modifier = Modifier.fillMaxWidth()) {
-                                    val label = when (sol.estado) {
-                                        "cerrada" -> "Terminar contrato / Cierre"
-                                        "finalizada" -> "Ver cierre y pagos"
-                                        else -> "Término de contrato"
-                                    }
-                                    Text(label)
-                                }
                             }
                         }
                         // Tarjeta de resumen del contrato
@@ -1532,7 +1524,35 @@ private fun DetalleRegistroDia(registro: FirebaseFunctionsApi.DetalleDia, tieneT
                 )
                 if (tarea.descripcion.isNotBlank()) Text(tarea.descripcion, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 if (tarea.completadaMs > 0) Text("Registrada a las ${formato(tarea.completadaMs)}", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                if (tarea.notas.isNotBlank()) Text("Notas: ${tarea.notas}", color = colors.onSurface, style = MaterialTheme.typography.bodySmall)
+                
+                val obsCuidador = tarea.observacionCuidador.ifBlank { tarea.notas }
+                val obsRep = tarea.observacionRepresentante
+                if (obsCuidador.isNotBlank()) {
+                    Text("Observación del Cuidador: $obsCuidador", color = colors.onSurface, style = MaterialTheme.typography.bodySmall)
+                }
+                if (obsRep.isNotBlank()) {
+                    Text("Observación del Representante: $obsRep", color = colors.onSurface, style = MaterialTheme.typography.bodySmall)
+                }
+
+                if (tarea.sinEvidenciaFotografica) {
+                    Surface(
+                        color = Color(0xFFFFF3E0),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                    ) {
+                        Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Warning, null, tint = Color(0xFFE65100), modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "Realizada sin evidencia fotográfica",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFE65100),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
                 if (tarea.fotoUrl.isNotBlank()) {
                     coil3.compose.AsyncImage(
                         model = tarea.fotoUrl,

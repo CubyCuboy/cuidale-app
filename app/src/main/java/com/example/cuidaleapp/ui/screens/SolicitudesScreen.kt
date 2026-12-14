@@ -42,6 +42,7 @@ import com.example.cuidaleapp.viewmodel.SolicitudViewModel
 import com.example.cuidaleapp.utils.ConnectivityObserver
 import com.example.cuidaleapp.utils.HorarioUtils
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.tasks.await
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,8 +57,17 @@ fun SolicitudesScreen(
     onNavigateToHistory: () -> Unit,
     onNavigateToHorarios: (SolicitudCuidado) -> Unit,
     onViewActiveService: (SolicitudCuidado) -> Unit = {},
-    onDarResena: (SolicitudCuidado) -> Unit = {}
+    onDarResena: (SolicitudCuidado) -> Unit = {},
+    onNavigateToBilletera: () -> Unit = {}
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val deudaPrefs = remember(userData.uid) {
+        context.getSharedPreferences("cuidale_deuda_prefs", android.content.Context.MODE_PRIVATE)
+    }
+    var tieneDeudaPendiente by remember(userData.uid) {
+        mutableStateOf(deudaPrefs.getBoolean("deuda_pendiente_activa", false))
+    }
+    var showDeudaDialog by remember { mutableStateOf(false) }
     val isOnline by ConnectivityObserver.isOnline.collectAsState()
     val misSolicitudes by viewModel.misSolicitudes.collectAsState()
     val solicitudesAceptadas by viewModel.solicitudesAceptadas.collectAsState()
@@ -119,7 +129,10 @@ fun SolicitudesScreen(
                     }
 
                     if (userData.rol == "representante") {
-                        CreateRequestButton(isOnline, onCreateRequest)
+                        CreateRequestButton(isOnline) {
+                            if (tieneDeudaPendiente) showDeudaDialog = true
+                            else onCreateRequest()
+                        }
                     }
                 }
 
@@ -137,24 +150,61 @@ fun SolicitudesScreen(
                     }
                 }
 
-                if (userData.rol == "representante") {
-                    RepresentanteRequestsLayout(
-                        solicitudes = misSolicitudes,
-                        postulacionesMap = postulacionesRecibidas,
-                        isOnline = isOnline,
-                        onCreateRequest = null,
-                        onEdit = onEditRequest,
-                        onDelete = { if (isOnline) viewModel.eliminarSolicitud(it) },
-                        onAccept = { sol, post -> if (isOnline) viewModel.aceptarCuidador(sol, post) {} },
-                        onReject = { if (isOnline) viewModel.rechazarPostulacion(it) },
-                        onViewCaregiverProfile = onViewCaregiverProfile,
-                        onViewPatientDetails = onViewPatientDetails,
-                        onViewTasks = onViewTasks,
-                        onNavigateToHorarios = onNavigateToHorarios,
-                        onViewActiveService = onViewActiveService,
-                        onDarResena = onDarResena
-                    )
+    LaunchedEffect(userData.uid) {
+        deudaPrefs.registerOnSharedPreferenceChangeListener { prefs, key ->
+            if (key == "deuda_pendiente_activa") {
+                tieneDeudaPendiente = prefs?.getBoolean(key, false) ?: false
+            }
+        }
+    }
+
+    if (showDeudaDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeudaDialog = false },
+            title = { Text("Deuda pendiente por regularizar", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Tienes un saldo pendiente por saldar de un contrato anterior. Debes saldar tu deuda en la billetera antes de crear o editar solicitudes.")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showDeudaDialog = false
+                    onNavigateToBilletera()
+                }) {
+                    Text("Ir a Billetera")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeudaDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    if (userData.rol == "representante") {
+        RepresentanteRequestsLayout(
+            solicitudes = misSolicitudes,
+            postulacionesMap = postulacionesRecibidas,
+            isOnline = isOnline,
+            onCreateRequest = null,
+            onEdit = { id ->
+                if (tieneDeudaPendiente) {
+                    showDeudaDialog = true
                 } else {
+                    onEditRequest(id)
+                }
+            },
+            onDelete = { if (isOnline) viewModel.eliminarSolicitud(it) },
+            onAccept = { sol, post -> if (isOnline) viewModel.aceptarCuidador(sol, post) {} },
+            onReject = { if (isOnline) viewModel.rechazarPostulacion(it) },
+            onViewCaregiverProfile = onViewCaregiverProfile,
+            onViewPatientDetails = onViewPatientDetails,
+            onViewTasks = onViewTasks,
+            onNavigateToHorarios = onNavigateToHorarios,
+            onViewActiveService = onViewActiveService,
+            onDarResena = onDarResena
+        )
+    } else {
                     CuidadorRequestsContent(
                         solicitudesAceptadas = solicitudesAceptadas,
                         solicitudesDirigidas = solicitudesDirigidas,
@@ -234,6 +284,19 @@ private fun RepresentanteRequestsLayout(
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 100.dp)) {
                 items(solicitudes, key = { it.id }) { sol ->
+                    var perfilCuidador by remember(sol.cuidadorUid) { mutableStateOf<UserData?>(null) }
+                    LaunchedEffect(sol.cuidadorUid, sol.estado) {
+                        val uid = sol.cuidadorUid?.takeIf { sol.estado == "cerrada" && it.isNotBlank() }
+                            ?: return@LaunchedEffect
+                        if (sol.cuidadorNombre.isBlank() || sol.cuidadorFoto.isBlank()) {
+                            runCatching {
+                                val doc = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                    .collection("usuarios").whereEqualTo("uid", uid).limit(1).get().await()
+                                    .documents.firstOrNull()
+                                perfilCuidador = doc?.toObject(UserData::class.java)?.copy(uid = uid)
+                            }
+                        }
+                    }
                     if (sol.estado == "finalizada") {
                         ResenaPendienteCard(
                             solicitud = sol,
@@ -268,15 +331,27 @@ private fun RepresentanteRequestsLayout(
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     ) {
-                        if (sol.estado == "cerrada" && sol.cuidadorNombre.isNotEmpty()) {
+                        if (sol.estado == "cerrada" && !sol.cuidadorUid.isNullOrBlank()) {
                             AssignedCaregiverRow(
-                                name = sol.cuidadorNombre,
-                                photo = sol.cuidadorFoto,
+                                name = sol.cuidadorNombre.ifBlank {
+                                    listOfNotNull(perfilCuidador?.nombre, perfilCuidador?.apellido_pa)
+                                        .joinToString(" ").trim().ifBlank { "Cuidador asignado" }
+                                },
+                                photo = sol.cuidadorFoto.ifBlank { perfilCuidador?.fotoUrl.orEmpty() },
                                 onViewProfile = { sol.cuidadorUid?.let { onViewCaregiverProfile(it) } }
                             )
                         }
 
                         SolicitudHorarioResumenBadges(solicitud = sol)
+
+                        if (sol.estado == "abierta") {
+                            CompactRequestAction(
+                                text = "Planificar tareas",
+                                modifier = Modifier.fillMaxWidth(),
+                                icon = Icons.AutoMirrored.Filled.Assignment,
+                                enabled = isOnline
+                            ) { onViewTasks(sol) }
+                        }
 
                         if (sol.estado == "cerrada") {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

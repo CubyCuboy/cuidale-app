@@ -1,5 +1,6 @@
 package com.example.cuidaleapp.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -256,7 +257,7 @@ private fun PagosContrato(item: HistorialServicio) {
         }
     }
     if (item.motivoTermino.isNotBlank()) Text("Motivo del cierre · ${item.motivoTermino}")
-    Text("Detalle de pagos", style = MaterialTheme.typography.titleMedium)
+    Text("Detalle de pagos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
     if (error) {
         TextButton(onClick = { intento++ }) { Text("No se pudieron cargar los pagos. Reintentar") }
         return
@@ -264,20 +265,93 @@ private fun PagosContrato(item: HistorialServicio) {
     val p = pagos
     if (p == null) { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
     if (item.motivoTermino.isBlank() && p.motivo.isNotBlank()) Text("Motivo del cierre · ${p.motivo}")
-    Text("Pagado · ${pesos(p.pagado)}")
-    Text("Pendiente · ${pesos(p.pendiente)}")
-    Text("Vencido · ${pesos(p.vencido)}")
-    Text("En revisión · ${pesos(p.enRevision)}")
-    p.cobros.sortedBy { it.vencimiento }.forEach { c ->
-        val estado = when (c.estado) {
-            "enRevision" -> "En revisión"
-            "pagado" -> "Pagado"
-            "pendiente" -> "Pendiente"
-            "vencido" -> "Vencido"
-            else -> c.estado
+
+    val totalDeuda = p.pendiente + p.vencido
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Resumen general de pagos", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            Text("Pagado · ${pesos(p.pagado)}", style = MaterialTheme.typography.bodyMedium)
+            if (p.enRevision > 0L) {
+                Text("En revisión · ${pesos(p.enRevision)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            }
+            if (totalDeuda > 0L) {
+                Surface(
+                    color = Color(0xFFFFF3E0),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                ) {
+                    Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Warning, null, tint = Color(0xFFE65100), modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "Deuda pendiente total: ${pesos(totalDeuda)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFE65100),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            } else {
+                Text("Deuda pendiente · Sin deuda", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF4CAF50))
+            }
         }
-        val vencimiento = if (c.vencimiento.isBlank()) "" else " · Vence ${fechaLocal(c.vencimiento)}"
-        Text("${pesos(c.monto)} · $estado$vencimiento", style = MaterialTheme.typography.bodySmall)
+    }
+
+    Spacer(Modifier.height(8.dp))
+
+    val cobrosPorMes = p.cobros.groupBy { c ->
+        if (c.vencimiento.isBlank()) "Sin fecha"
+        else runCatching {
+            val d = java.time.LocalDate.parse(c.vencimiento)
+            val m = d.month.getDisplayName(java.time.format.TextStyle.FULL, Locale.forLanguageTag("es-CL")).replaceFirstChar { it.uppercase() }
+            "$m ${d.year}"
+        }.getOrDefault("Sin fecha")
+    }
+
+    if (cobrosPorMes.isNotEmpty()) {
+        Text("Desglose mensual de pagos", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        cobrosPorMes.forEach { (mesAnno, listaCobros) ->
+            val deudaMes = listaCobros.filter { it.estado == "pendiente" || it.estado == "vencido" }.sumOf { it.monto }
+            val pagadoMes = listaCobros.filter { it.estado == "pagado" }.sumOf { it.monto }
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            ) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(mesAnno, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("Pagado: ${pesos(pagadoMes)}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF4CAF50))
+                        if (deudaMes > 0L) {
+                            Text("Deuda: ${pesos(deudaMes)}", style = MaterialTheme.typography.labelSmall, color = Color(0xFFE65100), fontWeight = FontWeight.Bold)
+                        } else {
+                            Text("Al día", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                        }
+                    }
+                    listaCobros.sortedBy { it.vencimiento }.forEach { c ->
+                        val estadoText = when (c.estado) {
+                            "enRevision" -> "En revisión"
+                            "pagado" -> "Pagado"
+                            "pendiente" -> "Pendiente"
+                            "vencido" -> "Vencido"
+                            else -> c.estado
+                        }
+                        val vencText = if (c.vencimiento.isBlank()) "" else " · Vence ${fechaLocal(c.vencimiento)}"
+                        Text(
+                            "• ${pesos(c.monto)} — $estadoText$vencText",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (c.estado == "pendiente" || c.estado == "vencido") Color(0xFFE65100) else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

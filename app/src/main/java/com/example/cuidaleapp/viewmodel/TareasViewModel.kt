@@ -124,14 +124,22 @@ class TareasViewModel : ViewModel() {
     fun cargarTareasAtrasadas(solicitudId: String) {
         atrasadasListener?.remove()
         val today = getTodayDate()
+
+        val cached = com.example.cuidaleapp.utils.AppDiskCacheStore.loadTareasAtrasadas(solicitudId)
+        if (cached.isNotEmpty()) {
+            _tareasAtrasadas.value = cached
+        }
+
         atrasadasListener = db.collection("solicitudes").document(solicitudId)
             .collection("registros_tareas")
             .whereLessThan("fecha", today)
             .addSnapshotListener { snapshot, _ ->
                 if (snapshot != null) {
-                    _tareasAtrasadas.value = snapshot.toObjects(RegistroTarea::class.java)
+                    val list = snapshot.toObjects(RegistroTarea::class.java)
                         .filter { !it.completada && !it.postergada }
                         .sortedByDescending { it.fecha }
+                    _tareasAtrasadas.value = list
+                    com.example.cuidaleapp.utils.AppDiskCacheStore.saveTareasAtrasadas(solicitudId, list)
                 }
             }
     }
@@ -150,13 +158,21 @@ class TareasViewModel : ViewModel() {
 
     fun cargarTareasDelDia(solicitudId: String, fecha: String = getTodayDate()) {
         registrosListener?.remove()
+
+        val cached = com.example.cuidaleapp.utils.AppDiskCacheStore.loadTareasDelDia(solicitudId, fecha)
+        if (cached.isNotEmpty()) {
+            _tareasHoy.value = cached
+        }
+
         registrosListener = db.collection("solicitudes").document(solicitudId)
             .collection("registros_tareas")
             .whereEqualTo("fecha", fecha)
             .addSnapshotListener { snapshot, _ ->
                 if (snapshot != null) {
-                    _tareasHoy.value = snapshot.toObjects(RegistroTarea::class.java)
+                    val list = snapshot.toObjects(RegistroTarea::class.java)
                         .sortedBy { it.horarioPrevisto }
+                    _tareasHoy.value = list
+                    com.example.cuidaleapp.utils.AppDiskCacheStore.saveTareasDelDia(solicitudId, fecha, list)
                 }
             }
     }
@@ -190,6 +206,10 @@ class TareasViewModel : ViewModel() {
                 
                 if (!existing.isEmpty) return@launch
 
+                val solDoc = db.collection("solicitudes").document(solicitudId).get().await()
+                val solExigirFoto = solDoc.getBoolean("exigirFotoTareas") == true
+                val fotoExigida = solExigirFoto || tarea.exigirFoto
+
                 val regId = UUID.randomUUID().toString()
                 val registro = RegistroTarea(
                     id = regId,
@@ -204,7 +224,7 @@ class TareasViewModel : ViewModel() {
                     dosis = tarea.dosis,
                     unidades = tarea.unidades,
                     viaAdministracion = tarea.viaAdministracion,
-                    exigirFoto = tarea.exigirFoto
+                    exigirFoto = fotoExigida
                 )
                 db.collection("solicitudes").document(solicitudId)
                     .collection("registros_tareas").document(regId)
@@ -236,6 +256,7 @@ class TareasViewModel : ViewModel() {
                     "completadaPor" to if (completada) userId else "",
                     "fechaCompletado" to (if (completada) ahora else null),
                     "notas" to notas,
+                    "observacionCuidador" to notas,
                     "sinEvidenciaFotografica" to sinEvidencia
                 )
                 if (fotoUrl.isNotEmpty()) updates["fotoUrl"] = fotoUrl
@@ -248,17 +269,17 @@ class TareasViewModel : ViewModel() {
                 if (completada && otherUid.isNotEmpty()) {
                     val hora = SimpleDateFormat("HH:mm", Locale.getDefault()).format(ahora.toDate())
                     if (sinEvidencia) {
-                        val texto = "⚠️ La tarea \"$titulo\" se completó sin evidencia fotográfica ($hora)."
+                        val texto = "Aviso: La tarea \"$titulo\" se completó sin evidencia fotográfica ($hora)."
                         enviarMensajeSistemaChat(userId, otherUid, texto)
                         enviarNotificacionAUsuario(otherUid, userId, "tarea_sin_evidencia", "Tarea sin evidencia", texto, mapOf("solicitudId" to solicitudId, "registroId" to registroId))
                     } else {
                         if (fotoUrl.isNotEmpty()) {
                             enviarMensajeTareaFinalizada(userId, otherUid, titulo, hora, notas, fotoUrl, solicitudId, registroId)
                         } else {
-                            val texto = "✅ Tarea finalizada ($hora): $titulo"
+                            val texto = "Tarea finalizada ($hora): $titulo"
                             enviarMensajeSistemaChat(userId, otherUid, texto)
                         }
-                        enviarNotificacionAUsuario(otherUid, userId, "tarea_finalizada", "Tarea Finalizada", "✅ Tarea finalizada ($hora): $titulo", mapOf("solicitudId" to solicitudId, "registroId" to registroId))
+                        enviarNotificacionAUsuario(otherUid, userId, "tarea_finalizada", "Tarea Finalizada", "Tarea finalizada ($hora): $titulo", mapOf("solicitudId" to solicitudId, "registroId" to registroId))
                     }
                 }
             } catch (e: Exception) {
@@ -303,6 +324,28 @@ class TareasViewModel : ViewModel() {
         }
     }
 
+    fun guardarObservacionTarea(
+        solicitudId: String,
+        registroId: String,
+        observacion: String,
+        esRepresentante: Boolean
+    ) {
+        viewModelScope.launch {
+            try {
+                val updates = if (esRepresentante) {
+                    mapOf("observacionRepresentante" to observacion)
+                } else {
+                    mapOf("observacionCuidador" to observacion, "notas" to observacion)
+                }
+                db.collection("solicitudes").document(solicitudId)
+                    .collection("registros_tareas").document(registroId)
+                    .update(updates).await()
+            } catch (e: Exception) {
+                _error.value = "Error al guardar observación: ${e.localizedMessage}"
+            }
+        }
+    }
+
     private fun enviarMensajeTareaFinalizada(myUid: String, otherUid: String, titulo: String, hora: String, notas: String, fotoUrl: String, solicitudId: String, registroId: String) {
         val chatId = if (myUid < otherUid) "${myUid}_$otherUid" else "${otherUid}_$myUid"
         val ref = com.google.firebase.database.FirebaseDatabase.getInstance().reference
@@ -310,8 +353,8 @@ class TareasViewModel : ViewModel() {
         val msg = mapOf(
             "id" to (ref.key ?: UUID.randomUUID().toString()),
             "senderId" to myUid,
-            "text" to "✅ Tarea finalizada ($hora): $titulo" +
-                "\n\n📝 DESCRIPCIÓN DE LO REALIZADO:\n${notas.ifBlank { "Sin descripción adicional." }}",
+            "text" to "Tarea finalizada ($hora): $titulo" +
+                "\n\nDESCRIPCIÓN DE LO REALIZADO:\n${notas.ifBlank { "Sin descripción adicional." }}",
             "type" to "text",
             "timestamp" to System.currentTimeMillis(),
             "imageUrl" to fotoUrl.ifBlank { null },
@@ -333,9 +376,9 @@ class TareasViewModel : ViewModel() {
         val msg = mapOf(
             "id" to (ref.key ?: UUID.randomUUID().toString()),
             "senderId" to myUid,
-            "text" to "🔎 Pregunta sobre la tarea:\n\n" +
+            "text" to "Consulta sobre la tarea:\n\n" +
                 "*$titulo* ($horario)\n\n" +
-                "📝 Indicaciones: ${descripcion.ifBlank { "Sin indicaciones específicas" }}\n\n" +
+                "Indicaciones: ${descripcion.ifBlank { "Sin indicaciones específicas" }}\n\n" +
                 "¿Podrías confirmarme cómo proceder?",
             "type" to "text",
             "timestamp" to System.currentTimeMillis(),
@@ -362,7 +405,7 @@ class TareasViewModel : ViewModel() {
 
                 if (otherUid.isNotEmpty()) {
                     val hora = SimpleDateFormat("HH:mm", Locale.getDefault()).format(ahora.toDate())
-                    val texto = "⏳ Tarea postergada ($hora): $titulo\nMotivo: $motivo"
+                    val texto = "Tarea postergada ($hora): $titulo\nMotivo: $motivo"
                     enviarMensajeSistemaChat(userId, otherUid, texto)
                     
                     enviarNotificacionAUsuario(otherUid, userId, "tarea_postergada", "Tarea Postergada", texto, mapOf("solicitudId" to solicitudId, "registroId" to registroId))
@@ -478,34 +521,32 @@ class TareasViewModel : ViewModel() {
 
                 val batch = db.batch()
                 
+                val solExigirFoto = solDoc.getBoolean("exigirFotoTareas") == true
+
                 tareasParaHoy.forEach { tarea ->
-                    val existing = existingRegistros.find { it.tareaId == tarea.id }
-                    
-                    if (existing == null) {
-                        val regId = UUID.randomUUID().toString()
-                        val registro = RegistroTarea(
-                            id = regId,
-                            tareaId = tarea.id,
-                            solicitudId = solicitudId,
-                            fecha = today,
-                            horarioPrevisto = tarea.horarioInicio,
-                            titulo = tarea.titulo,
-                            tipo = tarea.tipo,
-                            descripcion = tarea.descripcion,
-                            frecuencia = tarea.frecuencia,
-                            exigirFoto = tarea.exigirFoto
-                        )
-                        val ref = solRef.collection("registros_tareas").document(regId)
-                        batch.set(ref, registro)
-                    } else if (!existing.completada) {
-                        val ref = solRef.collection("registros_tareas").document(existing.id)
-                        batch.update(ref, mapOf(
-                            "titulo" to tarea.titulo,
-                            "horarioPrevisto" to tarea.horarioInicio,
-                            "descripcion" to tarea.descripcion,
-                            "tipo" to tarea.tipo.name,
-                            "exigirFoto" to tarea.exigirFoto
-                        ))
+                    val fotoRequerida = solExigirFoto || tarea.exigirFoto
+                    val horarios = (listOf(tarea.horarioInicio) + tarea.horariosAdicionales)
+                        .filter { it.isNotBlank() }.distinct()
+                    horarios.forEach { horario ->
+                        val existing = existingRegistros.find {
+                            it.tareaId == tarea.id && it.horarioPrevisto == horario
+                        }
+                        if (existing == null) {
+                            val regId = UUID.randomUUID().toString()
+                            val registro = RegistroTarea(
+                                id = regId, tareaId = tarea.id, solicitudId = solicitudId,
+                                fecha = today, horarioPrevisto = horario, titulo = tarea.titulo,
+                                tipo = tarea.tipo, descripcion = tarea.descripcion,
+                                frecuencia = tarea.frecuencia, exigirFoto = fotoRequerida
+                            )
+                            batch.set(solRef.collection("registros_tareas").document(regId), registro)
+                        } else if (!existing.completada) {
+                            batch.update(solRef.collection("registros_tareas").document(existing.id), mapOf(
+                                "titulo" to tarea.titulo, "horarioPrevisto" to horario,
+                                "descripcion" to tarea.descripcion, "tipo" to tarea.tipo.name,
+                                "exigirFoto" to fotoRequerida
+                            ))
+                        }
                     }
                 }
                 

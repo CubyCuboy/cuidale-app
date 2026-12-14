@@ -451,6 +451,11 @@ function buildNotificationContent(type, data) {
       body: body || "Tu postulación de cuidado fue aceptada.",
       target: "SOLICITUDES"
     },
+    cuidador_asignado: {
+      title: title || "Cuidador asignado",
+      body: body || "El cuidador aceptó la solicitud y el contrato ya está activo.",
+      target: "SOLICITUDES"
+    },
     modificacion_horario_propuesta: {
       title: title || "Cambio de horario propuesto",
       body: body || "Abre Cambios para revisar el hilo.",

@@ -181,6 +181,10 @@
             </intent-filter>
         </service>
 
+        <receiver
+            android:name=".services.DeudaReminderReceiver"
+            android:exported="false" />
+
     </application>
 
 </manifest>

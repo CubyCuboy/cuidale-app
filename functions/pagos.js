@@ -2245,13 +2245,18 @@ async function detalleDiaTurno(uid, solicitudId, fecha) {
     horas: turno?.horasTrabajadas || 0,
     observaciones: [...new Set(observaciones)],
     tareas: [...tareas.values()].map((tarea) => ({
+      id: tarea.id || tarea.tareaId || "",
       titulo: tarea.titulo || "Tarea",
       descripcion: tarea.descripcion || "",
       horario: tarea.horarioPrevisto || "",
       notas: tarea.notas || tarea.motivoPostergacion || "",
+      observacionCuidador: tarea.observacionCuidador || tarea.notas || "",
+      observacionRepresentante: tarea.observacionRepresentante || "",
       estado: tarea.completada ? "Realizada" : tarea.postergada ? "Postergada" : "Pendiente",
       fotoUrl: tarea.fotoUrl || "",
-      completadaMs: tarea.fechaCompletado?.toMillis?.() || 0
+      completadaMs: tarea.fechaCompletado?.toMillis?.() || 0,
+      exigirFoto: Boolean(tarea.exigirFoto || sol?.exigirFotoTareas),
+      sinEvidenciaFotografica: Boolean(tarea.sinEvidenciaFotografica || (tarea.completada && (tarea.exigirFoto || sol?.exigirFotoTareas) && !tarea.fotoUrl))
     })),
     previstas: plantillas.docs.filter((doc) => !tareas.has(doc.id) && tareaProgramadaPara(doc.data(), fecha))
       .map((doc) => {

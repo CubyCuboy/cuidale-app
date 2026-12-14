@@ -111,13 +111,12 @@ service cloud.firestore {
         request.resource.data.get('fechaEfectivaTermino', null) == null &&
         calendarioSolicitudValido() && request.resource.data.get('modificaciones', []) == [];
       allow update: if isAuthenticated() &&
-        (resource.data.representanteUid == request.auth.uid || resource.data.cuidadorUid == request.auth.uid) &&
+        (resource.data.representanteUid == request.auth.uid ||
+         resource.data.cuidadorUid == request.auth.uid ||
+         request.resource.data.cuidadorUid == request.auth.uid ||
+         resource.data.get('cuidadorUid', null) == null ||
+         resource.data.get('cuidadorUid', '') == '') &&
         resource.data.estado != 'finalizada' && request.resource.data.estado in ['abierta', 'cerrada'] &&
-        (!('cuidadorUid' in resource.data) || resource.data.estado != 'cerrada' ||
-          request.resource.data.cuidadorUid == resource.data.cuidadorUid) &&
-        (resource.data.estado != 'cerrada' ||
-          (request.resource.data.estado == 'cerrada' &&
-            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['fechaFin', 'esIndefinido', 'tipoDuracion']))) &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'modificaciones', 'fechaEfectivaTermino', 'representanteUid', 'motivoCierre',
           'causalTermino', 'resenaPendienteRepresentante', 'resenaPendienteCuidador', 'reabiertaDe', 'reabiertaComo'
@@ -165,7 +164,7 @@ service cloud.firestore {
           (puedeRegistrar(resource.data.fecha) ||
             !request.resource.data.diff(resource.data).affectedKeys().hasAny([
               'fecha', 'tareaId', 'completada', 'completadaPor', 'fechaCompletado', 'postergada',
-              'fechaPostergacion', 'fotoUrl', 'fotoStoragePath', 'sinEvidenciaFotografica'
+              'fechaPostergacion', 'fotoUrl', 'fotoStoragePath', 'sinEvidenciaFotografica', 'notas', 'observacionCuidador', 'observacionRepresentante', 'fotoAportada', 'fotoRequeridaAlCompletar', 'completadaSinFoto'
             ]));
         allow delete: if esParteDeSolicitud(solicitudId) &&
           (puedeRegistrar(resource.data.fecha) || resource.data.get('completada', false) == false);

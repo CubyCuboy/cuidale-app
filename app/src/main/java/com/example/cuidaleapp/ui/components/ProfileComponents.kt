@@ -307,7 +307,7 @@ fun FullProfileDetailView(
                 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = textColor.copy(alpha = if (customColors.isDark) 0.2f else 0.08f))
                 
-                val excludedKeys = mutableSetOf("fotoUrl", "fotos", "tipo", "ultima_actualizacion", "horarios", "comunas", "horarios_preferencia", "comunas_preferencia", "dieta", "medicamentos")
+                val excludedKeys = mutableSetOf("fotoUrl", "fotos", "tipo", "ultima_actualizacion", "horarios", "comunas", "horarios_preferencia", "comunas_preferencia", "dieta")
                 if (isExternal) {
                     excludedKeys.add("calle")
                     excludedKeys.add("numero")
@@ -378,7 +378,7 @@ fun FullProfileDetailView(
                                     coil3.compose.SubcomposeAsyncImage(
                                         model = patientPhoto,
                                         contentDescription = stringResource(R.string.historial_paciente),
-                                        modifier = Modifier.fillMaxSize().blur(if (isBlurry) 25.dp else 0.dp),
+                                        modifier = Modifier.fillMaxSize(),
                                         contentScale = ContentScale.Crop,
                                         loading = { Box(Modifier.fillMaxSize().background(shimmerBrush())) }
                                     )
@@ -408,12 +408,18 @@ fun FullProfileDetailView(
                     }
 
                     val sections = listOf(
-                        R.string.profile_salud_dependencia to listOf("nivel_dependencia", "movilidad", "comunicacion", "enfermedades", "discapacidades"),
+                        R.string.profile_salud_dependencia to listOf("nivel_dependencia", "movilidad", "comunicacion", "enfermedades", "discapacidades", "medicamentos", "alergias"),
                         R.string.ficha_location to listOf("region", "comuna", "calle", "numero", "depto"),
                         R.string.ficha_extra_observations to listOf("condiciones")
                     )
                     sections.forEach { (title, keys) ->
-                        val fields = keys.mapNotNull { key -> dataToShow[key]?.let { key to it } }
+                        val fields = keys.mapNotNull { key ->
+                            if (key in setOf("medicamentos", "alergias") && isBlurry) {
+                                key to "Privado (Confidencial hasta confirmar servicio)"
+                            } else {
+                                dataToShow[key]?.let { key to it }
+                            }
+                        }
                         if (fields.isNotEmpty()) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(vertical = 16.dp),

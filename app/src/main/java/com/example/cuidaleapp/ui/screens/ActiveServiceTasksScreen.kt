@@ -9,6 +9,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -55,6 +57,7 @@ fun ActiveServiceTasksScreen(
 ) {
     val isOnline by ConnectivityObserver.isOnline.collectAsState()
     val tareasHoy by tareasViewModel.tareasHoy.collectAsState()
+    val tareasPlantilla by tareasViewModel.tareasPlantilla.collectAsState()
     val tareasAtrasadas by tareasViewModel.tareasAtrasadas.collectAsState()
     val error by tareasViewModel.error.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -63,6 +66,7 @@ fun ActiveServiceTasksScreen(
     val otherUid = if (isRepresentative) solicitud.cuidadorUid ?: "" else solicitud.representanteUid
 
     var showCreateDialog by remember { mutableStateOf<TipoTarea?>(null) }
+    var mostrarMedicamentos by remember { mutableStateOf(false) }
     var editingRegistro by remember { mutableStateOf<RegistroTarea?>(null) }
     var taskToConfirm by remember { mutableStateOf<RegistroTarea?>(null) }
     var taskToPostpone by remember { mutableStateOf<RegistroTarea?>(null) }
@@ -187,6 +191,11 @@ fun ActiveServiceTasksScreen(
                         }
                     },
                     actions = {
+                        if (!isSelectionMode && !isCreatingTask) {
+                            IconButton(onClick = { mostrarMedicamentos = true }) {
+                                Icon(Icons.Default.Medication, "Medicamentos", tint = Color.White)
+                            }
+                        }
                         if (!isSelectionMode && !isCreatingTask) {
                             IconButton(onClick = { onNavigateToHorarios(solicitud) }) {
                                 Icon(Icons.Default.DateRange, "Horario del contrato", tint = Color.White)
@@ -576,7 +585,33 @@ fun ActiveServiceTasksScreen(
             )
         }
 
+        if (mostrarMedicamentos) {
+            val medicamentos = tareasPlantilla.filter { it.tipo == TipoTarea.MEDICACION }
+            AlertDialog(
+                onDismissRequest = { mostrarMedicamentos = false },
+                title = { Text("Plan de medicamentos") },
+                text = {
+                    if (medicamentos.isEmpty()) Text("Aún no hay medicamentos planificados para este servicio.")
+                    else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        medicamentos.sortedBy { it.horarioInicio }.forEach { med ->
+                            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(12.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                    Text(med.titulo, fontWeight = FontWeight.Bold)
+                                    Text("Dosis: ${med.dosis.ifBlank { "Según indicación" }} ${med.unidades}")
+                                    Text("Horario: ${(listOf(med.horarioInicio) + med.horariosAdicionales).filter { it.isNotBlank() }.joinToString(", ")}")
+                                    Text(com.example.cuidaleapp.ui.components.getFrecuenciaText(med), style = MaterialTheme.typography.bodySmall)
+                                    if (med.descripcion.isNotBlank()) Text(med.descripcion, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { mostrarMedicamentos = false }) { Text("Cerrar") } }
+            )
+        }
+
         if (taskToConfirm != null) {
+            val fotoRequerida = (taskToConfirm?.exigirFoto == true) || solicitud.exigirFotoTareas
             AlertDialog(
                 onDismissRequest = {
                     taskToConfirm = null
@@ -590,18 +625,27 @@ fun ActiveServiceTasksScreen(
                         Text(stringResource(R.string.tareas_finalizar_tarea_mensaje, taskToConfirm?.titulo ?: ""))
                         if (!isRepresentative) {
                             Spacer(Modifier.height(12.dp))
-                            if (taskToConfirm?.exigirFoto == true && photoEvidenceUrl == null) {
+                            if (fotoRequerida && photoEvidenceUrl == null) {
                                 Surface(
                                     color = Color(0xFFFFF3E0),
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Warning, null, tint = Color(0xFFE65100), modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
+                                    Column(Modifier.padding(10.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Default.Warning, null, tint = Color(0xFFE65100), modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                "Requisito: Esta tarea exige evidencia fotográfica por contrato",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFE65100)
+                                            )
+                                        }
+                                        Spacer(Modifier.height(4.dp))
                                         Text(
-                                            stringResource(R.string.tareas_requiere_foto),
-                                            style = MaterialTheme.typography.bodySmall,
+                                            "Si finalizas sin foto, la tarea quedará registrada y notificada como 'Completada sin evidencia fotográfica'.",
+                                            style = MaterialTheme.typography.labelSmall,
                                             color = Color(0xFFE65100)
                                         )
                                     }
@@ -648,7 +692,7 @@ fun ActiveServiceTasksScreen(
                                     otherUid = otherUid,
                                     fotoUrl = photoEvidenceUrl.orEmpty(),
                                     fotoStoragePath = photoEvidencePath.orEmpty(),
-                                    exigirFoto = it.exigirFoto
+                                    exigirFoto = fotoRequerida
                                 )
                             }
                             taskToConfirm = null
@@ -843,6 +887,7 @@ fun TaskExpandableSection(
                             isSelected = selectedIds.contains(registro.id),
                             isSelectionMode = isSelectionMode,
                             isOnline = isOnline,
+                            isRepresentative = isRepresentative,
                             onToggleSelection = { onToggleSelection(registro.id) },
                             onToggleStatus = { completed ->
                                 if (isOnline) {
@@ -869,7 +914,10 @@ fun TaskExpandableSection(
                                     onNavigateToChat(chatId, otherUid, null)
                                 }
                             },
-                            onShareInChat = { onShareInChat(registro) }
+                            onShareInChat = { onShareInChat(registro) },
+                            onAddObservation = { text, isRep ->
+                                tareasViewModel.guardarObservacionTarea(solicitud.id, registro.id, text, isRep)
+                            }
                         )
                     }
                 }
@@ -884,21 +932,54 @@ fun DailyTaskCard(
     isSelected: Boolean = false,
     isSelectionMode: Boolean = false,
     isOnline: Boolean = true,
+    isRepresentative: Boolean = false,
     onToggleSelection: () -> Unit,
     onToggleStatus: (Boolean) -> Unit,
     onPostpone: (() -> Unit)? = null,
     onEdit: (() -> Unit)? = null,
     onAsk: (() -> Unit)? = null,
-    onShareInChat: (() -> Unit)? = null
+    onShareInChat: (() -> Unit)? = null,
+    onAddObservation: ((String, Boolean) -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var showObservationDialog by remember { mutableStateOf(false) }
+    var observationInput by remember { mutableStateOf("") }
+
     val statusColor = when {
         registro.completada -> Color(0xFF4CAF50)
         registro.postergada -> Color.Red
         else -> MaterialTheme.colorScheme.primary
     }
-    val isDark = CuidaleThemeExtras.customColors.isDark
-    
+
+    if (showObservationDialog) {
+        val tituloRol = if (isRepresentative) "Observación del Representante" else "Observación del Cuidador"
+        AlertDialog(
+            onDismissRequest = { showObservationDialog = false },
+            title = { Text(tituloRol) },
+            text = {
+                OutlinedTextField(
+                    value = observationInput,
+                    onValueChange = { observationInput = it },
+                    label = { Text("Escribe tu observación...") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onAddObservation?.invoke(observationInput, isRepresentative)
+                    showObservationDialog = false
+                }) {
+                    Text(stringResource(R.string.social_action_guardar))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showObservationDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = CuidaleThemeExtras.requestSurface,
@@ -1032,19 +1113,58 @@ fun DailyTaskCard(
                         )
                     }
 
-                    if (registro.notas.isNotBlank() && !registro.postergada) {
+                    val obsCuidador = registro.observacionCuidador.ifBlank { registro.notas }
+                    val obsRepresentante = registro.observacionRepresentante
+
+                    if (obsCuidador.isNotBlank() && !registro.postergada) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = if (registro.completada) stringResource(R.string.tareas_descripcion_realizado) else stringResource(R.string.tareas_notas_ejecucion),
+                            text = "Observación del Cuidador:",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Black,
                             color = statusColor
                         )
                         Text(
-                            text = registro.notas,
+                            text = obsCuidador,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                    }
+
+                    if (obsRepresentante.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Observación del Representante:",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Black,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = obsRepresentante,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    val esSinEvidencia = registro.sinEvidenciaFotografica || (registro.completada && registro.exigirFoto && registro.fotoUrl.isBlank())
+                    if (esSinEvidencia) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            color = Color(0xFFFFF3E0),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Warning, null, tint = Color(0xFFE65100), modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "Completada sin evidencia fotográfica",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFE65100),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
 
                     if (registro.completada) {
@@ -1087,6 +1207,17 @@ fun DailyTaskCard(
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (onAddObservation != null && isOnline) {
+                            val actualObs = if (isRepresentative) registro.observacionRepresentante else (registro.observacionCuidador.ifBlank { registro.notas })
+                            TextButton(onClick = {
+                                observationInput = actualObs
+                                showObservationDialog = true
+                            }) {
+                                Icon(Icons.Default.Comment, null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (actualObs.isBlank()) "Observación" else "Editar observación")
+                            }
+                        }
                         if (onEdit != null) {
                             TextButton(onClick = onEdit) {
                                 Icon(Icons.Default.Edit, null, modifier = Modifier.size(18.dp))

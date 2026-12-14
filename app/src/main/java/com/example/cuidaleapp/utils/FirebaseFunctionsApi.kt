@@ -74,13 +74,18 @@ object FirebaseFunctionsApi {
     }
 
     data class TareaDelDia(
+        val id: String = "",
         val titulo: String,
         val descripcion: String,
         val horario: String,
         val notas: String,
+        val observacionCuidador: String = "",
+        val observacionRepresentante: String = "",
         val estado: String,
         val fotoUrl: String,
-        val completadaMs: Long
+        val completadaMs: Long,
+        val exigirFoto: Boolean = false,
+        val sinEvidenciaFotografica: Boolean = false
     )
 
     data class DetalleDia(
@@ -247,16 +252,21 @@ object FirebaseFunctionsApi {
             fun tareas(clave: String) = (data[clave] as? List<*>).orEmpty().mapNotNull { item ->
                 val tarea = item as? Map<*, *> ?: return@mapNotNull null
                 TareaDelDia(
+                    id = tarea["id"] as? String ?: "",
                     titulo = tarea["titulo"] as? String ?: "",
                     descripcion = tarea["descripcion"] as? String ?: "",
                     horario = tarea["horario"] as? String ?: "",
                     notas = tarea["notas"] as? String ?: "",
+                    observacionCuidador = tarea["observacionCuidador"] as? String ?: (tarea["notas"] as? String ?: ""),
+                    observacionRepresentante = tarea["observacionRepresentante"] as? String ?: "",
                     estado = tarea["estado"] as? String ?: "Programada",
                     fotoUrl = tarea["fotoUrl"] as? String ?: "",
-                    completadaMs = (tarea["completadaMs"] as? Number)?.toLong() ?: 0L
+                    completadaMs = (tarea["completadaMs"] as? Number)?.toLong() ?: 0L,
+                    exigirFoto = tarea["exigirFoto"] == true,
+                    sinEvidenciaFotografica = tarea["sinEvidenciaFotografica"] == true
                 )
             }.sortedBy { it.horario }
-            DetalleDia(
+            val res = DetalleDia(
                 realizado = data["realizado"] == true,
                 enCurso = data["enCurso"] == true,
                 inicioMs = (data["inicioMs"] as? Number)?.toLong() ?: 0L,
@@ -269,8 +279,12 @@ object FirebaseFunctionsApi {
                 tareas = tareas("tareas"),
                 previstas = tareas("previstas")
             )
+            com.example.cuidaleapp.utils.AppDiskCacheStore.saveDetalleDia(solicitudId, fecha, res)
+            res
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
+            val cached = com.example.cuidaleapp.utils.AppDiskCacheStore.loadDetalleDia(solicitudId, fecha)
+            if (cached != null) return cached
             try {
                 val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
                 val turnoDoc = db.collection("solicitudes").document(solicitudId)
@@ -294,14 +308,25 @@ object FirebaseFunctionsApi {
                         postergada -> "Postergada"
                         else -> "Programada"
                     }
+                    val fotoUrl = doc.getString("fotoUrl") ?: ""
+                    val exigirFoto = doc.getBoolean("exigirFoto") == true
+                    val sinEvidencia = doc.getBoolean("sinEvidenciaFotografica") == true || (completada && exigirFoto && fotoUrl.isBlank())
+                    val notasStr = doc.getString("notas") ?: doc.getString("motivoPostergacion") ?: ""
+                    val obsCuidador = doc.getString("observacionCuidador") ?: notasStr
+                    val obsRep = doc.getString("observacionRepresentante") ?: ""
                     TareaDelDia(
+                        id = doc.id,
                         titulo = titulo,
                         descripcion = doc.getString("descripcion") ?: "",
                         horario = doc.getString("horarioPrevisto") ?: doc.getString("horario") ?: "",
-                        notas = doc.getString("notas") ?: doc.getString("motivoPostergacion") ?: "",
+                        notas = notasStr,
+                        observacionCuidador = obsCuidador,
+                        observacionRepresentante = obsRep,
                         estado = estStr,
-                        fotoUrl = doc.getString("fotoUrl") ?: "",
-                        completadaMs = doc.getTimestamp("fechaCompletado")?.toDate()?.time ?: 0L
+                        fotoUrl = fotoUrl,
+                        completadaMs = doc.getTimestamp("fechaCompletado")?.toDate()?.time ?: 0L,
+                        exigirFoto = exigirFoto,
+                        sinEvidenciaFotografica = sinEvidencia
                     )
                 }.sortedBy { it.horario }
 
