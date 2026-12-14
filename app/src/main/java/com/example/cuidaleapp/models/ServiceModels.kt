@@ -109,6 +109,53 @@ data class FeriadoConfig(
     val recargoAcordado: Boolean = false
 )
 
+/** Configuración del período de prueba que el representante define al crear la solicitud. */
+@IgnoreExtraProperties
+data class PeriodoPruebaConfig(
+    val activo: Boolean = false,
+    val tipo: String = "turnos", // la prueba se mide en turnos realizados
+    val cantidad: Int = 0,
+    val etiqueta: String = "" // cómo la eligió el representante, p. ej. "2 semanas"
+)
+
+@IgnoreExtraProperties
+data class PruebaCancelacion(
+    val causal: String = "",
+    val momento: String = "",
+    val fecha: String = "",
+    val motivo: String = "",
+    val autorUid: String = ""
+)
+
+@IgnoreExtraProperties
+data class PruebaExtension(
+    val id: String = "",
+    val estado: String = "",
+    val turnos: Int = 0,
+    val finEstimado: String? = null,
+    val etiqueta: String = "",
+    val patron: PatronSemanal? = null,
+    val diasExtra: List<String> = emptyList(),
+    val motivo: String = "",
+    val autorUid: String = ""
+)
+
+/** Estado del período de prueba en curso (lo escribe solo el backend). */
+@IgnoreExtraProperties
+data class PruebaContrato(
+    val estado: String = "", // en_curso, superada, cancelada, vencida
+    val cantidad: Int = 0, // turnos que debe durar la prueba
+    val etiqueta: String = "",
+    val realizados: Int = 0, // solo turnos efectivamente realizados
+    val inicio: String = "",
+    val finEstimado: String? = null, // fecha estimada del último turno de prueba
+    val ultimoTurnoPrueba: String? = null,
+    val extensiones: Int = 0,
+    val avisos: List<String> = emptyList(),
+    val cancelacion: PruebaCancelacion? = null,
+    val extension: PruebaExtension? = null
+)
+
 @Immutable
 @IgnoreExtraProperties
 data class SolicitudCuidado(
@@ -156,6 +203,8 @@ data class SolicitudCuidado(
     val causalTermino: String = "",
     val resenaPendienteRepresentante: Boolean = false,
     val resenaPendienteCuidador: Boolean = false,
+    val periodoPrueba: PeriodoPruebaConfig? = null,
+    val prueba: PruebaContrato? = null,
     val reabiertaDe: String? = null,
     val reabiertaComo: String? = null
 ) {

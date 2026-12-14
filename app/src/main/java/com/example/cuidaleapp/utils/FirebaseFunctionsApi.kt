@@ -140,6 +140,11 @@ object FirebaseFunctionsApi {
             .await().data as? Map<*, *>
 
     /** Término inmediato (unilateral o por bloqueo). Conserva cobros e historial; el backend valida turnos en curso. */
+    /** Acciones del período de prueba (aceptar, rechazar, cancelar, confirmar y extender). Las valida el backend. */
+    suspend fun accionPrueba(solicitudId: String, accion: String, extra: Map<String, Any?> = emptyMap()) {
+        accionContrato(solicitudId, accion, extra)
+    }
+
     suspend fun terminarContratoInmediato(solicitudId: String, motivo: String, causal: String = "unilateral") {
         val cierre = accionContrato(solicitudId, "terminar_inmediato", mapOf("motivo" to motivo, "causal" to causal))
         check(cierre?.get("estado") == "finalizada") { "El servidor aún no confirmó el cierre del contrato." }

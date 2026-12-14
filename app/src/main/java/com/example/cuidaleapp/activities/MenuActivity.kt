@@ -220,7 +220,8 @@ class MenuActivity : ComponentActivity() {
                 initialTab: Int = 0,
                 modificacionId: String? = null,
                 volverA: MenuNavigation = Requests,
-                abrirTermino: Boolean = false
+                abrirTermino: Boolean = false,
+                abrirPrueba: Boolean = false
             ) {
                 if (volverA == Requests) currentScreen = Requests
                 if (solicitudId.isNullOrBlank() || '/' in solicitudId) return
@@ -232,7 +233,9 @@ class MenuActivity : ComponentActivity() {
                             .toObject(SolicitudCuidado::class.java)
                         if (currentScreen != volverA) return@launch
                         if (solicitud != null && (solicitud.representanteUid == uid || solicitud.cuidadorUid == uid)) {
-                            if (abrirTermino) {
+                            if (abrirPrueba) {
+                                currentScreen = ReviewRequest(solicitud, returnTo = volverA)
+                            } else if (abrirTermino) {
                                 currentScreen = Horarios(solicitud, returnTo = volverA, abrirTermino = true)
                             } else if (initialTab == 1) {
                                 currentScreen = Horarios(solicitud, returnTo = volverA, initialTab = 1, modificacionId = modificacionId)
@@ -305,7 +308,8 @@ class MenuActivity : ComponentActivity() {
                     "SOLICITUDES" -> currentScreen = Requests
                     "TURNO_CONTRATO" -> abrirTurnoDesdeAviso(
                         intent.getStringExtra("solicitudId"),
-                        abrirTermino = intent.getStringExtra("abrirTermino") == "true"
+                        abrirTermino = intent.getStringExtra("abrirTermino") == "true",
+                        abrirPrueba = intent.getStringExtra("abrirPrueba") == "true"
                     )
                     "CAMBIOS_HORARIO" -> abrirTurnoDesdeAviso(intent.getStringExtra("solicitudId"), 1, intent.getStringExtra("modificacionId"))
                     "BILLETERA" -> {
@@ -824,7 +828,8 @@ class MenuActivity : ComponentActivity() {
                                                                         "horario_contrato", "turno_iniciado" ->
                                                                             abrirTurnoDesdeAviso(
                                                                                 notification.data["solicitudId"],
-                                                                                abrirTermino = notification.data["abrirTermino"] == "true"
+                                                                                abrirTermino = notification.data["abrirTermino"] == "true",
+                                                                                abrirPrueba = notification.data["abrirPrueba"] == "true"
                                                                             )
                                                                         "turno_finalizado" -> {
                                                                             val cobroId = notification.data["cobroId"]
@@ -1168,7 +1173,8 @@ class MenuActivity : ComponentActivity() {
                                     "SOLICITUDES" -> currentScreen = Requests
                                     "TURNO_CONTRATO" -> abrirTurnoDesdeAviso(
                                         notification.payload["solicitudId"],
-                                        abrirTermino = notification.payload["abrirTermino"] == "true"
+                                        abrirTermino = notification.payload["abrirTermino"] == "true",
+                                        abrirPrueba = notification.payload["abrirPrueba"] == "true"
                                     )
                                     "CAMBIOS_HORARIO" -> abrirTurnoDesdeAviso(notification.payload["solicitudId"], 1, notification.payload["modificacionId"])
                                     "BILLETERA" -> {
