@@ -24,11 +24,20 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.delay
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,6 +53,7 @@ import com.example.cuidaleapp.utils.FirebaseFunctionsApi
 import com.example.cuidaleapp.utils.HorarioUtils
 import java.util.Locale
 import kotlinx.coroutines.launch
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,16 +72,19 @@ fun ActiveServiceTasksScreen(
     val error by tareasViewModel.error.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val isRepresentative = currentUserId == solicitud.representanteUid
+    val puedeRegistrar = !isRepresentative && currentUserId.isNotBlank() && currentUserId == solicitud.cuidadorUid
     val otherUid = if (isRepresentative) solicitud.cuidadorUid ?: "" else solicitud.representanteUid
 
-    var elegirTipoDeRegistro by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf<TipoTarea?>(null) }
-    var mostrarPlan by remember { mutableStateOf(false) }
+    var cuidadosEspecialesEnPlan by remember { mutableStateOf(false) }
+    var cambioProgramacion by remember { mutableStateOf<Tarea?>(null) }
+    var actualizandoProgramacion by remember { mutableStateOf(false) }
     var plantillaEditada by remember { mutableStateOf<Tarea?>(null) }
-    var mostrarMedicamentos by remember { mutableStateOf(false) }
-    var guardandoMedicamento by remember { mutableStateOf(false) }
-    var editingRegistro by remember { mutableStateOf<RegistroTarea?>(null) }
+    var mostrarPlan by remember { mutableStateOf(false) }
+    var guardandoPlan by remember { mutableStateOf(false) }
     var taskToConfirm by remember { mutableStateOf<RegistroTarea?>(null) }
+    var notasToma by remember { mutableStateOf("") }
+    LaunchedEffect(taskToConfirm?.id) { notasToma = "" }
     var taskToPostpone by remember { mutableStateOf<RegistroTarea?>(null) }
     var postponeReason by remember { mutableStateOf("") }
     var showCobroDialog by remember { mutableStateOf(false) }
@@ -80,16 +93,20 @@ fun ActiveServiceTasksScreen(
     var estadoTurno by remember(solicitud.id) { mutableStateOf("") }
     var fechaTurno by remember(solicitud.id) { mutableStateOf("") }
     val turnoIniciado = estadoTurno == "en_curso"
-    val diaLibre = horarioContrato.esDiaLibre(solicitud, HorarioUtils.hoyChile()) && !turnoIniciado
+    val diaLibre = horarioContrato.esDiaLibre(solicitud, HorarioUtils.hoyChile()) && !turnoIniciado && estadoTurno != "cerrado"
+    val estadoSeguimiento = when {
+        solicitud.cuidadorUid.isNullOrBlank() -> "Sin cuidador asignado"
+        solicitud.estado != "cerrada" -> "Servicio por confirmar"
+        estadoTurno == "en_curso" -> "En curso"
+        estadoTurno == "cerrado" -> "Turno finalizado"
+        diaLibre || estadoTurno == "sin_turno" -> "Sin turno programado"
+        else -> "Turno sin iniciar"
+    }
     var registrandoTurno by remember(solicitud.id) { mutableStateOf(false) }
     var comentarioCierre by remember(solicitud.id) { mutableStateOf("") }
     
-    var isSelectionMode by remember { mutableStateOf(false) }
-    val selectedIds = remember { mutableStateListOf<String>() }
-    var showMassPostponeDialog by remember { mutableStateOf(false) }
-    var showMassConfirmDialog by remember { mutableStateOf(false) }
 
-    val isCreatingTask = showCreateDialog != null || editingRegistro != null || plantillaEditada != null
+    val isCreatingTask = showCreateDialog != null || plantillaEditada != null
 
     val scope = rememberCoroutineScope()
 
@@ -104,6 +121,25 @@ fun ActiveServiceTasksScreen(
                 if (e is kotlinx.coroutines.CancellationException) throw e
             }
         }
+    }
+    DisposableEffect(solicitud.id, solicitud.cuidadorUid, solicitud.estado, isRepresentative) {
+        val listener = if (isRepresentative && solicitud.estado == "cerrada" && !solicitud.cuidadorUid.isNullOrBlank()) {
+            com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                .collection("turnos_en_curso").document(solicitud.id)
+                .addSnapshotListener { jornada, error ->
+                    if (error == null && jornada != null) {
+                        val fecha = jornada.getString("fecha").orEmpty()
+                        val esDelCuidador = jornada.exists() && jornada.getString("cuidadorUid") == solicitud.cuidadorUid
+                        estadoTurno = when {
+                            esDelCuidador && jornada.get("cerradoMs") == null -> "en_curso"
+                            esDelCuidador && fecha == HorarioUtils.hoyChile().toString() -> "cerrado"
+                            else -> ""
+                        }
+                        fechaTurno = if (estadoTurno.isNotBlank()) fecha else ""
+                    }
+                }
+        } else null
+        onDispose { listener?.remove() }
     }
     val estadoCompletada = stringResource(R.string.tareas_estado_completada)
     val estadoPospuesta = stringResource(R.string.tareas_estado_pospuesta)
@@ -133,17 +169,21 @@ fun ActiveServiceTasksScreen(
             }
         }
     }
-    LaunchedEffect(solicitud.id, diaLibre) {
-        if (diaLibre) return@LaunchedEffect
+    LaunchedEffect(solicitud.id) {
         tareasViewModel.cargarTareasServicio(solicitud.id)
-        tareasViewModel.generarInstanciasParaHoy(solicitud.id, solicitud.pacienteFichaId)
-        tareasViewModel.cargarTareasDelDia(solicitud.id)
-        tareasViewModel.iniciarMonitoreoTareas(context)
+        tareasViewModel.iniciarMonitoreoTareas(context.applicationContext, solicitud.id)
         tareasViewModel.limpiarEvidenciasViejas(solicitud.id)
         tareasViewModel.cargarTareasAtrasadas(solicitud.id)
     }
+    LaunchedEffect(solicitud.id, diaLibre) {
+        if (!diaLibre) tareasViewModel.generarInstanciasParaHoy(solicitud.id, solicitud.pacienteFichaId)
+    }
     LaunchedEffect(solicitud.id, turnoIniciado, fechaTurno) {
-        if (turnoIniciado && fechaTurno.isNotBlank()) tareasViewModel.cargarTareasDelDia(solicitud.id, fechaTurno)
+        if (turnoIniciado && fechaTurno.isNotBlank()) {
+            tareasViewModel.cargarTareasDelDia(solicitud.id, fechaTurno)
+        } else {
+            tareasViewModel.cargarTareasDelDia(solicitud.id)
+        }
     }
 
     LaunchedEffect(error) {
@@ -153,13 +193,12 @@ fun ActiveServiceTasksScreen(
         }
     }
 
-    androidx.activity.compose.BackHandler(enabled = mostrarMedicamentos || isCreatingTask) {
-        if (guardandoMedicamento) return@BackHandler
+    androidx.activity.compose.BackHandler(enabled = mostrarPlan || isCreatingTask) {
+        if (guardandoPlan) return@BackHandler
         if (isCreatingTask) {
             showCreateDialog = null
-            editingRegistro = null
             plantillaEditada = null
-        } else mostrarMedicamentos = false
+        } else mostrarPlan = false
     }
 
     Scaffold(
@@ -172,86 +211,77 @@ fun ActiveServiceTasksScreen(
                         Column {
                             Text(
                                 when {
-                                    showCreateDialog == TipoTarea.MEDICACION -> "Nuevo medicamento"
+                                    showCreateDialog != null -> "Añadir al plan"
                                     plantillaEditada?.tipo == TipoTarea.MEDICACION -> "Editar medicamento"
-                                    mostrarMedicamentos -> "Medicamentos"
-                                    isCreatingTask -> (if (editingRegistro != null) stringResource(R.string.task_edit_title) else stringResource(R.string.task_new_title))
-                                    isSelectionMode -> stringResource(R.string.tareas_seleccionadas_count, selectedIds.size)
-                                    else -> "Seguimiento diario"
+                                    plantillaEditada?.tipo in tiposCuidadosEspeciales -> "Editar cuidado especial"
+                                    isCreatingTask -> (if (plantillaEditada != null) stringResource(R.string.task_edit_title) else stringResource(R.string.task_new_title))
+                                    mostrarPlan -> "Plan de cuidados"
+                                    else -> "Hoy"
                                 },
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            if (isCreatingTask && showCreateDialog != TipoTarea.MEDICACION && plantillaEditada?.tipo != TipoTarea.MEDICACION) {
-                                Text(
-                                    if (editingRegistro != null) "Edita los detalles de la tarea" else "Nueva tarea para ${solicitud.nombrePaciente}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            } else if (!isSelectionMode) {
+                            if (solicitud.nombrePaciente.isNotBlank()) {
                                 Text(solicitud.nombrePaciente, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                             }
                         }
                     },
                     navigationIcon = {
-                        IconButton(enabled = !guardandoMedicamento, onClick = {
-                            if (isSelectionMode) {
-                                isSelectionMode = false
-                                selectedIds.clear()
-                            } else if (isCreatingTask) {
+                        IconButton(enabled = !guardandoPlan, onClick = {
+                            if (isCreatingTask) {
                                 showCreateDialog = null
-                                editingRegistro = null
                                 plantillaEditada = null
-                            } else if (mostrarMedicamentos) {
-                                mostrarMedicamentos = false
+                            } else if (mostrarPlan) {
+                                mostrarPlan = false
                             } else {
                                 onNavigateBack()
                             }
                         }) {
-                            Icon(if (isSelectionMode) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack, null, tint = MaterialTheme.colorScheme.onSurface)
-                        }
-                    },
-                    actions = {
-                        if (isRepresentative && !isSelectionMode && tareasHoy.isNotEmpty() && isOnline && !isCreatingTask && !mostrarMedicamentos) {
-                            IconButton(onClick = { isSelectionMode = true }) {
-                                Icon(Icons.Default.Checklist, stringResource(R.string.tareas_cd_seleccionar), tint = MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                        if (isSelectionMode && selectedIds.isNotEmpty() && isOnline) {
-                            IconButton(onClick = { showMassConfirmDialog = true }) {
-                                Icon(Icons.Default.CheckCircle, stringResource(R.string.tareas_cd_finalizar), tint = MaterialTheme.colorScheme.onSurface)
-                            }
-                            IconButton(onClick = { showMassPostponeDialog = true }) {
-                                Icon(Icons.Default.Schedule, stringResource(R.string.tareas_cd_postergar), tint = MaterialTheme.colorScheme.onSurface)
-                            }
-                            IconButton(onClick = {
-                                val selectedRegistros = tareasHoy.filter { selectedIds.contains(it.id) }
-                                val tareaIds = selectedRegistros.map { it.tareaId }.distinct()
-                                
-                                tareasViewModel.eliminarTareasSeleccionadas(solicitud.id, tareaIds)
-
-                                isSelectionMode = false
-                                selectedIds.clear()
-                            }) {
-                                Icon(Icons.Default.Delete, stringResource(R.string.tareas_cd_eliminar), tint = MaterialTheme.colorScheme.onSurface)
-                            }
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = MaterialTheme.colorScheme.onSurface)
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
                 )
-                if (!isSelectionMode && !isCreatingTask && !mostrarMedicamentos) {
+                if (showCreateDialog != null) {
+                    val esCuidadoEspecial = showCreateDialog in tiposCuidadosEspeciales
+                    PrimaryTabRow(selectedTabIndex = if (esCuidadoEspecial) 1 else 0) {
+                        Tab(
+                            selected = !esCuidadoEspecial,
+                            onClick = { showCreateDialog = TipoTarea.OTRO },
+                            enabled = !guardandoPlan,
+                            text = { Text("Tarea") }
+                        )
+                        Tab(
+                            selected = esCuidadoEspecial,
+                            onClick = { showCreateDialog = TipoTarea.MEDICACION },
+                            enabled = !guardandoPlan,
+                            text = { Text("Cuidados especiales") }
+                        )
+                    }
+                    if (esCuidadoEspecial) {
+                        val opciones = tiposCuidadosEspeciales.map { getTipoTareaLabel(it) }
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            CuidaleExposedDropdown(
+                                label = "Tipo de cuidado",
+                                options = opciones,
+                                selectedOption = opciones[tiposCuidadosEspeciales.indexOf(showCreateDialog)],
+                                enabled = !guardandoPlan,
+                                onOptionSelected = { etiqueta ->
+                                    val indice = opciones.indexOf(etiqueta)
+                                    if (indice >= 0) showCreateDialog = tiposCuidadosEspeciales[indice]
+                                }
+                            )
+                        }
+                    }
+                }
+                if (!isCreatingTask && !mostrarPlan) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isRepresentative) {
-                            AccesoSeguimiento("Plan", Icons.AutoMirrored.Filled.FormatListBulleted,
-                                Modifier.weight(1f), MaterialTheme.colorScheme.primaryContainer,
-                                MaterialTheme.colorScheme.onPrimaryContainer) { mostrarPlan = true }
-                        }
-                        AccesoSeguimiento("Medicamentos", Icons.Default.Medication,
-                            Modifier.weight(1.4f), MaterialTheme.colorScheme.tertiaryContainer,
-                            MaterialTheme.colorScheme.onTertiaryContainer) { mostrarMedicamentos = true }
+                        AccesoSeguimiento("Plan de cuidados", Icons.AutoMirrored.Filled.FormatListBulleted,
+                            Modifier.weight(1.7f), MaterialTheme.colorScheme.primaryContainer,
+                            MaterialTheme.colorScheme.onPrimaryContainer) { mostrarPlan = true }
                         AccesoSeguimiento("Horarios", Icons.Default.DateRange,
                             Modifier.weight(1f), MaterialTheme.colorScheme.secondaryContainer,
                             MaterialTheme.colorScheme.onSecondaryContainer) { onNavigateToHorarios(solicitud) }
@@ -261,7 +291,7 @@ fun ActiveServiceTasksScreen(
         },
         floatingActionButton = {
             Column(horizontalAlignment = Alignment.End) {
-                if (!diaLibre && !isRepresentative && !isSelectionMode && isOnline && !isCreatingTask && !mostrarMedicamentos && (turnoIniciado || estadoTurno == "programado")) {
+                if (!diaLibre && !isRepresentative && isOnline && !isCreatingTask && !mostrarPlan && (turnoIniciado || estadoTurno == "programado")) {
                     val todasTareasListas = tareasHoy.isNotEmpty() && tareasHoy.all { it.completada }
                     ExtendedFloatingActionButton(
                         onClick = {
@@ -301,9 +331,12 @@ fun ActiveServiceTasksScreen(
                         }) }
                     )
                 }
-                if (isRepresentative && !isSelectionMode && isOnline && !isCreatingTask && !mostrarMedicamentos) {
+                if (isRepresentative && isOnline && !isCreatingTask && !mostrarPlan) {
                     FloatingActionButton(
-                        onClick = { elegirTipoDeRegistro = true },
+                        onClick = {
+                            mostrarPlan = true
+                            showCreateDialog = TipoTarea.OTRO
+                        },
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = Color.White
                     ) {
@@ -324,167 +357,137 @@ fun ActiveServiceTasksScreen(
 
 
 
-            if (mostrarMedicamentos && !isCreatingTask) {
+            if (mostrarPlan && !isCreatingTask) {
                 val hoy = HorarioUtils.hoyChile().toString()
-                val medicamentos = tareasPlantilla.mapNotNull { tarea ->
+                val plantillas = tareasPlantilla.mapNotNull { tarea ->
                     if (!isRepresentative && tarea.vigenteDesde > hoy) tarea.versionAnterior else tarea
-                }.filter { it.activa && it.tipo == TipoTarea.MEDICACION }.sortedBy { it.horarioInicio }
-                val crearMedicamento = { showCreateDialog = TipoTarea.MEDICACION }
-                if (medicamentos.isEmpty()) {
-                    if (!isOnline) {
-                        OfflinePlaceholder(subtitle = stringResource(R.string.tareas_offline_subtitle))
-                    } else {
-                        CuidalePlaceholder(
-                            title = "Sin medicamentos planificados",
-                            subtitle = if (isRepresentative) {
-                                "Añade un medicamento para programar sus tomas."
-                            } else {
-                                "Aquí aparecerán los medicamentos programados para el cuidado."
-                            },
-                            icon = Icons.Default.Medication,
-                            actionText = if (isRepresentative) "Añadir medicamento" else null,
-                            onActionClick = if (isRepresentative) crearMedicamento else null
-                        )
+                }.filter { (isRepresentative || it.activa) && (it.tipo in tiposCuidadosEspeciales) == cuidadosEspecialesEnPlan }
+                    .sortedWith(compareByDescending<Tarea> { it.activa }.thenBy { it.horarioInicio }.thenBy { it.titulo })
+                val etiquetaAnadir = "Añadir al plan"
+                val crear = {
+                    showCreateDialog = if (cuidadosEspecialesEnPlan) TipoTarea.MEDICACION else TipoTarea.OTRO
+                }
+                Column(Modifier.fillMaxSize()) {
+                    PrimaryTabRow(selectedTabIndex = if (cuidadosEspecialesEnPlan) 1 else 0) {
+                        Tab(!cuidadosEspecialesEnPlan, { cuidadosEspecialesEnPlan = false }, text = { Text("Tareas") })
+                        Tab(cuidadosEspecialesEnPlan, { cuidadosEspecialesEnPlan = true }, text = { Text("Cuidados especiales") })
                     }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        if (isRepresentative) item {
-                            Button(
-                                enabled = isOnline,
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = crearMedicamento
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Añadir medicamento")
-                            }
+                    if (plantillas.isEmpty()) {
+                        if (!isOnline) {
+                            OfflinePlaceholder(subtitle = stringResource(R.string.tareas_offline_subtitle))
+                        } else {
+                            CuidalePlaceholder(
+                                title = if (cuidadosEspecialesEnPlan) "Sin cuidados especiales planificados" else "Sin tareas planificadas",
+                                subtitle = if (cuidadosEspecialesEnPlan) {
+                                    "Aquí aparecen los medicamentos, inyecciones, cambios de suero y cambios de postura."
+                                } else "Aquí aparece lo que está programado para el cuidado.",
+                                icon = if (cuidadosEspecialesEnPlan) Icons.Default.Medication else Icons.Default.Checklist,
+                                actionText = etiquetaAnadir.takeIf { isRepresentative },
+                                onActionClick = crear.takeIf { isRepresentative }
+                            )
                         }
-                        items(medicamentos, key = { it.id }) { med ->
-                            val dosis = listOf(med.dosis, med.unidades)
-                                .filter { it.isNotBlank() }.joinToString(" ")
-                            val horas = (listOf(med.horarioInicio) + med.horariosAdicionales)
-                                .filter { it.isNotBlank() }.distinct().sorted().joinToString(" · ")
-                            Surface(
-                                color = CuidaleThemeExtras.requestSurface,
-                                shape = RoundedCornerShape(20.dp),
-                                border = BorderStroke(1.dp, CuidaleThemeExtras.requestBorder)
-                            ) {
-                                ListItem(
-                                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                                    headlineContent = { Text(med.titulo, fontWeight = FontWeight.SemiBold) },
-                                    leadingContent = {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.tertiaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                                        ) {
-                                            Icon(Icons.Default.Medication, null, Modifier.padding(12.dp))
-                                        }
-                                    },
-                                    supportingContent = {
-                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            if (dosis.isNotBlank()) Text(dosis)
-                                            if (horas.isNotBlank()) {
-                                                Text(horas, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-                                            }
-                                            Text(getFrecuenciaText(med))
-                                            if (med.descripcion.isNotBlank()) Text(med.descripcion)
-                                        }
-                                    },
-                                    trailingContent = if (isRepresentative) {
-                                        {
-                                            IconButton(enabled = isOnline, onClick = { plantillaEditada = med }) {
-                                                Icon(Icons.Default.Edit, "Editar ${med.titulo}")
-                                            }
-                                        }
-                                    } else null
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(16.dp, 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (isRepresentative) item {
+                                Button(enabled = isOnline, modifier = Modifier.fillMaxWidth(), onClick = crear) {
+                                    Icon(Icons.Default.Add, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(etiquetaAnadir)
+                                }
+                            }
+                            items(plantillas, key = { it.id }) { tarea ->
+                                TarjetaPlanDeCuidados(
+                                    tarea = tarea,
+                                    vigenteHoy = tarea.vigenteDesde <= hoy,
+                                    puedeGestionar = isRepresentative,
+                                    habilitada = isOnline && !actualizandoProgramacion,
+                                    onEditar = { plantillaEditada = tarea },
+                                    onCambiarProgramacion = { cambioProgramacion = tarea }
                                 )
                             }
                         }
                     }
                 }
-            } else if (diaLibre && !isCreatingTask) {
-                DiaLibreSeguimiento(
-                    cantidadTareas = tareasPlantilla.count { it.activa && it.tipo != TipoTarea.MEDICACION },
-                    puedePlanificar = isRepresentative,
-                    onPlan = { mostrarPlan = true },
-                    onAgenda = { onNavigateToHorarios(solicitud) }
-                )
+
             } else if (isCreatingTask) {
-                val initialTarea = plantillaEditada ?: editingRegistro?.let {
-                    tareasPlantilla.find { tarea -> tarea.id == it.tareaId } ?:
-                    Tarea(id = it.tareaId, titulo = it.titulo, tipo = it.tipo, horarioInicio = it.horarioPrevisto, descripcion = it.descripcion, frecuencia = it.frecuencia, exigirFoto = it.exigirFoto)
+                val inicial = plantillaEditada
+                val tipoCuidado = inicial?.tipo ?: showCreateDialog ?: TipoTarea.OTRO
+                val esMedicamento = tipoCuidado == TipoTarea.MEDICACION
+                val esCuidadoEspecial = tipoCuidado in tiposCuidadosEspeciales
+                val cerrarFormulario = {
+                    if (!guardandoPlan) {
+                        showCreateDialog = null
+                        plantillaEditada = null
+                    }
                 }
-                val plantillas by tareasViewModel.tareasPlantilla.collectAsState()
-                if (initialTarea?.tipo == TipoTarea.MEDICACION || showCreateDialog == TipoTarea.MEDICACION) {
-                    FormularioMedicamento(
-                        inicial = initialTarea,
-                        puedeGuardar = isOnline,
-                        guardando = guardandoMedicamento,
-                        onCancelar = {
-                            showCreateDialog = null
-                            editingRegistro = null
-                            plantillaEditada = null
-                        },
-                        onGuardar = { medicamento ->
-                            if (!guardandoMedicamento) {
-                                guardandoMedicamento = true
-                                tareasViewModel.agregarTareaAServicio(solicitud.id, medicamento) { guardado ->
-                                    guardandoMedicamento = false
-                                    if (guardado) {
-                                        showCreateDialog = null
-                                        editingRegistro = null
-                                        plantillaEditada = null
-                                    }
+                val guardar: (Tarea) -> Unit = { tarea ->
+                    if (isRepresentative && isOnline && !guardandoPlan) {
+                        guardandoPlan = true
+                        tareasViewModel.agregarTareaAServicio(solicitud.id, tarea) { guardado ->
+                            guardandoPlan = false
+                            if (guardado) {
+                                cuidadosEspecialesEnPlan = tarea.tipo in tiposCuidadosEspeciales
+                                cerrarFormulario()
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        when (tarea.tipo) {
+                                            TipoTarea.MEDICACION -> "Medicamento guardado"
+                                            in tiposCuidadosEspeciales -> "Cuidado guardado"
+                                            else -> "Tarea guardada"
+                                        }
+                                    )
                                 }
                             }
                         }
-                    )
-                } else TaskCreationScreen(
-                    onCancel = { showCreateDialog = null; editingRegistro = null; plantillaEditada = null },
-                    onConfirm = { nuevaTarea ->
-                        tareasViewModel.agregarTareaAServicio(solicitud.id, nuevaTarea)
-                        plantillaEditada = null
-                        showCreateDialog = null
-                        editingRegistro = null
-                    },
-                    accentColor = MaterialTheme.colorScheme.primary,
-                    defaultType = showCreateDialog ?: editingRegistro?.tipo ?: TipoTarea.OTRO,
-                    initialTarea = initialTarea,
-                    existingTasks = plantillas,
-                    mostrarCategoriaMedicamento = false
-                )
-            } else if (!isOnline && tareasHoy.isEmpty()) {
-                OfflinePlaceholder(subtitle = stringResource(R.string.tareas_offline_subtitle))
-            } else if (tareasHoy.isEmpty()) {
-                EmptyPlaceholder(stringResource(R.string.tareas_vacio_hoy))
-            } else {
-                Column {
-                    if (!isRepresentative && !turnoIniciado) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-                        ) {
-                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Info, null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    when (estadoTurno) {
-                                        "cerrado" -> "Salida registrada para hoy."
-                                        "programado" -> "Tu turno de hoy está confirmado."
-                                        else -> "Esperando turno aceptado para hoy."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
                     }
+                }
+                val borradores = rememberSaveableStateHolder()
+                borradores.SaveableStateProvider(inicial?.id ?: tipoCuidado.name) {
+                    if (esMedicamento) {
+                        FormularioMedicamento(
+                            inicial = inicial,
+                            puedeGuardar = isOnline,
+                            guardando = guardandoPlan,
+                            fechaVigencia = if (turnoIniciado) {
+                                val hoy = HorarioUtils.hoyChile()
+                                val fecha = runCatching { java.time.LocalDate.parse(fechaTurno) }.getOrDefault(hoy)
+                                maxOf(hoy, fecha).plusDays(1)
+                            } else null,
+                            onCancelar = cerrarFormulario,
+                            onGuardar = guardar
+                        )
+                    } else {
+                        TaskCreationScreen(
+                            onCancel = cerrarFormulario,
+                            onConfirm = guardar,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            defaultType = tipoCuidado,
+                            initialTarea = inicial,
+                            existingTasks = tareasPlantilla,
+                            categorias = if (esCuidadoEspecial) listOf(tipoCuidado)
+                                else TipoTarea.entries.filterNot { it in tiposCuidadosEspeciales },
+                            puedeGuardar = isOnline,
+                            guardando = guardandoPlan
+                        )
+                    }
+                }
+            } else {
+                val ahora by produceState(LocalDateTime.now(HorarioUtils.ZONA_CHILE)) {
+                    while (true) {
+                        delay(60_000L - (System.currentTimeMillis() % 60_000L))
+                        value = LocalDateTime.now(HorarioUtils.ZONA_CHILE)
+                    }
+                }
+                val fechaSeguimiento = runCatching { LocalDate.parse(fechaTurno) }.getOrElse { ahora.toLocalDate() }
+                val hayResponsable = solicitud.estado == "cerrada" && !solicitud.cuidadorUid.isNullOrBlank()
+                val estados = (tareasHoy + tareasAtrasadas).associate { tarea ->
+                    tarea.id to estadoProgresoDia(tarea, fechaSeguimiento, ahora, hayResponsable)
+                }
+                Column {
                     if (!isOnline) {
                         Surface(
                             color = Color.Black.copy(alpha = 0.2f),
@@ -504,12 +507,42 @@ fun ActiveServiceTasksScreen(
                         contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 80.dp)
                     ) {
                         item {
-                            SeguimientoDiarioTurnoCard(solicitud = solicitud, tareasHoy = tareasHoy)
+                            SeguimientoDiarioTurnoCard(
+                                solicitud = solicitud,
+                                tareasHoy = tareasHoy,
+                                estadoTurno = estadoSeguimiento,
+                                fecha = fechaSeguimiento,
+                                estados = estados
+                            )
                         }
-
                         val completadas = tareasHoy.filter { it.completada }
                         val pospuestas = tareasHoy.filter { it.postergada && !it.completada }
                         val pendientes = tareasHoy.filter { !it.completada && !it.postergada }
+                            .sortedWith(compareBy<RegistroTarea> { it.horarioPrevisto.isBlank() }.thenBy { it.horarioPrevisto })
+                        val proxima = pendientes.firstOrNull { estados[it.id] == EstadoProgresoDia.PROXIMA }
+                        (proxima ?: pendientes.firstOrNull())?.let { siguiente ->
+                            val estado = estados.getValue(siguiente.id)
+                            item {
+                                ListItem(
+                                    overlineContent = {
+                                        Text(when (estado) {
+                                            EstadoProgresoDia.PROXIMA -> "Lo próximo"
+                                            EstadoProgresoDia.ATRASADA -> "Atrasada"
+                                            else -> "Pendiente de hoy"
+                                        })
+                                    },
+                                    headlineContent = { Text(siguiente.titulo) },
+                                    supportingContent = { Text(siguiente.horarioPrevisto.ifBlank { "Sin hora programada" }) },
+                                    leadingContent = { Icon(getIconForTaskType(siguiente.tipo), null) },
+                                    colors = ListItemDefaults.colors(
+                                        containerColor = if (estado == EstadoProgresoDia.ATRASADA) {
+                                            estado.color().copy(alpha = 0.14f)
+                                        } else MaterialTheme.colorScheme.primaryContainer
+                                    )
+                                )
+                            }
+                        }
+
 
                         if (tareasAtrasadas.isNotEmpty()) {
                             item {
@@ -517,22 +550,16 @@ fun ActiveServiceTasksScreen(
                                     title = stringResource(R.string.tareas_seccion_atrasadas),
                                     count = tareasAtrasadas.size,
                                     tasks = tareasAtrasadas,
+                                    estados = estados,
                                     solicitud = solicitud,
                                     currentUserId = currentUserId,
                                     otherUid = otherUid,
                                     isRepresentative = isRepresentative,
-                                    isSelectionMode = isSelectionMode,
-                                    selectedIds = selectedIds,
                                     isOnline = isOnline,
                                     tareasViewModel = tareasViewModel,
                                     onNavigateToChat = onNavigateToChat,
                                     onConfirmTask = { taskToConfirm = it },
                                     onPostponeTask = { taskToPostpone = it },
-                                    onEditTask = { editingRegistro = it },
-                                    onToggleSelection = { id ->
-                                        if (selectedIds.contains(id)) selectedIds.remove(id)
-                                        else selectedIds.add(id)
-                                    },
                                     onShareInChat = { reg ->
                                         val estado = when {
                                             reg.completada -> estadoCompletada
@@ -549,25 +576,20 @@ fun ActiveServiceTasksScreen(
 
                         item {
                             TaskExpandableSection(
-                                title = stringResource(R.string.chat_task_pending),
+                                title = "Por hacer hoy",
+                                expandidaAlInicio = true,
                                 count = pendientes.size,
                                 tasks = pendientes,
+                                estados = estados,
                                 solicitud = solicitud,
                                 currentUserId = currentUserId,
                                 otherUid = otherUid,
                                 isRepresentative = isRepresentative,
-                                isSelectionMode = isSelectionMode,
-                                selectedIds = selectedIds,
                                 isOnline = isOnline,
                                 tareasViewModel = tareasViewModel,
                                 onNavigateToChat = onNavigateToChat,
                                 onConfirmTask = { taskToConfirm = it },
                                 onPostponeTask = { taskToPostpone = it },
-                                onEditTask = { editingRegistro = it },
-                                onToggleSelection = { id ->
-                                    if (selectedIds.contains(id)) selectedIds.remove(id)
-                                    else selectedIds.add(id)
-                                },
                                 onShareInChat = { reg ->
                                     val estado = when {
                                         reg.completada -> estadoCompletada
@@ -583,25 +605,19 @@ fun ActiveServiceTasksScreen(
 
                         item {
                             TaskExpandableSection(
-                                title = stringResource(R.string.chat_task_completed),
+                                title = "Ya realizado",
                                 count = completadas.size,
                                 tasks = completadas,
+                                estados = estados,
                                 solicitud = solicitud,
                                 currentUserId = currentUserId,
                                 otherUid = otherUid,
                                 isRepresentative = isRepresentative,
-                                isSelectionMode = isSelectionMode,
-                                selectedIds = selectedIds,
                                 isOnline = isOnline,
                                 tareasViewModel = tareasViewModel,
                                 onNavigateToChat = onNavigateToChat,
                                 onConfirmTask = { taskToConfirm = it },
                                 onPostponeTask = { taskToPostpone = it },
-                                onEditTask = { editingRegistro = it },
-                                onToggleSelection = { id ->
-                                    if (selectedIds.contains(id)) selectedIds.remove(id)
-                                    else selectedIds.add(id)
-                                },
                                 onShareInChat = { reg ->
                                     val estado = when {
                                         reg.completada -> estadoCompletada
@@ -617,25 +633,21 @@ fun ActiveServiceTasksScreen(
 
                         item {
                             TaskExpandableSection(
-                                title = stringResource(R.string.chat_task_postponed),
+                                title = if (pospuestas.any { it.tomaNoAdministrada }) {
+                                    "Pospuestas y no administradas"
+                                } else stringResource(R.string.chat_task_postponed),
                                 count = pospuestas.size,
                                 tasks = pospuestas,
+                                estados = estados,
                                 solicitud = solicitud,
                                 currentUserId = currentUserId,
                                 otherUid = otherUid,
                                 isRepresentative = isRepresentative,
-                                isSelectionMode = isSelectionMode,
-                                selectedIds = selectedIds,
                                 isOnline = isOnline,
                                 tareasViewModel = tareasViewModel,
                                 onNavigateToChat = onNavigateToChat,
                                 onConfirmTask = { taskToConfirm = it },
                                 onPostponeTask = { taskToPostpone = it },
-                                onEditTask = { editingRegistro = it },
-                                onToggleSelection = { id ->
-                                    if (selectedIds.contains(id)) selectedIds.remove(id)
-                                    else selectedIds.add(id)
-                                },
                                 onShareInChat = { reg ->
                                     val estado = when {
                                         reg.completada -> estadoCompletada
@@ -653,105 +665,38 @@ fun ActiveServiceTasksScreen(
             }
         }
 
-        if (showMassConfirmDialog) {
+        cambioProgramacion?.let { tarea ->
             AlertDialog(
-                onDismissRequest = { showMassConfirmDialog = false },
-                title = { Text(stringResource(R.string.tareas_confirm_finalizar_titulo)) },
-                text = { Text(stringResource(R.string.tareas_confirm_finalizar_mensaje, selectedIds.size)) },
-                confirmButton = {
-                    Button(onClick = {
-                        tareasViewModel.completarMultiplesTareas(solicitud.id, selectedIds.toList(), currentUserId, otherUid)
-                        isSelectionMode = false
-                        selectedIds.clear()
-                        showMassConfirmDialog = false
-                    }) { Text(stringResource(R.string.tareas_confirm_si_finalizar)) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showMassConfirmDialog = false }) { Text(stringResource(R.string.action_cancel)) }
-                }
-            )
-        }
-
-        if (showMassPostponeDialog) {
-            var massPostponeReason by remember { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { showMassPostponeDialog = false },
-                title = { Text(stringResource(R.string.tareas_postergar_seleccion_titulo)) },
+                onDismissRequest = { cambioProgramacion = null },
+                title = { Text(if (tarea.activa) "¿Pausar la programación?" else "¿Reanudar la programación?") },
                 text = {
-                    Column {
-                        Text(stringResource(R.string.tareas_postergar_seleccion_mensaje, selectedIds.size))
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = massPostponeReason,
-                            onValueChange = { massPostponeReason = it },
-                            placeholder = { Text(stringResource(R.string.tareas_postergar_placeholder_masiva)) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                    Text(if (tarea.activa) {
+                        "Se pausará la programación de ${tarea.titulo}. Se conservarán los registros anteriores."
+                    } else {
+                        "${tarea.titulo} volverá a aparecer según su horario."
+                    })
                 },
                 confirmButton = {
-                    Button(
-                        onClick = {
-                            tareasViewModel.postergarMultiplesTareas(solicitud.id, selectedIds.toList(), massPostponeReason, currentUserId, otherUid)
-                            isSelectionMode = false
-                            selectedIds.clear()
-                            showMassPostponeDialog = false
-                        },
-                        enabled = massPostponeReason.isNotBlank()
-                    ) { Text(stringResource(R.string.tareas_postergar_todas)) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showMassPostponeDialog = false }) { Text(stringResource(R.string.action_cancel)) }
-                }
-            )
-        }
-
-        if (elegirTipoDeRegistro && isRepresentative) {
-            AlertDialog(
-                onDismissRequest = { elegirTipoDeRegistro = false },
-                title = { Text("Agregar al plan") },
-                text = {
-                    Column {
-                        TextButton(onClick = {
-                            elegirTipoDeRegistro = false
-                            showCreateDialog = TipoTarea.OTRO
-                        }) { Text("Nueva tarea") }
-                        TextButton(onClick = {
-                            elegirTipoDeRegistro = false
-                            showCreateDialog = TipoTarea.MEDICACION
-                        }) { Text("Nuevo medicamento") }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { elegirTipoDeRegistro = false }) { Text("Cancelar") } }
-            )
-        }
-
-        if (mostrarPlan && isRepresentative) {
-            AlertDialog(
-                onDismissRequest = { mostrarPlan = false },
-                title = { Text("Plan de tareas") },
-                text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        if (tareasPlantilla.isEmpty()) Text("Aún no hay tareas planificadas.")
-                        tareasPlantilla.filter { it.activa }.sortedBy { it.titulo }.forEach { tarea ->
-                            TextButton(enabled = isOnline, onClick = {
-                                plantillaEditada = tarea
-                                mostrarPlan = false
-                            }) { Text(tarea.titulo) }
+                    TextButton(onClick = {
+                        cambioProgramacion = null
+                        actualizandoProgramacion = true
+                        tareasViewModel.agregarTareaAServicio(
+                            solicitud.id, tarea, activa = !tarea.activa
+                        ) { guardado ->
+                            actualizandoProgramacion = false
+                            if (guardado) scope.launch {
+                                snackbarHostState.showSnackbar(if (tarea.activa) "Programación pausada" else "Programación reanudada")
+                            }
                         }
-                    }
+                    }) { Text(if (tarea.activa) "Pausar" else "Reanudar") }
                 },
-                confirmButton = {
-                    TextButton(enabled = isOnline, onClick = {
-                        mostrarPlan = false
-                        elegirTipoDeRegistro = true
-                    }) { Text("Nueva tarea") }
-                },
-                dismissButton = { TextButton(onClick = { mostrarPlan = false }) { Text("Cerrar") } }
+                dismissButton = { TextButton(onClick = { cambioProgramacion = null }) { Text("Cancelar") } }
             )
         }
 
-        if (taskToConfirm != null) {
+
+        if (puedeRegistrar && taskToConfirm != null) {
+            val esToma = taskToConfirm?.tipo == TipoTarea.MEDICACION
             val fotoRequerida = (taskToConfirm?.exigirFoto == true) || solicitud.exigirFotoTareas
             AlertDialog(
                 onDismissRequest = {
@@ -760,10 +705,41 @@ fun ActiveServiceTasksScreen(
                     photoEvidenceUrl = null
                     photoEvidencePath = null
                 },
-                title = { Text(stringResource(R.string.tareas_finalizar_tarea_titulo)) },
+                title = { Text(if (esToma) "Registrar toma" else stringResource(R.string.tareas_finalizar_tarea_titulo)) },
                 text = {
                     Column {
-                        Text(stringResource(R.string.tareas_finalizar_tarea_mensaje, taskToConfirm?.titulo ?: ""))
+                        if (esToma) {
+                            Text(taskToConfirm?.titulo.orEmpty(), fontWeight = FontWeight.SemiBold)
+                            val detalle = taskToConfirm?.let {
+                                listOf(it.horarioPrevisto, listOf(it.dosis, it.unidades)
+                                    .filter(String::isNotBlank).joinToString(" "))
+                                    .filter(String::isNotBlank).joinToString(" · ")
+                            }.orEmpty()
+                            if (detalle.isNotBlank()) Text(detalle)
+                            OutlinedTextField(
+                                value = notasToma,
+                                onValueChange = { notasToma = it },
+                                label = { Text("Observación (opcional)") },
+                                modifier = Modifier.fillMaxWidth(),
+                                maxLines = 3
+                            )
+                            Row {
+                                TextButton(onClick = {
+                                    taskToConfirm?.let {
+                                        tareasViewModel.postergarTarea(
+                                            solicitud.id, it.id, notasToma.trim(), currentUserId,
+                                            it.titulo, otherUid, tomaNoAdministrada = true
+                                        )
+                                    }
+                                    taskToConfirm = null
+                                    photoEvidenceUri = null
+                                    photoEvidenceUrl = null
+                                    photoEvidencePath = null
+                                }, enabled = !uploadingEvidence) { Text("No administrado") }
+                            }
+                        } else {
+                            Text(stringResource(R.string.tareas_finalizar_tarea_mensaje, taskToConfirm?.titulo ?: ""))
+                        }
                         if (!isRepresentative) {
                             Spacer(Modifier.height(12.dp))
                             if (fotoRequerida && photoEvidenceUrl == null) {
@@ -829,6 +805,7 @@ fun ActiveServiceTasksScreen(
                                     it.id,
                                     true,
                                     currentUserId,
+                                    notas = if (esToma) notasToma.trim() else it.notas,
                                     titulo = it.titulo,
                                     otherUid = otherUid,
                                     fotoUrl = photoEvidenceUrl.orEmpty(),
@@ -842,7 +819,7 @@ fun ActiveServiceTasksScreen(
                             photoEvidencePath = null
                         },
                         enabled = !uploadingEvidence
-                    ) { Text(stringResource(R.string.tareas_confirm_si_finalizar)) }
+                    ) { Text(if (esToma) "Administrado" else stringResource(R.string.tareas_confirm_si_finalizar)) }
                 },
                 dismissButton = {
                     TextButton(onClick = {
@@ -855,7 +832,7 @@ fun ActiveServiceTasksScreen(
             )
         }
 
-        if (taskToPostpone != null) {
+        if (puedeRegistrar && taskToPostpone != null) {
             AlertDialog(
                 onDismissRequest = { taskToPostpone = null },
                 title = { Text(stringResource(R.string.tareas_postergar_tarea_titulo)) },
@@ -946,27 +923,28 @@ fun ActiveServiceTasksScreen(
 }
 
 @Composable
-fun TaskExpandableSection(
+private fun TaskExpandableSection(
     title: String,
     count: Int,
     tasks: List<RegistroTarea>,
+    estados: Map<String, EstadoProgresoDia>,
     solicitud: SolicitudCuidado,
     currentUserId: String,
     otherUid: String,
     isRepresentative: Boolean,
-    isSelectionMode: Boolean,
-    selectedIds: List<String>,
     isOnline: Boolean,
     tareasViewModel: TareasViewModel,
     onNavigateToChat: (String, String, String?) -> Unit,
     onConfirmTask: (RegistroTarea) -> Unit,
     onPostponeTask: (RegistroTarea) -> Unit,
-    onEditTask: (RegistroTarea) -> Unit,
-    onToggleSelection: (String) -> Unit = {},
-    onShareInChat: (RegistroTarea) -> Unit = {}
+    onShareInChat: (RegistroTarea) -> Unit = {},
+    expandidaAlInicio: Boolean = false
 ) {
     val fallbackTarea = stringResource(R.string.tareas_fallback_tarea)
-    var expanded by remember { mutableStateOf(title == "PENDIENTES") }
+    val puedeUsarChat = !solicitud.cuidadorUid.isNullOrBlank() && otherUid.isNotBlank() &&
+        otherUid != currentUserId && (isRepresentative || currentUserId == solicitud.cuidadorUid)
+    val puedeRegistrar = !isRepresentative && currentUserId.isNotBlank() && currentUserId == solicitud.cuidadorUid
+    var expanded by remember { mutableStateOf(expandidaAlInicio) }
     val sectionColor = when(title) {
         "COMPLETADAS" -> Color(0xFF4CAF50)
         "POSPUESTAS" -> MaterialTheme.colorScheme.error
@@ -1025,40 +1003,33 @@ fun TaskExpandableSection(
                     tasks.forEach { registro ->
                         DailyTaskCard(
                             registro = registro,
-                            isSelected = selectedIds.contains(registro.id),
-                            isSelectionMode = isSelectionMode,
+                            estado = estados.getValue(registro.id),
                             isOnline = isOnline,
                             isRepresentative = isRepresentative,
-                            onToggleSelection = { onToggleSelection(registro.id) },
-                            onToggleStatus = { completed ->
+                            onToggleStatus = if (puedeRegistrar) ({ completed ->
                                 if (isOnline) {
                                     if (completed) onConfirmTask(registro)
                                     else tareasViewModel.marcarTareaCompletada(solicitud.id, registro.id, false, currentUserId)
                                 }
-                            },
-                            onPostpone = if (!isRepresentative && isOnline) { { onPostponeTask(registro) } } else null,
-                            onEdit = if (isRepresentative && isOnline) { 
-                                if (registro.completada) null else { { onEditTask(registro) } }
-                            } else null,
-                            onAsk = {
-                                if (otherUid.isNotBlank()) {
-                                    tareasViewModel.enviarConsultaTarea(
-                                        myUid = currentUserId,
-                                        otherUid = otherUid,
-                                        titulo = registro.titulo.ifBlank { fallbackTarea },
-                                        horario = registro.horarioPrevisto,
-                                        descripcion = registro.descripcion,
-                                        solicitudId = solicitud.id,
-                                        registroId = registro.id
-                                    )
-                                    val chatId = if (currentUserId < otherUid) "${currentUserId}_$otherUid" else "${otherUid}_$currentUserId"
-                                    onNavigateToChat(chatId, otherUid, null)
-                                }
-                            },
-                            onShareInChat = { onShareInChat(registro) },
-                            onAddObservation = { text, isRep ->
+                            }) else null,
+                            onPostpone = if (puedeRegistrar && isOnline) { { onPostponeTask(registro) } } else null,
+                            onAsk = if (puedeUsarChat) ({
+                                tareasViewModel.enviarConsultaTarea(
+                                    myUid = currentUserId,
+                                    otherUid = otherUid,
+                                    titulo = registro.titulo.ifBlank { fallbackTarea },
+                                    horario = registro.horarioPrevisto,
+                                    descripcion = registro.descripcion,
+                                    solicitudId = solicitud.id,
+                                    registroId = registro.id
+                                )
+                                val chatId = if (currentUserId < otherUid) "${currentUserId}_$otherUid" else "${otherUid}_$currentUserId"
+                                onNavigateToChat(chatId, otherUid, null)
+                            }) else null,
+                            onShareInChat = if (puedeUsarChat) ({ onShareInChat(registro) }) else null,
+                            onAddObservation = if (puedeRegistrar) ({ text, isRep ->
                                 tareasViewModel.guardarObservacionTarea(solicitud.id, registro.id, text, isRep)
-                            }
+                            }) else null
                         )
                     }
                 }
@@ -1068,16 +1039,13 @@ fun TaskExpandableSection(
 }
 
 @Composable
-fun DailyTaskCard(
+private fun DailyTaskCard(
     registro: RegistroTarea,
-    isSelected: Boolean = false,
-    isSelectionMode: Boolean = false,
+    estado: EstadoProgresoDia,
     isOnline: Boolean = true,
     isRepresentative: Boolean = false,
-    onToggleSelection: () -> Unit,
-    onToggleStatus: (Boolean) -> Unit,
+    onToggleStatus: ((Boolean) -> Unit)?,
     onPostpone: (() -> Unit)? = null,
-    onEdit: (() -> Unit)? = null,
     onAsk: (() -> Unit)? = null,
     onShareInChat: (() -> Unit)? = null,
     onAddObservation: ((String, Boolean) -> Unit)? = null
@@ -1086,11 +1054,7 @@ fun DailyTaskCard(
     var showObservationDialog by remember { mutableStateOf(false) }
     var observationInput by remember { mutableStateOf("") }
 
-    val statusColor = when {
-        registro.completada -> Color(0xFF4CAF50)
-        registro.postergada -> MaterialTheme.colorScheme.error
-        else -> MaterialTheme.colorScheme.primary
-    }
+    val statusColor = estado.color()
 
     if (showObservationDialog) {
         val tituloRol = if (isRepresentative) "Observación del Representante" else "Observación del Cuidador"
@@ -1125,25 +1089,15 @@ fun DailyTaskCard(
         shape = RoundedCornerShape(20.dp),
         color = CuidaleThemeExtras.requestSurface,
         border = BorderStroke(
-            if (isSelected) 2.dp else 1.dp,
-            if (isSelected) statusColor else CuidaleThemeExtras.requestBorder
+            1.dp,
+            CuidaleThemeExtras.requestBorder
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { 
-                if (isSelectionMode) onToggleSelection() else expanded = !expanded 
-            }
+            .clickable { expanded = !expanded }
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isSelectionMode) {
-                    Checkbox(
-                        checked = isSelected,
-                        onCheckedChange = { onToggleSelection() },
-                        colors = CheckboxDefaults.colors(checkedColor = statusColor)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
 
                 Surface(
                     color = statusColor.copy(alpha = 0.1f),
@@ -1169,46 +1123,34 @@ fun DailyTaskCard(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (registro.tipo == TipoTarea.MEDICACION) {
+                        val dosis = listOf(registro.dosis, registro.unidades).filter { it.isNotBlank() }.joinToString(" ")
+                        if (dosis.isNotBlank()) Text(dosis, style = MaterialTheme.typography.bodySmall)
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = stringResource(R.string.tareas_horario, registro.horarioPrevisto),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (registro.completada && registro.postergada) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.tareas_estado_con_retraso),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFFFA000),
-                                fontWeight = FontWeight.Bold
-                            )
-                        } else if (registro.postergada) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.tareas_estado_postergada),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.Red,
-                                fontWeight = FontWeight.Bold
-                            )
-                        } else if (!registro.completada) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.tareas_estado_pendiente),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = statusColor,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (registro.completada && registro.postergada) {
+                                stringResource(R.string.tareas_estado_con_retraso)
+                            } else estado.etiquetaIndividual,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = statusColor,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
 
-                if (!isSelectionMode) {
+                if (onToggleStatus != null && registro.completada) {
                     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
                         Checkbox(
                             checked = registro.completada,
                             onCheckedChange = if (isOnline) onToggleStatus else null,
-                            colors = CheckboxDefaults.colors(checkedColor = Color(0xFF4CAF50)),
+                            colors = CheckboxDefaults.colors(checkedColor = EstadoProgresoDia.REALIZADA.color()),
                             enabled = isOnline,
                             modifier = Modifier.size(24.dp)
                         )
@@ -1216,6 +1158,11 @@ fun DailyTaskCard(
                 }
             }
 
+            if (onToggleStatus != null && !registro.completada && isOnline) {
+                TextButton(onClick = { onToggleStatus(true) }, modifier = Modifier.align(Alignment.End)) {
+                    Text(if (registro.tipo == TipoTarea.MEDICACION) "Registrar toma" else "Marcar como hecha")
+                }
+            }
             AnimatedVisibility(visible = expanded) {
                 Column(modifier = Modifier.padding(top = 16.dp)) {
                     HorizontalDivider(color = Color.Gray.copy(alpha = 0.1f))
@@ -1233,13 +1180,15 @@ fun DailyTaskCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    if (registro.postergada && registro.motivoPostergacion.isNotBlank()) {
+                    if (registro.postergada && (registro.tomaNoAdministrada || registro.motivoPostergacion.isNotBlank())) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Schedule, null, tint = Color.Red, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Default.Schedule, null, tint = statusColor, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = stringResource(R.string.tareas_postergada_a_las, registro.fechaPostergacion?.toDate()?.let {
+                                text = stringResource(
+                                    if (registro.tomaNoAdministrada) R.string.medication_not_administered_at else R.string.tareas_postergada_a_las,
+                                    registro.fechaPostergacion?.toDate()?.let {
                                     java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(it)
                                 } ?: ""),
                                 style = MaterialTheme.typography.labelSmall,
@@ -1359,13 +1308,6 @@ fun DailyTaskCard(
                                 Text(if (actualObs.isBlank()) "Observación" else "Editar observación")
                             }
                         }
-                        if (onEdit != null) {
-                            TextButton(onClick = onEdit) {
-                                Icon(Icons.Default.Edit, null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(stringResource(R.string.tareas_editar))
-                            }
-                        }
                         if (onPostpone != null && !registro.completada) {
                             TextButton(onClick = onPostpone, colors = ButtonDefaults.textButtonColors(contentColor = Color.Red)) {
                                 Icon(Icons.Default.Schedule, null, modifier = Modifier.size(18.dp))
@@ -1401,28 +1343,64 @@ fun DailyTaskCard(
     }
 }
 
+private enum class EstadoProgresoDia(
+    val etiqueta: String,
+    val etiquetaIndividual: String,
+    private val claro: Color,
+    private val oscuro: Color
+) {
+    REALIZADA("Realizadas", "Realizada", Color(0xFF187842), Color(0xFF6ADE96)),
+    PROXIMA("Próximas", "Próxima", Color(0xFF0069A6), Color(0xFF78C9FF)),
+    ATRASADA("Atrasadas", "Atrasada", Color(0xFFA75509), Color(0xFFFFC076)),
+    NO_ADMINISTRADA("No administradas", "No administrada", Color(0xFFB9233B), Color(0xFFFF8798)),
+    POSPUESTA("Pospuestas", "Pospuesta", Color(0xFF6946B6), Color(0xFFC8ADFF)),
+    SIN_HORA("Sin hora", "Sin hora", Color(0xFF586970), Color(0xFFA8B7BC));
+
+    @Composable
+    fun color(): Color = if (CuidaleThemeExtras.customColors.isDark) oscuro else claro
+}
+
+private fun estadoProgresoDia(
+    tarea: RegistroTarea,
+    fechaSeguimiento: LocalDate,
+    ahora: LocalDateTime,
+    hayResponsable: Boolean
+): EstadoProgresoDia {
+    if (tarea.completada) return EstadoProgresoDia.REALIZADA
+    if (tarea.tomaNoAdministrada) return EstadoProgresoDia.NO_ADMINISTRADA
+    if (tarea.postergada) return EstadoProgresoDia.POSPUESTA
+    val hora = runCatching { LocalTime.parse(tarea.horarioPrevisto) }.getOrNull()
+        ?: return EstadoProgresoDia.SIN_HORA
+    val fecha = runCatching { LocalDate.parse(tarea.fecha) }.getOrDefault(fechaSeguimiento)
+    return if (hayResponsable && fecha.atTime(hora).isBefore(ahora.truncatedTo(ChronoUnit.MINUTES))) {
+        EstadoProgresoDia.ATRASADA
+    } else EstadoProgresoDia.PROXIMA
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SeguimientoDiarioTurnoCard(
+private fun SeguimientoDiarioTurnoCard(
     solicitud: SolicitudCuidado,
     tareasHoy: List<RegistroTarea>,
+    estadoTurno: String,
+    fecha: LocalDate,
+    estados: Map<String, EstadoProgresoDia>,
     modifier: Modifier = Modifier
 ) {
     val customColors = CuidaleThemeExtras.customColors
     val isDark = customColors.isDark
     val shadowPalette = CuidaleThemeExtras.shadows
     
-    val hoyStr = remember {
-        java.time.LocalDate.now().format(
-            java.time.format.DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", java.util.Locale("es", "ES"))
-        ).replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale("es", "ES")) else it.toString() }
-    }
+    val locale = Locale.forLanguageTag("es-CL")
+    val hoyStr = fecha.format(java.time.format.DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", locale))
+        .replaceFirstChar { it.titlecase(locale) }
 
     val totalTareas = tareasHoy.size
-    val completadasCount = tareasHoy.count { it.completada }
-    val pospuestasCount = tareasHoy.count { it.postergada && !it.completada }
-    val pendientesCount = tareasHoy.count { !it.completada && !it.postergada }
+    val conteos = tareasHoy.groupingBy { estados.getValue(it.id) }.eachCount()
+    val completadasCount = conteos[EstadoProgresoDia.REALIZADA] ?: 0
     val progreso = if (totalTareas > 0) completadasCount.toFloat() / totalTareas else 0f
-    val porcentajeInt = (progreso * 100).toInt()
+    val porcentajeInt = completadasCount * 100 / totalTareas.coerceAtLeast(1)
+    val colorRealizadas = EstadoProgresoDia.REALIZADA.color()
 
     val cardBg = if (isDark) customColors.panelBackground else MaterialTheme.colorScheme.surface
     val borderClr = if (isDark) MaterialTheme.colorScheme.outline.copy(alpha = 0.3f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
@@ -1457,10 +1435,11 @@ fun SeguimientoDiarioTurnoCard(
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "Seguimiento Diario de Turno",
@@ -1468,12 +1447,10 @@ fun SeguimientoDiarioTurnoCard(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    // Badge de estado global del día
-                    val (badgeText, badgeBg, badgeFg) = when {
-                        totalTareas == 0 -> Triple("Sin tareas", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
-                        completadasCount == totalTareas -> Triple("Completado", customColors.success.copy(alpha = 0.15f), customColors.success)
-                        completadasCount > 0 -> Triple("En curso", MaterialTheme.colorScheme.primary.copy(alpha = 0.15f), MaterialTheme.colorScheme.primary)
-                        else -> Triple("Pendiente", customColors.warning.copy(alpha = 0.15f), customColors.warning)
+                    val (badgeBg, badgeFg) = when (estadoTurno) {
+                        "En curso" -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                        "Turno finalizado" -> customColors.success.copy(alpha = 0.15f) to customColors.success
+                        else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
                     }
                     Surface(
                         shape = RoundedCornerShape(20.dp),
@@ -1481,7 +1458,7 @@ fun SeguimientoDiarioTurnoCard(
                         border = BorderStroke(1.dp, badgeFg.copy(alpha = 0.4f))
                     ) {
                         Text(
-                            text = badgeText,
+                            text = estadoTurno,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = badgeFg,
@@ -1522,44 +1499,7 @@ fun SeguimientoDiarioTurnoCard(
 
         Spacer(Modifier.height(16.dp))
 
-        // --- TARJETAS DE MÉTRICAS RÁPIDAS (RESUMEN EN CHIPS) ---
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            SeguimientoStatMiniChip(
-                label = "Total",
-                count = totalTareas,
-                icon = Icons.AutoMirrored.Filled.FormatListBulleted,
-                accentColor = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.weight(1f)
-            )
-            SeguimientoStatMiniChip(
-                label = "Listas",
-                count = completadasCount,
-                icon = Icons.Default.CheckCircle,
-                accentColor = customColors.success,
-                modifier = Modifier.weight(1f)
-            )
-            SeguimientoStatMiniChip(
-                label = "Pendientes",
-                count = pendientesCount,
-                icon = Icons.Default.Schedule,
-                accentColor = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.weight(1f)
-            )
-            SeguimientoStatMiniChip(
-                label = "Pospuestas",
-                count = pospuestasCount,
-                icon = Icons.Default.Update,
-                accentColor = customColors.warning,
-                modifier = Modifier.weight(1f)
-            )
-        }
 
-        Spacer(Modifier.height(16.dp))
-
-        // --- BARRA DE PROGRESO MODERNA Y MENSAJE INFORMATIVO ---
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1580,7 +1520,7 @@ fun SeguimientoDiarioTurnoCard(
                     Icon(
                         imageVector = if (completadasCount == totalTareas && totalTareas > 0) Icons.Default.TaskAlt else Icons.AutoMirrored.Filled.TrendingUp,
                         contentDescription = null,
-                        tint = if (completadasCount == totalTareas && totalTareas > 0) customColors.success else MaterialTheme.colorScheme.primary,
+                        tint = colorRealizadas,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
@@ -1593,13 +1533,13 @@ fun SeguimientoDiarioTurnoCard(
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (completadasCount == totalTareas && totalTareas > 0) customColors.success.copy(alpha = 0.15f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                    color = colorRealizadas.copy(alpha = 0.15f)
                 ) {
                     Text(
-                        text = "$porcentajeInt%",
+                        text = "$porcentajeInt% realizado",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.ExtraBold,
-                        color = if (completadasCount == totalTareas && totalTareas > 0) customColors.success else MaterialTheme.colorScheme.primary,
+                        color = colorRealizadas,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
@@ -1607,23 +1547,50 @@ fun SeguimientoDiarioTurnoCard(
 
             Spacer(Modifier.height(8.dp))
 
-            LinearProgressIndicator(
-                progress = { progreso },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp)),
-                color = if (completadasCount == totalTareas && totalTareas > 0) customColors.success else MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .height(12.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .semantics { progressBarRangeInfo = ProgressBarRangeInfo(progreso, 0f..1f) }
+            ) {
+                EstadoProgresoDia.entries.forEach { estado ->
+                    val cantidad = conteos[estado] ?: 0
+                    if (cantidad > 0) {
+                        Box(Modifier.weight(cantidad.toFloat()).fillMaxHeight().background(estado.color()))
+                    }
+                }
+            }
+            if (totalTareas > 0) {
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    EstadoProgresoDia.entries.forEach { estado ->
+                        val cantidad = conteos[estado] ?: 0
+                        if (cantidad > 0) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.size(8.dp).background(estado.color(), CircleShape))
+                                Text("${estado.etiqueta} $cantidad", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
 
             val motivacionTexto = when {
+                estadoTurno == "Sin cuidador asignado" -> "Puedes preparar el plan de cuidados mientras asignas a un cuidador."
+                estadoTurno == "Servicio por confirmar" -> "El seguimiento de los cuidados comenzará cuando se confirme el servicio y se inicie un turno."
+                estadoTurno == "Sin turno programado" -> "Hoy no hay un turno programado. Puedes consultar la agenda."
+                estadoTurno == "Turno sin iniciar" -> "El cuidador podrá registrar los cuidados cuando inicie el turno."
                 totalTareas == 0 -> "No hay tareas programadas para el día de hoy."
-                completadasCount == totalTareas -> "¡Excelente! Has completado todas las tareas del turno."
-                completadasCount > 0 -> "Completadas $completadasCount de $totalTareas tareas del turno."
-                else -> "Turno iniciado. Completa o posterga las tareas según corresponda."
+                else -> "Completadas $completadasCount de $totalTareas tareas del turno."
             }
             Text(
                 text = motivacionTexto,
@@ -1660,8 +1627,8 @@ fun SeguimientoDiarioTurnoCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(horizontal = 2.dp)
             ) {
-                items(tareasHoy.sortedBy { it.horarioPrevisto }) { tarea ->
-                    SeguimientoTareaBloqueCard(tarea = tarea)
+                items(tareasHoy.sortedWith(compareBy<RegistroTarea> { it.horarioPrevisto.isBlank() }.thenBy { it.horarioPrevisto }), key = { it.id }) { tarea ->
+                    SeguimientoTareaBloqueCard(tarea, estados.getValue(tarea.id))
                 }
             }
         } else {
@@ -1693,76 +1660,21 @@ fun SeguimientoDiarioTurnoCard(
     }
 }
 
-@Composable
-private fun SeguimientoStatMiniChip(
-    label: String,
-    count: Int,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    accentColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = accentColor.copy(alpha = 0.1f),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.25f)),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accentColor,
-                    modifier = Modifier.size(13.dp)
-                )
-                Text(
-                    text = count.toString(),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = accentColor
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
-        }
-    }
-}
 
 @Composable
 private fun SeguimientoTareaBloqueCard(
     tarea: RegistroTarea,
+    estado: EstadoProgresoDia,
     modifier: Modifier = Modifier
 ) {
-    val customColors = CuidaleThemeExtras.customColors
-    val estadoColor = when {
-        tarea.completada -> customColors.success
-        tarea.postergada -> customColors.warning
-        else -> MaterialTheme.colorScheme.primary
-    }
-
-    val estadoTexto = when {
-        tarea.completada -> "Completada"
-        tarea.postergada -> "Pospuesta"
-        else -> "Pendiente"
-    }
-
-    val estadoIcono = when {
-        tarea.completada -> Icons.Default.Check
-        tarea.postergada -> Icons.Default.History
-        else -> Icons.Default.Schedule
+    val estadoColor = estado.color()
+    val estadoIcono = when (estado) {
+        EstadoProgresoDia.REALIZADA -> Icons.Default.Check
+        EstadoProgresoDia.PROXIMA -> Icons.Default.Schedule
+        EstadoProgresoDia.ATRASADA -> Icons.Default.Warning
+        EstadoProgresoDia.NO_ADMINISTRADA -> Icons.Default.Close
+        EstadoProgresoDia.POSPUESTA -> Icons.Default.History
+        EstadoProgresoDia.SIN_HORA -> Icons.Default.Event
     }
 
     Surface(
@@ -1786,7 +1698,7 @@ private fun SeguimientoTareaBloqueCard(
                     color = estadoColor.copy(alpha = 0.12f)
                 ) {
                     Text(
-                        text = tarea.horarioPrevisto.ifEmpty { "09:00" },
+                        text = tarea.horarioPrevisto.ifBlank { "Sin hora" },
                         style = MaterialTheme.typography.labelSmall,
                         color = estadoColor,
                         fontWeight = FontWeight.Bold,
@@ -1840,7 +1752,7 @@ private fun SeguimientoTareaBloqueCard(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = estadoTexto,
+                        text = estado.etiquetaIndividual,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = estadoColor
@@ -1881,64 +1793,68 @@ private fun AccesoSeguimiento(
 }
 
 @Composable
-private fun DiaLibreSeguimiento(
-    cantidadTareas: Int,
-    puedePlanificar: Boolean,
-    onPlan: () -> Unit,
-    onAgenda: () -> Unit
+private fun TarjetaPlanDeCuidados(
+    tarea: Tarea,
+    vigenteHoy: Boolean,
+    puedeGestionar: Boolean,
+    habilitada: Boolean,
+    onEditar: () -> Unit,
+    onCambiarProgramacion: () -> Unit
 ) {
-    val colores = MaterialTheme.colorScheme
-    val hoy = HorarioUtils.hoyChile()
-    val fecha = hoy.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d 'de' MMMM", Locale.forLanguageTag("es-CL")))
-        .replaceFirstChar { it.uppercase() }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 90.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+    val dosis = listOf(tarea.dosis, tarea.unidades).filter { it.isNotBlank() }.joinToString(" ")
+    val horas = (listOf(tarea.horarioInicio) + tarea.horariosAdicionales)
+        .filter { it.isNotBlank() }.distinct().sorted()
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = CuidaleThemeExtras.requestSurface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, CuidaleThemeExtras.requestBorder)
     ) {
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
-                .background(Brush.linearGradient(listOf(colores.primaryContainer, colores.surfaceContainerHigh)))
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Surface(shape = RoundedCornerShape(16.dp), color = colores.surface, contentColor = colores.primary) {
-                    Column(Modifier.width(60.dp).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.DateRange, null, Modifier.size(17.dp))
-                        Text(hoy.dayOfMonth.toString(), style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold)
+        Column {
+            ListItem(
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                leadingContent = { Icon(getIconForTaskType(tarea.tipo), null) },
+                headlineContent = { Text(tarea.titulo, fontWeight = FontWeight.SemiBold) },
+                supportingContent = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (tarea.tipo in tiposCuidadosEspeciales) {
+                            Text(getTipoTareaLabel(tarea.tipo), style = MaterialTheme.typography.labelMedium)
+                        }
+                        if (dosis.isNotBlank()) Text(dosis)
+                        if (tarea.tipo !in tiposCuidadosEspeciales && horas.isNotEmpty()) {
+                            Text(horas.joinToString(" · "), color = MaterialTheme.colorScheme.primary)
+                        }
+                        Text(getFrecuenciaText(tarea))
+                        if (!vigenteHoy) {
+                            val hasta = java.time.LocalDate.parse(tarea.vigenteDesde)
+                                .format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+                            Text(if (tarea.activa) "Cambio desde el $hasta" else "Se pausa el $hasta")
+                        } else if (!tarea.activa) {
+                            Text("Programación pausada")
+                        }
+                        if (tarea.descripcion.isNotBlank()) Text(tarea.descripcion)
                     }
                 }
-                Column(Modifier.weight(1f)) {
-                    Text(fecha, style = MaterialTheme.typography.labelLarge, color = colores.onPrimaryContainer)
-                    Text("Día libre", style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold, color = colores.onPrimaryContainer)
+            )
+            if (tarea.tipo in tiposCuidadosEspeciales) {
+                Column(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        if (tarea.tipo == TipoTarea.MEDICACION) "Horas de toma" else "Horario programado",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    HorasDeToma(horas)
                 }
             }
-            Text("Hoy no hay turno programado.", color = colores.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = onAgenda) {
-                Icon(Icons.Default.CalendarMonth, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Ver agenda")
-            }
-        }
-        if (puedePlanificar) {
-            OutlinedCard(onClick = onPlan, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
-                ListItem(
-                    headlineContent = { Text("Plan de tareas") },
-                    supportingContent = {
-                        Text(when (cantidadTareas) {
-                            0 -> "Sin tareas planificadas"
-                            1 -> "1 tarea planificada"
-                            else -> "$cantidadTareas tareas planificadas"
-                        })
-                    },
-                    leadingContent = { Icon(Icons.AutoMirrored.Filled.FormatListBulleted, null, tint = colores.primary) },
-                    trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-                )
+            if (puedeGestionar) {
+                Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onEditar, enabled = habilitada) { Text("Editar") }
+                    TextButton(onClick = onCambiarProgramacion, enabled = habilitada) {
+                        Text(if (tarea.activa) "Pausar" else "Reanudar")
+                    }
+                }
             }
         }
     }

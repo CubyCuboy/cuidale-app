@@ -35,29 +35,42 @@ class TareasViewModel : ViewModel() {
 
     private var monitoringJob: kotlinx.coroutines.Job? = null
 
-    fun iniciarMonitoreoTareas(context: Context) {
+    fun iniciarMonitoreoTareas(context: Context, solicitudId: String) {
         monitoringJob?.cancel()
         monitoringJob = viewModelScope.launch {
-            while (true) {
-                verificarRecordatorios(context)
-                delay(60000)
+            var puedeRecordar = false
+            val listener = db.collection("solicitudes").document(solicitudId)
+                .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshot, error ->
+                    puedeRecordar = error == null && snapshot != null && !snapshot.metadata.isFromCache &&
+                        snapshot.getString("estado") == "cerrada" &&
+                        !snapshot.getString("cuidadorUid").isNullOrBlank()
+                }
+            try {
+                while (true) {
+                    if (puedeRecordar) verificarRecordatorios(context, solicitudId) { puedeRecordar }
+                    delay(60000)
+                }
+            } finally {
+                listener.remove()
             }
         }
     }
 
-    private fun verificarRecordatorios(context: Context) {
+    private suspend fun verificarRecordatorios(context: Context, solicitudId: String, puedeRecordar: () -> Boolean) {
         val ahora = Calendar.getInstance()
         val horaActual = ahora.get(Calendar.HOUR_OF_DAY)
         val minutoActual = ahora.get(Calendar.MINUTE)
         
         _tareasHoy.value.forEach { tarea ->
-            if (tarea.completada) return@forEach
+            if (!puedeRecordar() || tarea.solicitudId != solicitudId || tarea.completada || tarea.postergada) {
+                return@forEach
+            }
             
             val partes = tarea.horarioPrevisto.split(":")
             if (partes.size != 2) return@forEach
             
-            val horaTarea = partes[0].toInt()
-            val minutoTarea = partes[1].toInt()
+            val horaTarea = partes[0].toIntOrNull()?.takeIf { it in 0..23 } ?: return@forEach
+            val minutoTarea = partes[1].toIntOrNull()?.takeIf { it in 0..59 } ?: return@forEach
             
             val calendarTarea = Calendar.getInstance().apply {
                 set(Calendar.HOUR_OF_DAY, horaTarea)
@@ -74,7 +87,7 @@ class TareasViewModel : ViewModel() {
                 NotificationHelper.showNotification(context, title, body)
                 
                 val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: ""
-                enviarNotificacionApp(uid, "recordatorio_tarea", title, body, mapOf("tareaId" to tarea.id, "solicitudId" to tarea.solicitudId))
+                enviarNotificacionApp(uid, "recordatorio_tarea", title, body, solicitudId, tarea.id, puedeRecordar)
             }
             
             if (diffMinutes < 0) {
@@ -85,36 +98,38 @@ class TareasViewModel : ViewModel() {
                     NotificationHelper.showNotification(context, title, body)
                     
                     val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: ""
-                    enviarNotificacionApp(uid, "tarea_atrasada", title, body, mapOf("tareaId" to tarea.id, "solicitudId" to tarea.solicitudId))
+                    enviarNotificacionApp(uid, "tarea_atrasada", title, body, solicitudId, tarea.id, puedeRecordar)
                 }
             }
         }
     }
 
-    private fun enviarNotificacionApp(emisor: String, tipo: String, titulo: String, body: String, extraData: Map<String, String> = emptyMap()) {
-        viewModelScope.launch {
-            try {
-                val data = extraData.toMutableMap()
-                data["titulo"] = titulo
-                data["body"] = body
-                
-                val notif = Notification(
-                    id = UUID.randomUUID().toString(),
-                    tipo = tipo,
-                    emisor = emisor,
-                    timestamp = System.currentTimeMillis(),
-                    data = data
-                )
-                
-                db.collection("usuarios").whereEqualTo("uid", emisor).get().addOnSuccessListener { query ->
-                    if (!query.isEmpty) {
-                        query.documents[0].reference.collection("notificaciones").document(notif.id).set(notif)
-                    }
-                }
-            } catch (e: Exception) {}
+    private suspend fun enviarNotificacionApp(
+        uid: String,
+        tipo: String,
+        titulo: String,
+        body: String,
+        solicitudId: String,
+        tareaId: String,
+        puedeRecordar: () -> Boolean
+    ) {
+        if (uid.isBlank()) return
+        try {
+            val usuario = db.collection("usuarios").whereEqualTo("uid", uid).limit(1)
+                .get().await().documents.firstOrNull() ?: return
+            if (!puedeRecordar()) return
+            val notif = Notification(
+                id = UUID.randomUUID().toString(),
+                tipo = tipo,
+                emisor = uid,
+                timestamp = System.currentTimeMillis(),
+                data = mapOf("titulo" to titulo, "body" to body, "tareaId" to tareaId, "solicitudId" to solicitudId)
+            )
+            usuario.reference.collection("notificaciones").document(notif.id).set(notif).await()
+        } catch (e: com.google.firebase.firestore.FirebaseFirestoreException) {
+            android.util.Log.w("TareasViewModel", "No se pudo guardar el recordatorio", e)
         }
     }
-
 
     private var tareasListener: ListenerRegistration? = null
     private var registrosListener: ListenerRegistration? = null
@@ -126,9 +141,7 @@ class TareasViewModel : ViewModel() {
         val today = getTodayDate()
 
         val cached = com.example.cuidaleapp.utils.AppDiskCacheStore.loadTareasAtrasadas(solicitudId)
-        if (cached.isNotEmpty()) {
-            _tareasAtrasadas.value = cached
-        }
+        _tareasAtrasadas.value = cached
 
         atrasadasListener = db.collection("solicitudes").document(solicitudId)
             .collection("registros_tareas")
@@ -160,9 +173,7 @@ class TareasViewModel : ViewModel() {
         registrosListener?.remove()
 
         val cached = com.example.cuidaleapp.utils.AppDiskCacheStore.loadTareasDelDia(solicitudId, fecha)
-        if (cached.isNotEmpty()) {
-            _tareasHoy.value = cached
-        }
+        _tareasHoy.value = cached
 
         registrosListener = db.collection("solicitudes").document(solicitudId)
             .collection("registros_tareas")
@@ -253,6 +264,7 @@ class TareasViewModel : ViewModel() {
                 val sinEvidencia = completada && exigirFoto && fotoUrl.isBlank()
                 val updates = mutableMapOf<String, Any?>(
                     "completada" to completada,
+                    "tomaNoAdministrada" to false,
                     "completadaPor" to if (completada) userId else "",
                     "fechaCompletado" to (if (completada) ahora else null),
                     "notas" to notas,
@@ -388,16 +400,25 @@ class TareasViewModel : ViewModel() {
         ref.setValue(msg)
     }
 
-    fun postergarTarea(solicitudId: String, registroId: String, motivo: String, userId: String, titulo: String, otherUid: String) {
+    fun postergarTarea(
+        solicitudId: String,
+        registroId: String,
+        motivo: String,
+        userId: String,
+        titulo: String,
+        otherUid: String,
+        tomaNoAdministrada: Boolean = false
+    ) {
         viewModelScope.launch {
             try {
                 val ahora = Timestamp.now()
                 val updates = mapOf(
                     "postergada" to true,
+                    "tomaNoAdministrada" to tomaNoAdministrada,
                     "motivoPostergacion" to motivo,
                     "fechaPostergacion" to ahora,
                     "completada" to false,
-                    "notas" to "Postergada: $motivo"
+                    "notas" to if (tomaNoAdministrada) motivo else "Postergada: $motivo"
                 )
                 db.collection("solicitudes").document(solicitudId)
                     .collection("registros_tareas").document(registroId)
@@ -405,10 +426,11 @@ class TareasViewModel : ViewModel() {
 
                 if (otherUid.isNotEmpty()) {
                     val hora = SimpleDateFormat("HH:mm", Locale.getDefault()).format(ahora.toDate())
-                    val texto = "Tarea postergada ($hora): $titulo\nMotivo: $motivo"
+                    val estado = if (tomaNoAdministrada) "Medicamento no administrado" else "Tarea postergada"
+                    val observacion = if (motivo.isBlank()) "" else "\nObservación: $motivo"
+                    val texto = "$estado ($hora): $titulo$observacion"
                     enviarMensajeSistemaChat(userId, otherUid, texto)
-                    
-                    enviarNotificacionAUsuario(otherUid, userId, "tarea_postergada", "Tarea Postergada", texto, mapOf("solicitudId" to solicitudId, "registroId" to registroId))
+                    enviarNotificacionAUsuario(otherUid, userId, "tarea_postergada", estado, texto, mapOf("solicitudId" to solicitudId, "registroId" to registroId))
                 }
             } catch (e: Exception) {
                 _error.value = "Error al postergar: ${e.localizedMessage}"
@@ -538,14 +560,18 @@ class TareasViewModel : ViewModel() {
                                 id = regId, tareaId = tarea.id, solicitudId = solicitudId,
                                 fecha = today, horarioPrevisto = horario, titulo = tarea.titulo,
                                 tipo = tarea.tipo, descripcion = tarea.descripcion,
-                                frecuencia = tarea.frecuencia, exigirFoto = fotoRequerida
+                                frecuencia = tarea.frecuencia, exigirFoto = fotoRequerida,
+                                dosis = tarea.dosis, unidades = tarea.unidades,
+                                viaAdministracion = tarea.viaAdministracion
                             )
                             batch.set(solRef.collection("registros_tareas").document(regId), registro)
-                        } else if (!existing.completada) {
+                        } else if (!existing.completada && !existing.postergada) {
                             batch.update(solRef.collection("registros_tareas").document(existing.id), mapOf(
                                 "titulo" to tarea.titulo, "horarioPrevisto" to horario,
                                 "descripcion" to tarea.descripcion, "tipo" to tarea.tipo.name,
-                                "exigirFoto" to fotoRequerida
+                                "exigirFoto" to fotoRequerida, "frecuencia" to tarea.frecuencia.name,
+                                "dosis" to tarea.dosis, "unidades" to tarea.unidades,
+                                "viaAdministracion" to tarea.viaAdministracion
                             ))
                         }
                     }
@@ -570,6 +596,7 @@ class TareasViewModel : ViewModel() {
 
     fun cargarTareasServicio(solicitudId: String) {
         tareasListener?.remove()
+        _tareasPlantilla.value = emptyList()
         tareasListener = db.collection("solicitudes").document(solicitudId)
             .collection("tareas_servicio")
             .addSnapshotListener { snapshot, _ ->
@@ -582,6 +609,7 @@ class TareasViewModel : ViewModel() {
     fun agregarTareaAServicio(
         solicitudId: String,
         tarea: Tarea,
+        activa: Boolean? = null,
         alGuardar: ((Boolean) -> Unit)? = null
     ) {
         viewModelScope.launch {
@@ -604,8 +632,9 @@ class TareasViewModel : ViewModel() {
                         maxOf(fechaActual, fechaBase ?: fechaActual).plusDays(1).toString()
                     } else hoy
                     val previa = if (anterior != null && anterior.vigenteDesde > hoy) anterior.versionAnterior else anterior
-                    tx.set(ref, tarea.copy(
-                        activa = true, vigenteDesde = vigente,
+                    val programacion = if (activa != null) anterior ?: error("La programación ya no existe") else tarea
+                    tx.set(ref, programacion.copy(
+                        activa = activa ?: anterior?.activa ?: true, vigenteDesde = vigente,
                         versionAnterior = if (enCurso) previa?.copy(versionAnterior = null) else null
                     ))
                     enCurso

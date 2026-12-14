@@ -122,6 +122,10 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun solicitudesVisiblesRepresentante(solicitudes: List<SolicitudCuidado>): List<SolicitudCuidado> =
+        solicitudes.filter { it.estado != "finalizada" || it.resenaPendienteRepresentante }
+            .sortedWith(compareByDescending<SolicitudCuidado> { it.resenaPendienteRepresentante }.thenByDescending { it.createdAt })
+
     private fun listenAsRepresentante(uid: String) {
         solicitudesListener?.remove()
         solicitudesListener = db.collection("solicitudes")
@@ -129,13 +133,11 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
             .addSnapshotListener { snapshot, error ->
                 if (error != null) return@addSnapshotListener
                 if (snapshot != null) {
-                    val list = snapshot.toObjects(SolicitudCuidado::class.java)
-                        .filter { it.estado != "finalizada" || it.resenaPendienteRepresentante }
-                        .sortedWith(compareByDescending<SolicitudCuidado> { it.resenaPendienteRepresentante }.thenByDescending { it.createdAt })
+                    val list = solicitudesVisiblesRepresentante(snapshot.toObjects(SolicitudCuidado::class.java))
                     _misSolicitudes.value = list
                     cargarFotosRepresentantes(list.map { it.representanteUid })
 
-                    listenToPostulaciones(list.map { it.id })
+                    listenToPostulaciones(list.filter { it.estado == "abierta" }.map { it.id })
                 }
             }
     }
@@ -166,12 +168,10 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                 val snapshot = db.collection("solicitudes")
                     .whereEqualTo("representanteUid", uid)
                     .get().await()
-                val list = snapshot.toObjects(SolicitudCuidado::class.java)
-                    .filter { it.estado != "finalizada" || it.resenaPendienteRepresentante }
-                    .sortedWith(compareByDescending<SolicitudCuidado> { it.resenaPendienteRepresentante }.thenByDescending { it.createdAt })
+                val list = solicitudesVisiblesRepresentante(snapshot.toObjects(SolicitudCuidado::class.java))
                 _misSolicitudes.value = list
                 
-                val solIds = list.map { it.id }
+                val solIds = list.filter { it.estado == "abierta" }.map { it.id }
                 if (solIds.isNotEmpty()) {
                     val postSnapshot = db.collection("postulaciones")
                         .whereIn("solicitudId", solIds.take(10))
@@ -335,7 +335,7 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                     tarifaHoraReferencia = tarifaHoraReferencia,
                     estadoAcuerdo = estadoAcuerdo,
                     propuestaPrecio = propuestaPrecio,
-                    acuerdoAceptadoRepresentante = (estadoAcuerdo == "acordado"),
+                    acuerdoAceptadoRepresentante = estadoAcuerdo == "acordado" || (cuidadorUid != null && estadoAcuerdo == "negociando"),
                     cuidadorUid = cuidadorUid,
                     cuidadorNombre = cuidadorNombre,
                     cuidadorFoto = cuidadorFoto,
@@ -417,42 +417,15 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
      * El cuidador o representante acepta el precio propuesto. Si ambos aceptan,
      * la solicitud queda acordada y lista para iniciar el cuidado.
      */
-    fun aceptarPrecio(solicitudId: String, rol: String, onReady: () -> Unit = {}) {
+    fun aceptarPrecio(solicitudId: String, onReady: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             try {
-                val docRef = db.collection("solicitudes").document(solicitudId)
-                val snap = docRef.get().await()
-                val sol = snap.toObject(SolicitudCuidado::class.java) ?: return@launch
-                val esRepresentante = rol == "representante"
-                val esCuidador = rol == "cuidador"
-                val updates = hashMapOf<String, Any>()
-                if (esRepresentante) {
-                    updates["acuerdoAceptadoRepresentante"] = true
-                }
-                if (esCuidador) {
-                    updates["acuerdoAceptadoCuidador"] = true
-                    if (sol.cuidadorUid.isNullOrBlank()) {
-                        updates["cuidadorUid"] = currentUid.orEmpty()
-                    }
-                }
-                
-                val finalCuidadorUid = if (esCuidador && sol.cuidadorUid.isNullOrBlank()) currentUid.orEmpty() else (sol.cuidadorUid ?: "")
-                val nuevoCuidadorAcepto = esCuidador || sol.acuerdoAceptadoCuidador
-                val nuevoRepAcepto = esRepresentante || sol.acuerdoAceptadoRepresentante || finalCuidadorUid.isNotBlank()
-                val ambosAceptan = nuevoCuidadorAcepto && nuevoRepAcepto
-
-                if (ambosAceptan) {
-                    updates["estadoAcuerdo"] = "acordado"
-                    updates["propuestaPrecio"] = sol.tarifaHora
-                    if (finalCuidadorUid.isNotBlank()) {
-                        updates["estado"] = "cerrada"
-                        updates["aceptadoAt"] = Timestamp.now()
-                    }
-                }
-                docRef.update(updates).await()
+                FirebaseFunctionsApi.aceptarPropuesta(solicitudId)
                 onReady()
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
                 android.util.Log.e("SolicitudViewModel", "Error al aceptar solicitud", e)
+                onError(mensajeError(e, "No se pudo aceptar la propuesta. Intenta nuevamente."))
             }
         }
     }
@@ -761,6 +734,10 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         onSuccess: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
+        if (solicitud.cuidadorUid.isNullOrBlank()) {
+            onError("Asigna un cuidador antes de gestionar propuestas.")
+            return
+        }
         viewModelScope.launch {
             try {
                 com.example.cuidaleapp.utils.FirebaseFunctionsApi.proponerCambioHorario(solicitud.id, modificacion)
@@ -780,6 +757,10 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         onSuccess: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
+        if (solicitud.cuidadorUid.isNullOrBlank()) {
+            onError("Asigna un cuidador antes de gestionar propuestas.")
+            return
+        }
         viewModelScope.launch {
             try {
                 com.example.cuidaleapp.utils.FirebaseFunctionsApi.responderCambioDia(
@@ -849,6 +830,10 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         onError: (String) -> Unit = {}
     ) {
         val uid = currentUid ?: return
+        if (solicitud.cuidadorUid.isNullOrBlank()) {
+            onError("Asigna un cuidador antes de gestionar propuestas.")
+            return
+        }
         viewModelScope.launch {
             try {
                 val esRep = uid == solicitud.representanteUid
@@ -880,6 +865,10 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         onError: (String) -> Unit = {}
     ) {
         val uid = currentUid ?: return
+        if (solicitud.cuidadorUid.isNullOrBlank()) {
+            onError("Asigna un cuidador antes de gestionar propuestas.")
+            return
+        }
         viewModelScope.launch {
             try {
                 val propuesta = solicitud.frecuenciaPagoPropuesta ?: solicitud.frecuenciaPago

@@ -1,5 +1,7 @@
 package com.example.cuidaleapp.viewmodel
 
+import com.example.cuidaleapp.utils.normalizarAlergias
+
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
@@ -110,6 +112,14 @@ class FichaViewModel(application: Application) : AndroidViewModel(application) {
 
                 if (profileDoc.exists()) {
                     val data = profileDoc.data?.toMutableMap() ?: mutableMapOf()
+                    if (currentRole == "representante") {
+                        try {
+                            val salud = db.collection("fichas_salud_privada").document(user.uid).get().await()
+                            if (salud.exists()) data["alergias"] = normalizarAlergias(salud.get("alergias"))
+                        } catch (e: com.google.firebase.firestore.FirebaseFirestoreException) {
+                            android.util.Log.w("FichaViewModel", "No se pudo cargar el registro privado de alergias", e)
+                        }
+                    }
                     _state.value = FichaState.View(data)
                     
                     listenToTareas(user.uid)
@@ -229,6 +239,7 @@ class FichaViewModel(application: Application) : AndroidViewModel(application) {
         comunasPreferencia: List<String> = emptyList(),
         horariosPreferencia: List<String> = emptyList(),
         shouldDeletePhoto: Boolean = false,
+        alergiasActualizadas: List<String>? = null,
         onSuccess: () -> Unit = {}
     ) {
         val user = auth.currentUser ?: return
@@ -295,10 +306,15 @@ class FichaViewModel(application: Application) : AndroidViewModel(application) {
                     "activa" to true,
                     "ultima_actualizacion" to Timestamp.now()
                 )
-                db.collection("fichas").document(user.uid).set(data, com.google.firebase.firestore.SetOptions.merge()).await()
-
+                val fichaRef = db.collection("fichas").document(user.uid)
                 val batch = db.batch()
-                val tareasRef = db.collection("fichas").document(user.uid).collection("tareas_plantilla")
+                batch.set(fichaRef, data, com.google.firebase.firestore.SetOptions.merge())
+                alergiasActualizadas?.let {
+                    batch.set(db.collection("fichas_salud_privada").document(user.uid), mapOf("alergias" to normalizarAlergias(it)))
+                    // Elimina el valor legado del documento compartido cuando se guarda la lista privada.
+                    batch.update(fichaRef, "alergias", com.google.firebase.firestore.FieldValue.delete())
+                }
+                val tareasRef = fichaRef.collection("tareas_plantilla")
                 
                 val oldTareas = db.collection("fichas").document(user.uid).collection("tareas_plantilla").get().await()
                 oldTareas.documents.forEach { batch.update(it.reference, "activa", false) }

@@ -1,5 +1,7 @@
 package com.example.cuidaleapp.ui.screens
 
+import com.example.cuidaleapp.utils.normalizarAlergias
+
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -195,10 +197,19 @@ fun FichaScreen(
                                             onEdit = { viewModel.startEditing() }
                                         )
                                     } else {
+                                        if (role == "representante" && userData.uid.isNotBlank()) {
+                                            CuidadosEspecialesFicha(
+                                                uid = userData.uid,
+                                                cuidadosFicha = tareasPlantilla.filter { it.tipo in tiposCuidadosEspeciales },
+                                                accentColor = accentColor
+                                            )
+                                        }
                                         ProfileDetailView(
                                             role = role,
                                             data = targetState.data,
-                                            tareasPlantilla = tareasPlantilla,
+                                            tareasPlantilla = if (role == "representante") {
+                                                tareasPlantilla.filter { it.tipo !in tiposCuidadosEspeciales }
+                                            } else tareasPlantilla,
                                             showEditButton = isOnline,
                                             onEdit = { viewModel.startEditing() },
                                             onEditTasks = if (role == "representante" && isOnline) {
@@ -1358,6 +1369,9 @@ fun FamilyEditFlow(
     var enfermedadOtro by remember { mutableStateOf(initialData?.get("enfermedad_otro") as? String ?: "") }
     
     var condicionesExtra by remember { mutableStateOf(initialData?.get("condiciones") as? String ?: "") }
+    val alergiasIniciales = remember(initialData) { normalizarAlergias(initialData?.get("alergias")) }
+    var alergias by remember { mutableStateOf(alergiasIniciales) }
+    var alergiaNueva by remember { mutableStateOf("") }
     var selectedCommunesPref by remember { mutableStateOf(initialData?.get("comunas_preferencia") as? List<String> ?: emptyList()) }
     var selectedHorariosPref by remember { mutableStateOf(initialData?.get("horarios_preferencia") as? List<String> ?: emptyList()) }
     
@@ -1676,6 +1690,38 @@ fun FamilyEditFlow(
                         Spacer(modifier = Modifier.height(8.dp))
                         CuidaleTextField(value = enfermedadOtro, onValueChange = { enfermedadOtro = it }, placeholder = stringResource(R.string.ficha_disease_other_placeholder), containerColor = customColors.inputBackground, textColor = textColor)
                     }
+
+                    Spacer(Modifier.height(20.dp))
+                    InputFieldLabel(text = "Alergias", color = textColor)
+                    OutlinedTextField(
+                        value = alergiaNueva,
+                        onValueChange = { alergiaNueva = it },
+                        label = { Text("Nueva alergia (opcional)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            alergias = normalizarAlergias(alergias + alergiaNueva)
+                            alergiaNueva = ""
+                        },
+                        enabled = alergiaNueva.isNotBlank()
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Añadir alergia")
+                    }
+                    alergias.forEach { alergia ->
+                        ListItem(
+                            leadingContent = { Icon(Icons.Default.Warning, contentDescription = null) },
+                            headlineContent = { Text(alergia) },
+                            trailingContent = {
+                                IconButton(onClick = { alergias = alergias - alergia }) {
+                                    Icon(Icons.Default.Close, "Quitar alergia: $alergia")
+                                }
+                            }
+                        )
+                    }
                 }
             }
 
@@ -1771,6 +1817,8 @@ fun FamilyEditFlow(
                         condicionesExtra,
                         selectedCommunesPref, selectedHorariosPref,
                         shouldDeletePhoto = pendingDeletePhoto,
+                        alergiasActualizadas = normalizarAlergias(alergias + alergiaNueva)
+                            .takeIf { it != alergiasIniciales },
                         onSuccess = onFinishSuccess
                     )
                 },
@@ -1803,4 +1851,99 @@ fun TimePickerDialog(
             }
         }
     )
+}
+
+@Composable
+private fun CuidadosEspecialesFicha(
+    uid: String,
+    cuidadosFicha: List<Tarea>,
+    accentColor: Color
+) {
+    var planes by remember(uid) { mutableStateOf<List<SolicitudCuidado>?>(null) }
+    var errorPlanes by remember(uid) { mutableStateOf(false) }
+    val cuidadosPorPlan = remember(uid) { mutableStateMapOf<String, List<Tarea>>() }
+    val planesConError = remember(uid) { mutableStateMapOf<String, Boolean>() }
+    val db = remember { com.google.firebase.firestore.FirebaseFirestore.getInstance() }
+
+    DisposableEffect(uid) {
+        val listener = db.collection("solicitudes").whereEqualTo("representanteUid", uid)
+            .addSnapshotListener { documentos, error ->
+                errorPlanes = error != null
+                if (documentos != null) {
+                    planes = documentos.documents.mapNotNull { doc ->
+                        doc.toObject(SolicitudCuidado::class.java)?.copy(id = doc.id)
+                    }.filter { it.pacienteFichaId == uid && it.estado in setOf("abierta", "cerrada") }
+                        .sortedByDescending { it.createdAt }
+                }
+            }
+        onDispose { listener.remove() }
+    }
+
+    val planesVigentes = planes.orEmpty()
+    planesVigentes.forEach { plan ->
+        key(plan.id) {
+            DisposableEffect(plan.id) {
+                val listener = db.collection("solicitudes").document(plan.id)
+                    .collection("tareas_servicio").whereIn("tipo", tiposCuidadosEspeciales.map { it.name })
+                    .addSnapshotListener { documentos, error ->
+                        planesConError[plan.id] = error != null
+                        if (documentos != null) cuidadosPorPlan[plan.id] = documentos.toObjects(Tarea::class.java)
+                    }
+                onDispose {
+                    listener.remove()
+                    cuidadosPorPlan.remove(plan.id)
+                    planesConError.remove(plan.id)
+                }
+            }
+        }
+    }
+
+    FichaSectionCard(Icons.Default.Medication, "Cuidados especiales", accentColor) {
+        val hoy = com.example.cuidaleapp.utils.HorarioUtils.hoyChile().toString()
+        val planesVisibles = planesVigentes.mapNotNull { plan ->
+            val medicamentos = cuidadosPorPlan[plan.id].orEmpty().filter { tarea ->
+                tarea.activa || (tarea.vigenteDesde > hoy && tarea.versionAnterior?.activa == true)
+            }.sortedBy { it.horarioInicio }
+            if (medicamentos.isEmpty()) null else plan to medicamentos
+        }
+        val idsDelPlan = cuidadosPorPlan.values.flatten().mapTo(mutableSetOf()) { it.id }
+        val cuidadosSoloFicha = cuidadosFicha.filterNot { it.id in idsDelPlan }
+        val colores = MaterialTheme.colorScheme
+        planesVisibles.forEach { (plan, medicamentos) ->
+            if (planesVigentes.size > 1) {
+                    val fecha = plan.fechaInicio?.let { com.example.cuidaleapp.utils.HorarioUtils.timestampToLocalDate(it) }
+                    Text(
+                        if (fecha != null) "Plan desde el ${PeriodoPrueba.fecha(fecha.toString())}"
+                        else plan.horarioStr.ifBlank { "Plan de cuidados" },
+                        style = MaterialTheme.typography.labelLarge
+                    )
+            }
+            medicamentos.forEach { medicamento ->
+                    TaskItemCardInView(medicamento, accentColor, colores.onSurface, colores.onSurfaceVariant)
+                    if (medicamento.vigenteDesde > hoy) {
+                        val fecha = PeriodoPrueba.fecha(medicamento.vigenteDesde)
+                        Text(
+                            if (medicamento.activa) "Programación vigente desde el $fecha" else "Se pausa el $fecha",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colores.onSurfaceVariant
+                        )
+                    }
+            }
+        }
+        if (cuidadosSoloFicha.isNotEmpty()) {
+            if (planesVisibles.isNotEmpty()) {
+                Text("Cuidados de la ficha", style = MaterialTheme.typography.labelLarge)
+            }
+            cuidadosSoloFicha.forEach {
+                TaskItemCardInView(it, accentColor, colores.onSurface, colores.onSurfaceVariant)
+            }
+        }
+        val estado = when {
+            errorPlanes || planesConError.values.any { it } -> "No se pudieron cargar todos los cuidados del plan."
+            planes == null || planesVigentes.any { it.id !in cuidadosPorPlan } -> "Cargando cuidados…"
+            planesVisibles.isEmpty() && cuidadosSoloFicha.isEmpty() -> "Sin cuidados especiales programados."
+            else -> null
+        }
+        estado?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
 }

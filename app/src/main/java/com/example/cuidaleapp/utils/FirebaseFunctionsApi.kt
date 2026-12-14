@@ -139,6 +139,11 @@ object FirebaseFunctionsApi {
             .call(mapOf("solicitudId" to solicitudId, "accion" to accion) + extra)
             .await().data as? Map<*, *>
 
+    suspend fun aceptarPropuesta(solicitudId: String) {
+        val respuesta = accionContrato(solicitudId, "aceptar_propuesta")
+        check(respuesta?.get("aceptada") == true) { "El servidor no confirmó la aceptación de la propuesta." }
+    }
+
     /** Término inmediato (unilateral o por bloqueo). Conserva cobros e historial; el backend valida turnos en curso. */
     /** Acciones del período de prueba (aceptar, rechazar, cancelar, confirmar y extender). Las valida el backend. */
     suspend fun accionPrueba(solicitudId: String, accion: String, extra: Map<String, Any?> = emptyMap()) {

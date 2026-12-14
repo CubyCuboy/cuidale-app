@@ -757,6 +757,38 @@ const moverInicioPrueba = (dias) => store.set(`solicitudes/${SOL}`, {
   ...store.get(`solicitudes/${SOL}`), prueba: { ...prueba(), inicio: masDias(dias) }
 });
 
+test("Propuesta dirigida: el cuidador asignado la acepta y luego inicia la prueba por separado", async () => {
+  const ruta = `solicitudes/${SOL}`;
+  conPrueba(3, {
+    estado: "abierta", estadoAcuerdo: "negociando",
+    acuerdoAceptadoRepresentante: false, acuerdoAceptadoCuidador: false
+  });
+  await assert.rejects(accion("tercero", "aceptar_propuesta"), { code: "permission-denied" });
+  await assert.rejects(accion(CUI, "aceptar_prueba"), { code: "failed-precondition" });
+  await accion(REP, "aceptar_propuesta");
+  assert.equal(store.get(ruta).estado, "abierta");
+
+  assert.equal((await accion(CUI, "aceptar_propuesta")).estado, "cerrada");
+  assert.equal(store.get(ruta).estadoAcuerdo, "acordado");
+  assert.equal(store.get(ruta).propuestaPrecio, 9000);
+  assert.equal(store.get(ruta).periodoPrueba.cantidad, 3);
+  assert.equal(prueba(), undefined);
+  assert.equal((await accion(CUI, "aceptar_propuesta")).estado, "cerrada");
+  await accion(CUI, "aceptar_prueba");
+  assert.equal(prueba().estado, "en_curso");
+});
+
+test("Propuesta: una contraoferta del cuidador espera al representante", async () => {
+  const ruta = `solicitudes/${SOL}`;
+  conPrueba(3, {
+    estado: "abierta", estadoAcuerdo: "negociando",
+    acuerdoAceptadoRepresentante: false, acuerdoAceptadoCuidador: true
+  });
+  assert.equal((await accion(CUI, "aceptar_propuesta")).estado, "abierta");
+  assert.equal(store.get(ruta).acuerdoAceptadoRepresentante, false);
+  assert.equal((await accion(REP, "aceptar_propuesta")).estado, "cerrada");
+});
+
 test("Prueba: el cuidador acepta las condiciones y recién ahí puede iniciar turnos", async () => {
   conPrueba(5);
   await assert.rejects(accion(CUI, "iniciar"), /condiciones del período de prueba/);

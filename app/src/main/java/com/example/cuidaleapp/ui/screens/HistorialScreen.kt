@@ -38,7 +38,8 @@ fun HistorialScreen(
     viewModel: SolicitudViewModel,
     userData: UserData,
     onNavigateBack: () -> Unit,
-    onViewProfile: (String) -> Unit
+    onViewProfile: (String) -> Unit,
+    onViewSolicitud: (String) -> Unit
 ) {
     val historial by viewModel.historial.collectAsState()
     
@@ -139,7 +140,8 @@ fun HistorialScreen(
                         HistorialCard(
                             item = item,
                             role = userData.rol,
-                            onViewProfile = { uid -> onViewProfile(uid) },
+                            onViewProfile = onViewProfile,
+                            onViewSolicitud = { onViewSolicitud(item.solicitudId.ifBlank { item.id }) },
                             modifier = Modifier.animateItem(),
                             viewModel = viewModel,
                             turnos = turnos?.get(item.id) ?: if (turnos != null) emptyList() else null,
@@ -158,6 +160,7 @@ private fun HistorialCard(
     item: HistorialServicio,
     role: String,
     onViewProfile: (String) -> Unit,
+    onViewSolicitud: () -> Unit,
     viewModel: SolicitudViewModel,
     turnos: List<TurnoHistorico>?,
     errorTurnos: Boolean,
@@ -223,6 +226,7 @@ private fun HistorialCard(
                     Text("${fechaLocal(turno.fecha)}  ·  ${duracion(turno.minutos)}", style = MaterialTheme.typography.bodySmall)
                 }
                 PagosContrato(item)
+                TextButton(onClick = onViewSolicitud) { Text("Ver solicitud") }
                 TextButton(onClick = { onViewProfile(if (rep) item.cuidadorUid else item.representanteUid) }) {
                     Text(if (rep) "Ver perfil del cuidador" else "Ver perfil del representante")
                 }

@@ -2074,6 +2074,45 @@ exports.revisarTerminosContrato = onSchedule(
   revisarTerminos
 );
 
+async function aceptarPropuestaServicio(uid, solicitudId) {
+  const ref = db().collection("solicitudes").doc(solicitudId);
+  return db().runTransaction(async (tx) => {
+    const sol = (await tx.get(ref)).data();
+    if (!sol?.cuidadorUid || ![sol.representanteUid, sol.cuidadorUid].includes(uid)) {
+      throw new HttpsError("permission-denied", "Solo las partes de una propuesta dirigida pueden aceptarla.");
+    }
+    if (sol.estado === "cerrada" && sol.estadoAcuerdo === "acordado") {
+      return { aceptada: true, estado: sol.estado };
+    }
+    if (sol.estado !== "abierta" || sol.estadoAcuerdo !== "negociando") {
+      throw new HttpsError("failed-precondition", "Esta propuesta ya no está pendiente de aceptación.");
+    }
+    const tarifa = sol.tarifaHora;
+    if (!Number.isSafeInteger(tarifa) || tarifa <= 0) {
+      throw new HttpsError("failed-precondition", "La propuesta no tiene una tarifa válida.");
+    }
+
+    const esRepresentante = uid === sol.representanteUid;
+    const esOfertaInicial = !sol.acuerdoAceptadoRepresentante && !sol.acuerdoAceptadoCuidador;
+    const representanteAcepta = esRepresentante || sol.acuerdoAceptadoRepresentante === true || esOfertaInicial;
+    const cuidadorAcepta = !esRepresentante || sol.acuerdoAceptadoCuidador === true;
+    const cambios = {
+      acuerdoAceptadoRepresentante: representanteAcepta,
+      acuerdoAceptadoCuidador: cuidadorAcepta
+    };
+    if (representanteAcepta && cuidadorAcepta) {
+      Object.assign(cambios, {
+        estado: "cerrada",
+        estadoAcuerdo: "acordado",
+        propuestaPrecio: tarifa,
+        aceptadoAt: admin.firestore.FieldValue.serverTimestamp()
+      });
+    }
+    tx.update(ref, cambios);
+    return { aceptada: true, estado: cambios.estado || sol.estado };
+  });
+}
+
 exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
   const uid = requireAuth(req);
   const d = req.data || {};
@@ -2083,6 +2122,7 @@ exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
     if (["consultar_termino", "proponer_termino", "aceptar_termino", "revisar_termino"].includes(d.accion)) {
       return gestionarTerminoContrato(uid, solicitudId, d);
     }
+    if (d.accion === "aceptar_propuesta") return aceptarPropuestaServicio(uid, solicitudId);
     if (d.accion === "terminar_inmediato") return terminarInmediato(uid, solicitudId, d);
     if (ACCIONES_PRUEBA.includes(d.accion)) return gestionarPrueba(uid, solicitudId, d);
     if (d.accion === "calificar_servicio") return calificarServicio(uid, solicitudId, d);

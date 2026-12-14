@@ -28,6 +28,7 @@ import coil3.compose.AsyncImage
 import androidx.compose.ui.res.stringResource
 import com.example.cuidaleapp.R
 import com.example.cuidaleapp.models.Tarea
+import com.example.cuidaleapp.models.tiposCuidadosEspeciales
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 
 @Composable
@@ -503,7 +504,19 @@ fun TaskItemCardInView(tarea: Tarea, accentColor: Color, textColor: Color, secon
         Spacer(modifier = Modifier.width(12.dp))
         Column {
             Text(tarea.titulo, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = textColor)
-            Text("${tarea.horarioInicio} — ${getFrecuenciaText(tarea)}", style = MaterialTheme.typography.labelSmall, color = secondaryTextColor)
+            val horas = (listOf(tarea.horarioInicio) + tarea.horariosAdicionales)
+                .filter(String::isNotBlank).distinct().sorted()
+            if (tarea.tipo in tiposCuidadosEspeciales) {
+                Text(getTipoTareaLabel(tarea.tipo), style = MaterialTheme.typography.labelMedium, color = secondaryTextColor)
+                val dosis = listOf(tarea.dosis, tarea.unidades).filter(String::isNotBlank).joinToString(" ")
+                if (dosis.isNotBlank()) Text(dosis, style = MaterialTheme.typography.bodySmall, color = textColor)
+                Text(getFrecuenciaText(tarea), style = MaterialTheme.typography.bodySmall, color = secondaryTextColor)
+                Spacer(Modifier.height(6.dp))
+                HorasDeToma(horas)
+            } else {
+                Text((horas + getFrecuenciaText(tarea)).joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall, color = secondaryTextColor)
+            }
         }
     }
 }
@@ -607,6 +620,8 @@ fun ProfileDataItem(
     val yesText = stringResource(R.string.profile_yes)
     val noText = stringResource(R.string.profile_no)
     val displayValue = when {
+        key == "alergias" && value is List<*> -> if (value.isEmpty()) "Sin alergias registradas"
+            else value.joinToString("\n") { "• $it" }
         value is List<*> -> if (value.all { it is Map<*, *> }) "" else value.joinToString(", ")
         value is Map<*, *> -> ""
         value is Boolean -> if (value) yesText else noText
@@ -874,5 +889,34 @@ fun SearchPreferencesFields(
                 onHorariosChanged(newList)
             }
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun HorasDeToma(horas: List<String>) {
+    if (horas.isEmpty()) {
+        Text("Sin horas configuradas", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } else {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            horas.forEach { hora ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ) {
+                    Text(
+                        hora,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
     }
 }

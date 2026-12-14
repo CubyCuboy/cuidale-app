@@ -7,8 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +16,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -208,7 +207,7 @@ fun getFrecuenciaOpcionLabel(frecuencia: FrecuenciaTarea): String {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TaskCreationScreen(
     onCancel: () -> Unit,
@@ -217,23 +216,25 @@ fun TaskCreationScreen(
     defaultType: TipoTarea = TipoTarea.OTRO,
     initialTarea: Tarea? = null,
     existingTasks: List<Tarea> = emptyList(),
-    mostrarCategoriaMedicamento: Boolean = true
+    categorias: List<TipoTarea> = TipoTarea.entries,
+    puedeGuardar: Boolean = true,
+    guardando: Boolean = false
 ) {
-    var titulo by remember { mutableStateOf(initialTarea?.titulo ?: "") }
-    var descripcion by remember { mutableStateOf(initialTarea?.descripcion ?: "") }
-    var tipo by remember { mutableStateOf(initialTarea?.tipo ?: defaultType) }
-    var frecuencia by remember { mutableStateOf(initialTarea?.frecuencia ?: FrecuenciaTarea.DIARIA) }
-    var diasSeleccionados by remember { mutableStateOf<List<Int>>(initialTarea?.diasSeleccionados ?: emptyList()) }
-    var mesesSeleccionados by remember { mutableStateOf<List<Int>>(initialTarea?.mesesSeleccionados ?: emptyList()) }
+    var titulo by rememberSaveable { mutableStateOf(initialTarea?.titulo ?: "") }
+    var descripcion by rememberSaveable { mutableStateOf(initialTarea?.descripcion ?: "") }
+    var tipo by rememberSaveable { mutableStateOf(initialTarea?.tipo ?: defaultType) }
+    var frecuencia by rememberSaveable { mutableStateOf(initialTarea?.frecuencia ?: FrecuenciaTarea.DIARIA) }
+    var diasSeleccionados by rememberSaveable { mutableStateOf<List<Int>>(initialTarea?.diasSeleccionados ?: emptyList()) }
+    var mesesSeleccionados by rememberSaveable { mutableStateOf<List<Int>>(initialTarea?.mesesSeleccionados ?: emptyList()) }
     var showTimePicker by remember { mutableStateOf(false) }
     var showDuplicateAlert by remember { mutableStateOf(false) }
-    var dosis by remember { mutableStateOf(initialTarea?.dosis ?: "") }
-    var unidades by remember { mutableStateOf(initialTarea?.unidades ?: "") }
-    var viaAdministracion by remember { mutableStateOf(initialTarea?.viaAdministracion ?: "") }
+    var dosis by rememberSaveable { mutableStateOf(initialTarea?.dosis ?: "") }
+    var unidades by rememberSaveable { mutableStateOf(initialTarea?.unidades ?: "") }
+    var viaAdministracion by rememberSaveable { mutableStateOf(initialTarea?.viaAdministracion ?: "") }
 
-    var fechaPuntual by remember { mutableStateOf(initialTarea?.fechaEspecifica.orEmpty()) }
-    var horarioStr by remember { mutableStateOf(initialTarea?.horarioInicio ?: "08:00") }
-    var horariosAdicionalesStr by remember { mutableStateOf(initialTarea?.horariosAdicionales?.joinToString(", ").orEmpty()) }
+    var fechaPuntual by rememberSaveable { mutableStateOf(initialTarea?.fechaEspecifica.orEmpty()) }
+    var horarioStr by rememberSaveable { mutableStateOf(initialTarea?.horarioInicio ?: "08:00") }
+    var horariosAdicionalesStr by rememberSaveable { mutableStateOf(initialTarea?.horariosAdicionales?.joinToString(", ").orEmpty()) }
 
     val customColors = CuidaleThemeExtras.customColors
     val isDark = customColors.isDark
@@ -296,373 +297,305 @@ fun TaskCreationScreen(
         }
     }
 
-    val neutralBg = if (isDark) Color(0xFF141519) else Color(0xFFEFF1F4)
-    val cardBg = if (isDark) Color(0xFF1E1F22) else Color.White
-    val fieldBg = if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFFF5F7F9)
-    val onCard = if (isDark) Color.White else Color.Black
-    val mutedText = if (isDark) Color.White.copy(alpha = 0.6f) else Color.Gray
+    val fieldBg = MaterialTheme.colorScheme.surfaceContainerLow
+    val mutedText = MaterialTheme.colorScheme.onSurfaceVariant
+    val idTarea = rememberSaveable { initialTarea?.id ?: UUID.randomUUID().toString() }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = neutralBg) {
+    Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
+            modifier = Modifier.widthIn(max = 600.dp).fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(horizontal = 20.dp, vertical = 16.dp)
         ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp),
-                shape = RoundedCornerShape(28.dp),
-                color = cardBg,
-                shadowElevation = 6.dp,
-                border = BorderStroke(1.dp, Color.Gray.copy(alpha = 0.12f))
-            ) {
-                Column(modifier = Modifier.padding(24.dp)) {
-                    // Header
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            color = accentColor.copy(alpha = 0.12f),
-                            shape = CircleShape,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = getIconForTaskType(tipo),
-                                    contentDescription = null,
-                                    tint = accentColor,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(16.dp))
-                        Column {
-                            Text(
-                                text = if (initialTarea == null) stringResource(R.string.task_new_title) else stringResource(R.string.task_edit_title),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Black,
-                                color = onCard
-                            )
-                            val hintText = when (tipo) {
-                                TipoTarea.MEDICACION -> "Incluye el medicamento y la dosis"
-                                TipoTarea.COMIDA -> "Describe la comida o el alimento"
-                                TipoTarea.HIGIENE -> "Detalla la rutina de higiene"
-                                TipoTarea.ACTIVIDAD -> "Describe la actividad que hay que realizar"
-                                TipoTarea.INYECCION -> "Detalla la inyección y cómo aplicarla"
-                                TipoTarea.CAMBIO_SUERO -> "Indica el proceso para el cambio de suero"
-                                TipoTarea.CAMBIO_POSTURA -> "Describe la postura y la frecuencia"
-                                TipoTarea.OTRO -> "Agrega los detalles que consideres útiles"
-                            }
-                            Text(hintText, style = MaterialTheme.typography.bodySmall, color = mutedText)
-                        }
-                    }
-
-                    TaskSectionDivider()
-
-                    // Categoría
-                    Spacer(Modifier.height(12.dp))
-                    InputFieldLabel(text = stringResource(R.string.task_category))
-                    Spacer(Modifier.height(8.dp))
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(TipoTarea.entries.filter { mostrarCategoriaMedicamento || it != TipoTarea.MEDICACION }) { item ->
-                            val selected = tipo == item
-                            Surface(
-                                onClick = { tipo = item },
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (selected) accentColor else fieldBg,
-                                border = if (selected) null else BorderStroke(1.dp, Color.Gray.copy(alpha = 0.15f)),
-                                modifier = Modifier.height(44.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        getIconForTaskType(item),
-                                        null,
-                                        tint = if (selected) Color.White else mutedText,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        getTipoTareaLabel(item),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (selected) Color.White else mutedText
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Título
-                    Spacer(Modifier.height(16.dp))
-                    InputFieldLabel(text = stringResource(R.string.task_title))
-                    Spacer(Modifier.height(8.dp))
-                    CuidaleTextField(
-                        value = titulo,
-                        onValueChange = { titulo = it },
-                        placeholder = titlePlaceholder,
-                        containerColor = fieldBg
-                    )
-
-                    if (tipo == TipoTarea.MEDICACION || tipo == TipoTarea.INYECCION || tipo == TipoTarea.CAMBIO_SUERO) {
-                        TaskSectionDivider()
-                        Spacer(Modifier.height(16.dp))
-                        InputFieldLabel(text = stringResource(R.string.task_detail_section_title))
-                        Spacer(Modifier.height(8.dp))
-                        InputFieldLabel(text = stringResource(R.string.task_detail_dosis))
-                        Spacer(Modifier.height(8.dp))
-                        CuidaleTextField(
-                            value = dosis,
-                            onValueChange = { dosis = it },
-                            placeholder = "Ej: 500 mg",
-                            containerColor = fieldBg
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        InputFieldLabel(text = stringResource(R.string.task_detail_unidades))
-                        Spacer(Modifier.height(8.dp))
-                        CuidaleTextField(
-                            value = unidades,
-                            onValueChange = { unidades = it },
-                            placeholder = "Ej: 2 cápsulas",
-                            containerColor = fieldBg
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        InputFieldLabel(text = stringResource(R.string.task_detail_via))
-                        Spacer(Modifier.height(8.dp))
-                        val viaOptions = listOf("Oral", "Con alimentos", "Antes de comer", "Después de comer", "Subcutánea", "Intramuscular", "Intravenosa", "Tópica", "Inhalada")
-                        CuidaleExposedDropdown(
-                            label = "",
-                            options = viaOptions,
-                            selectedOption = if (viaAdministracion in viaOptions) viaAdministracion else viaOptions.first(),
-                            onOptionSelected = { viaAdministracion = it }
-                        )
-                    }
-
-                    // Horario + Frecuencia
-                    Spacer(Modifier.height(16.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            InputFieldLabel(text = stringResource(R.string.task_schedule))
-                            Surface(
-                                onClick = { showTimePicker = true },
-                                color = fieldBg,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, Color.Gray.copy(alpha = 0.1f)),
-                                modifier = Modifier.fillMaxWidth().height(52.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxSize(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(Icons.Default.Schedule, null, tint = accentColor, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(horarioStr, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge, color = onCard)
-                                }
-                            }
-                        }
-                        if (mostrarCategoriaMedicamento) Column(modifier = Modifier.weight(1.2f)) {
-                            InputFieldLabel(text = stringResource(R.string.task_frequency))
-                            CuidaleExposedDropdown(
-                                label = "",
-                                options = frecuenciaOptions,
-                                selectedOption = getFrecuenciaOpcionLabel(frecuencia),
-                                onOptionSelected = {
-                                    val indice = frecuenciaOptions.indexOf(it)
-                                    if (indice >= 0) frecuencia = FrecuenciaTarea.entries[indice]
-                                }
-                            )
-                        }
-                    }
-
-                    if (mostrarCategoriaMedicamento && frecuencia == FrecuenciaTarea.UNA_VEZ) {
-                        OutlinedTextField(
-                            value = fechaPuntual,
-                            onValueChange = { fechaPuntual = it.take(10) },
-                            label = { Text("Fecha (AAAA-MM-DD)") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true
-                        )
-                    }
-                    if (mostrarCategoriaMedicamento && frecuencia == FrecuenciaTarea.SEMANAL) {
-                        TaskSectionDivider()
-                        Spacer(Modifier.height(16.dp))
-                        InputFieldLabel(text = stringResource(R.string.task_repeat_days))
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            (1..7).forEach { day ->
-                                val selected = diasSeleccionados.contains(day)
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .aspectRatio(1f)
-                                        .clip(CircleShape)
-                                        .background(if (selected) accentColor else fieldBg)
-                                        .border(1.dp, if (selected) Color.Transparent else Color.Gray.copy(alpha = 0.15f), CircleShape)
-                                        .clickable {
-                                            diasSeleccionados = if (selected) diasSeleccionados - day else diasSeleccionados + day
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        dayToName(day).take(1),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (selected) Color.White else mutedText
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (mostrarCategoriaMedicamento && frecuencia == FrecuenciaTarea.MENSUAL) {
-                        TaskSectionDivider()
-                        Spacer(Modifier.height(16.dp))
-                        val allMonths = (1..12).toList()
-                        InputFieldLabel(text = stringResource(R.string.task_months))
-                        Spacer(Modifier.height(8.dp))
-                        Column {
-                            allMonths.chunked(4).forEach { rowMonths ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    rowMonths.forEach { month ->
-                                        val selected = mesesSeleccionados.contains(month)
-                                        Surface(
-                                            onClick = {
-                                                mesesSeleccionados = if (selected) mesesSeleccionados - month else mesesSeleccionados + month
-                                            },
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.weight(1f).height(38.dp),
-                                            color = if (selected) accentColor else fieldBg,
-                                            border = BorderStroke(1.dp, if (selected) Color.Transparent else Color.Gray.copy(alpha = 0.15f))
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text(
-                                                    monthToName(month),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = if (selected) Color.White else mutedText
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                Spacer(Modifier.height(6.dp))
-                            }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        InputFieldLabel(text = stringResource(R.string.task_dias_mensuales))
-                        Spacer(Modifier.height(8.dp))
-                        Column {
-                            (1..31).toList().chunked(7).forEach { rowDays ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    rowDays.forEach { day ->
-                                        val selected = diasSeleccionados.contains(day)
-                                        Surface(
-                                            onClick = {
-                                                diasSeleccionados = if (selected) diasSeleccionados - day else diasSeleccionados + day
-                                            },
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.weight(1f).height(38.dp),
-                                            color = if (selected) accentColor else fieldBg,
-                                            border = BorderStroke(1.dp, if (selected) Color.Transparent else Color.Gray.copy(alpha = 0.15f))
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text(
-                                                    day.toString(),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (selected) Color.White else mutedText
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                Spacer(Modifier.height(6.dp))
-                            }
-                        }
-                    }
-
-                    // Notas
-                    TaskSectionDivider()
-                    Spacer(Modifier.height(16.dp))
-                    InputFieldLabel(text = stringResource(R.string.task_notes))
-                    Spacer(Modifier.height(8.dp))
-                    CuidaleTextField(
-                        value = descripcion,
-                        onValueChange = { descripcion = it },
-                        placeholder = dynamicPlaceholder,
-                        singleLine = false,
-                        modifier = Modifier.height(84.dp),
-                        containerColor = fieldBg
-                    )
-
-                    // Action row
-                    TaskSectionDivider()
-                    Spacer(Modifier.height(16.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TextButton(
-                            onClick = onCancel,
-                            modifier = Modifier.weight(1f).height(52.dp)
-                        ) { Text(stringResource(R.string.action_cancel), color = mutedText, fontWeight = FontWeight.Bold) }
-
-                        HardShadowButton(
-                            text = stringResource(R.string.task_save),
-                            onClick = {
-                                val isDuplicate = existingTasks.any {
-                                    it.titulo.equals(titulo, ignoreCase = true) && it.id != initialTarea?.id
-                                }
-
-                                if (isDuplicate) {
-                                    showDuplicateAlert = true
-                                } else {
-                                    val tarea = Tarea(
-                                        id = initialTarea?.id ?: UUID.randomUUID().toString(),
-                                        titulo = titulo,
-                                        descripcion = descripcion,
-                                        tipo = tipo,
-                                        frecuencia = frecuencia,
-                                        fechaEspecifica = fechaPuntual.takeIf { frecuencia == FrecuenciaTarea.UNA_VEZ },
-                                        exigirFoto = initialTarea?.exigirFoto ?: false,
-                                        horarioInicio = horarioStr,
-                                        horariosAdicionales = horariosAdicionalesStr.split(",")
-                                            .map { it.trim() }.filter { it.matches(Regex("(?:[01]\\d|2[0-3]):[0-5]\\d")) }.distinct(),
-                                        diasSeleccionados = diasSeleccionados,
-                                        mesesSeleccionados = mesesSeleccionados,
-                                        dosis = dosis,
-                                        unidades = unidades,
-                                        viaAdministracion = viaAdministracion,
-                                        activa = true
-                                    )
-                                    onConfirm(tarea)
-                                    onCancel()
-                                }
-                            },
-                            enabled = titulo.isNotBlank() && (frecuencia != FrecuenciaTarea.UNA_VEZ ||
-                                runCatching { java.time.LocalDate.parse(fechaPuntual) }.isSuccess),
-                            modifier = Modifier.weight(1.5f).height(52.dp),
-                            containerColor = accentColor,
-                            contentColor = Color.White,
-                            shadowColor = accentColor.copy(alpha = 0.25f),
-                            isDark = isDark
+            EncabezadoFormularioCuidado(
+                titulo = if (categorias.size == 1) getTipoTareaLabel(tipo) else "Qué hay que hacer",
+                icono = if (categorias.size == 1) getIconForTaskType(tipo) else Icons.Default.Checklist,
+                detalle = if (categorias.size == 1) null else "Elige una categoría y describe el cuidado que quieres programar."
+            )
+            Spacer(Modifier.height(16.dp))
+            if (categorias.size > 1) {
+                InputFieldLabel(text = stringResource(R.string.task_category))
+                Spacer(Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    categorias.forEach { categoria ->
+                        FilterChip(
+                            selected = tipo == categoria,
+                            onClick = { tipo = categoria },
+                            label = { Text(getTipoTareaLabel(categoria)) },
+                            leadingIcon = { Icon(getIconForTaskType(categoria), null, Modifier.size(18.dp)) }
                         )
                     }
                 }
+            }
+
+            // Título
+            Spacer(Modifier.height(16.dp))
+            InputFieldLabel(text = stringResource(R.string.task_title))
+            Spacer(Modifier.height(8.dp))
+            CuidaleTextField(
+                value = titulo,
+                onValueChange = { titulo = it },
+                placeholder = titlePlaceholder,
+                containerColor = fieldBg
+            )
+
+            if (tipo == TipoTarea.MEDICACION || tipo == TipoTarea.INYECCION || tipo == TipoTarea.CAMBIO_SUERO) {
+                TaskSectionDivider()
+                Spacer(Modifier.height(16.dp))
+                InputFieldLabel(text = stringResource(R.string.task_detail_section_title))
+                Spacer(Modifier.height(8.dp))
+                InputFieldLabel(text = stringResource(R.string.task_detail_dosis))
+                Spacer(Modifier.height(8.dp))
+                CuidaleTextField(
+                    value = dosis,
+                    onValueChange = { dosis = it },
+                    placeholder = "Ej: 500 mg",
+                    containerColor = fieldBg
+                )
+                Spacer(Modifier.height(16.dp))
+                InputFieldLabel(text = stringResource(R.string.task_detail_unidades))
+                Spacer(Modifier.height(8.dp))
+                CuidaleTextField(
+                    value = unidades,
+                    onValueChange = { unidades = it },
+                    placeholder = "Ej: 2 cápsulas",
+                    containerColor = fieldBg
+                )
+                Spacer(Modifier.height(16.dp))
+                InputFieldLabel(text = stringResource(R.string.task_detail_via))
+                Spacer(Modifier.height(8.dp))
+                val viaOptions = listOf("Oral", "Con alimentos", "Antes de comer", "Después de comer", "Subcutánea", "Intramuscular", "Intravenosa", "Tópica", "Inhalada")
+                CuidaleExposedDropdown(
+                    label = "",
+                    options = viaOptions,
+                    selectedOption = if (viaAdministracion in viaOptions) viaAdministracion else viaOptions.first(),
+                    onOptionSelected = { viaAdministracion = it }
+                )
+            }
+
+            Spacer(Modifier.height(24.dp))
+            PanelHorarioCuidado {
+                EncabezadoFormularioCuidado("Cuándo se realiza", Icons.Default.Schedule)
+                OutlinedButton(
+                    onClick = { showTimePicker = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Schedule, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Hora de la tarea", Modifier.weight(1f))
+                    Text(horarioStr, fontWeight = FontWeight.SemiBold)
+                }
+                CuidaleExposedDropdown(
+                    label = stringResource(R.string.task_frequency),
+                    options = frecuenciaOptions,
+                    selectedOption = getFrecuenciaOpcionLabel(frecuencia),
+                    onOptionSelected = { opcion ->
+                        val indice = frecuenciaOptions.indexOf(opcion)
+                        if (indice >= 0) {
+                            val nuevaFrecuencia = FrecuenciaTarea.entries[indice]
+                            if (nuevaFrecuencia != frecuencia) diasSeleccionados = emptyList()
+                            frecuencia = nuevaFrecuencia
+                        }
+                    }
+                )
+                if (frecuencia == FrecuenciaTarea.UNA_VEZ) {
+                    val context = LocalContext.current
+                    val fecha = runCatching { java.time.LocalDate.parse(fechaPuntual) }.getOrNull()
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val inicial = fecha ?: com.example.cuidaleapp.utils.HorarioUtils.hoyChile()
+                            android.app.DatePickerDialog(
+                                context,
+                                { _, anio, mes, dia ->
+                                    fechaPuntual = java.time.LocalDate.of(anio, mes + 1, dia).toString()
+                                },
+                                inicial.year, inicial.monthValue - 1, inicial.dayOfMonth
+                            ).show()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Event, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(fecha?.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")) ?: "Elegir fecha")
+                    }
+                }
+                if (frecuencia == FrecuenciaTarea.SEMANAL) {
+                    TaskSectionDivider()
+                    Spacer(Modifier.height(16.dp))
+                    InputFieldLabel(text = stringResource(R.string.task_repeat_days))
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        (1..7).forEach { day ->
+                            val selected = diasSeleccionados.contains(day)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1f)
+                                    .clip(CircleShape)
+                                    .background(if (selected) accentColor else fieldBg)
+                                    .border(1.dp, if (selected) Color.Transparent else Color.Gray.copy(alpha = 0.15f), CircleShape)
+                                    .clickable {
+                                        diasSeleccionados = if (selected) diasSeleccionados - day else diasSeleccionados + day
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    dayToName(day).take(1),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) Color.White else mutedText
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (frecuencia == FrecuenciaTarea.MENSUAL) {
+                    TaskSectionDivider()
+                    Spacer(Modifier.height(16.dp))
+                    val allMonths = (1..12).toList()
+                    InputFieldLabel(text = stringResource(R.string.task_months))
+                    Spacer(Modifier.height(8.dp))
+                    Column {
+                        allMonths.chunked(4).forEach { rowMonths ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                rowMonths.forEach { month ->
+                                    val selected = mesesSeleccionados.contains(month)
+                                    Surface(
+                                        onClick = {
+                                            mesesSeleccionados = if (selected) mesesSeleccionados - month else mesesSeleccionados + month
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f).height(38.dp),
+                                        color = if (selected) accentColor else fieldBg,
+                                        border = BorderStroke(1.dp, if (selected) Color.Transparent else Color.Gray.copy(alpha = 0.15f))
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                monthToName(month),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (selected) Color.White else mutedText
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    InputFieldLabel(text = stringResource(R.string.task_dias_mensuales))
+                    Spacer(Modifier.height(8.dp))
+                    Column {
+                        (1..31).toList().chunked(7).forEach { rowDays ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rowDays.forEach { day ->
+                                    val selected = diasSeleccionados.contains(day)
+                                    Surface(
+                                        onClick = {
+                                            diasSeleccionados = if (selected) diasSeleccionados - day else diasSeleccionados + day
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f).height(38.dp),
+                                        color = if (selected) accentColor else fieldBg,
+                                        border = BorderStroke(1.dp, if (selected) Color.Transparent else Color.Gray.copy(alpha = 0.15f))
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                day.toString(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (selected) Color.White else mutedText
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
+                }
+
+            }
+
+            Spacer(Modifier.height(24.dp))
+            EncabezadoFormularioCuidado("Notas para el cuidador", Icons.Default.Notes, detalle = "Opcional")
+            Spacer(Modifier.height(10.dp))
+            CuidaleTextField(
+                value = descripcion,
+                onValueChange = { descripcion = it },
+                placeholder = dynamicPlaceholder,
+                singleLine = false,
+                modifier = Modifier.height(84.dp),
+                containerColor = fieldBg
+            )
+
+            // Action row
+            TaskSectionDivider()
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(
+                    onClick = onCancel,
+                    enabled = !guardando,
+                    modifier = Modifier.weight(1f).height(52.dp)
+                ) { Text(stringResource(R.string.action_cancel), color = mutedText, fontWeight = FontWeight.Bold) }
+
+                HardShadowButton(
+                    text = when {
+                        guardando -> "Guardando…"
+                        categorias.size == 1 -> "Guardar cuidado"
+                        else -> "Guardar tarea"
+                    },
+                    onClick = {
+                        val isDuplicate = existingTasks.any {
+                            it.titulo.equals(titulo.trim(), ignoreCase = true) && it.id != initialTarea?.id
+                        }
+
+                        if (isDuplicate) {
+                            showDuplicateAlert = true
+                        } else {
+                            val tarea = (initialTarea ?: Tarea(id = idTarea)).copy(
+                                titulo = titulo.trim(),
+                                descripcion = descripcion.trim(),
+                                tipo = tipo,
+                                frecuencia = frecuencia,
+                                fechaEspecifica = fechaPuntual.takeIf { frecuencia == FrecuenciaTarea.UNA_VEZ },
+                                exigirFoto = initialTarea?.exigirFoto ?: false,
+                                horarioInicio = horarioStr,
+                                horariosAdicionales = horariosAdicionalesStr.split(",")
+                                    .map { it.trim() }.filter { it.matches(Regex("(?:[01]\\d|2[0-3]):[0-5]\\d")) }.distinct(),
+                                diasSeleccionados = diasSeleccionados,
+                                mesesSeleccionados = mesesSeleccionados,
+                                dosis = dosis,
+                                unidades = unidades,
+                                viaAdministracion = viaAdministracion
+                            )
+                            onConfirm(tarea)
+                        }
+                    },
+                    enabled = puedeGuardar && !guardando && titulo.isNotBlank() && when (frecuencia) {
+                        FrecuenciaTarea.DIARIA -> true
+                        FrecuenciaTarea.SEMANAL, FrecuenciaTarea.MENSUAL -> diasSeleccionados.isNotEmpty()
+                        FrecuenciaTarea.UNA_VEZ -> runCatching { java.time.LocalDate.parse(fechaPuntual) }.isSuccess
+                    },
+                    modifier = Modifier.weight(1.5f).height(52.dp),
+                    containerColor = accentColor,
+                    contentColor = Color.White,
+                    shadowColor = accentColor.copy(alpha = 0.25f),
+                    isDark = isDark
+                )
             }
         }
     }
@@ -671,4 +604,47 @@ fun TaskCreationScreen(
 @Composable
 private fun TaskSectionDivider() {
     Box(Modifier.fillMaxWidth().height(1.dp).background(Color.Gray.copy(alpha = 0.15f)))
+}
+
+@Composable
+internal fun EncabezadoFormularioCuidado(
+    titulo: String,
+    icono: ImageVector,
+    detalle: String? = null,
+    medicamento: Boolean = false
+) {
+    val colores = MaterialTheme.colorScheme
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (medicamento) colores.tertiaryContainer else colores.primaryContainer,
+            contentColor = if (medicamento) colores.onTertiaryContainer else colores.onPrimaryContainer
+        ) {
+            Icon(icono, contentDescription = null, modifier = Modifier.padding(10.dp).size(20.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(titulo, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            detalle?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = colores.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PanelHorarioCuidado(contenido: @Composable ColumnScope.() -> Unit) {
+    val colores = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = colores.surfaceContainerLow,
+        border = BorderStroke(1.dp, colores.outlineVariant)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            contenido()
+        }
+    }
 }

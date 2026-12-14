@@ -12,9 +12,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.filled.Medication
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Notes
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import com.example.cuidaleapp.ui.components.EncabezadoFormularioCuidado
+import com.example.cuidaleapp.ui.components.PanelHorarioCuidado
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.rememberScrollState
@@ -41,6 +47,7 @@ internal fun FormularioMedicamento(
     onCancelar: () -> Unit,
     puedeGuardar: Boolean,
     guardando: Boolean,
+    fechaVigencia: LocalDate?,
     onGuardar: (Tarea) -> Unit
 ) {
     var nombre by rememberSaveable(inicial?.id) { mutableStateOf(inicial?.titulo.orEmpty()) }
@@ -89,9 +96,9 @@ internal fun FormularioMedicamento(
             .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        SeccionMedicamento("Datos del medicamento") {
+        SeccionMedicamento("Datos del medicamento", Icons.Default.Medication) {
             OutlinedTextField(nombre, { nombre = it }, Modifier.fillMaxWidth(),
                 label = { Text("Nombre del medicamento") }, singleLine = true, shape = RoundedCornerShape(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -101,7 +108,14 @@ internal fun FormularioMedicamento(
                     label = { Text("Unidad") }, singleLine = true, shape = RoundedCornerShape(16.dp))
             }
         }
-        SeccionMedicamento("Horas de toma") {
+        PanelHorarioCuidado {
+            EncabezadoFormularioCuidado(
+                titulo = "Horas de toma",
+                icono = Icons.Default.Schedule,
+                detalle = if (horasElegidas.isEmpty()) "Elige a qué hora se debe administrar."
+                    else "${horasElegidas.size} ${if (horasElegidas.size == 1) "hora programada" else "horas programadas"}",
+                medicamento = true
+            )
             val elegirHora: (String?) -> Unit = { horaEditada ->
                 val inicialReloj = LocalTime.parse(horaEditada ?: horasElegidas.lastOrNull() ?: "08:00")
                 TimePickerDialog(contexto, { _, hora, minuto ->
@@ -114,15 +128,30 @@ internal fun FormularioMedicamento(
                 }, inicialReloj.hour, inicialReloj.minute, true).show()
             }
             if (horasElegidas.isEmpty()) {
-                Text("Añade al menos una hora de toma.", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Puedes añadir más de una hora para el mismo medicamento.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             horasElegidas.forEach { hora ->
-                OutlinedCard(Modifier.fillMaxWidth()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
                     Row(
-                        Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp),
+                        Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(hora, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        Icon(Icons.Default.Schedule, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.tertiary)
+                        Spacer(Modifier.width(8.dp))
+                        Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                            TextButton(onClick = { elegirHora(hora) }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                                Text(hora, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            }
+                        }
                         IconButton(onClick = { elegirHora(hora) }) {
                             Icon(Icons.Default.Edit, "Editar hora de las $hora")
                         }
@@ -132,16 +161,16 @@ internal fun FormularioMedicamento(
                     }
                 }
             }
-            OutlinedButton(
+            FilledTonalButton(
                 onClick = { elegirHora(null) },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(Icons.Default.Add, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Añadir hora")
+                Text(if (horasElegidas.isEmpty()) "Añadir primera hora" else "Añadir otra hora")
             }
         }
-        SeccionMedicamento("Frecuencia") {
+        SeccionMedicamento("Días de administración", Icons.Default.DateRange) {
             val opciones = buildList {
                 add(FrecuenciaTarea.DIARIA to "Diaria")
                 add(FrecuenciaTarea.SEMANAL to "Semanal")
@@ -184,7 +213,7 @@ internal fun FormularioMedicamento(
                 }
             }
         }
-        SeccionMedicamento("Instrucciones") {
+        SeccionMedicamento("Instrucciones", Icons.Default.Notes) {
             OutlinedTextField(
                 value = notas,
                 onValueChange = { notas = it },
@@ -196,6 +225,10 @@ internal fun FormularioMedicamento(
                 maxLines = 4,
                 shape = RoundedCornerShape(16.dp)
             )
+        }
+        fechaVigencia?.let {
+            val formato = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+            Text("El cambio se aplica desde el ${it.format(formato)}.", style = MaterialTheme.typography.bodySmall)
         }
         val aviso = when {
             !puedeGuardar -> "Conéctate a internet para guardar."
@@ -239,16 +272,13 @@ internal fun FormularioMedicamento(
 }
 
 @Composable
-private fun SeccionMedicamento(titulo: String, contenido: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = CuidaleThemeExtras.requestSurface,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, CuidaleThemeExtras.requestBorder)
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(titulo, style = MaterialTheme.typography.titleMedium)
-            contenido()
-        }
+private fun SeccionMedicamento(
+    titulo: String,
+    icono: ImageVector,
+    contenido: @Composable ColumnScope.() -> Unit
+) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        EncabezadoFormularioCuidado(titulo, icono, medicamento = true)
+        contenido()
     }
 }

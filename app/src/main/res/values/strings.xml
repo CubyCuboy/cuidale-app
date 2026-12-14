@@ -1,4 +1,4 @@
-﻿<resources>
+<resources>
     <string name="app_name">Cuidale App</string>
     <string name="title_activity_menu">Menú Principal</string>
     <string name="chat_view_schedule_change">Ver propuesta</string>
@@ -995,7 +995,7 @@
     <string name="solicitudes_estado_pendiente">PENDIENTE</string>
     <string name="solicitudes_estado_activa">ACTIVA</string>
     <string name="solicitudes_tareas">TAREAS</string>
-    <string name="solicitudes_detalles">DETALLES</string>
+    <string name="solicitudes_detalles">Ver detalle</string>
     <string name="solicitudes_editar">EDITAR</string>
     <string name="solicitudes_editar_horario">Editar horario</string>
     <string name="solicitudes_finalizar_servicio">FINALIZAR SERVICIO</string>
@@ -1072,7 +1072,7 @@
     <string name="caregiver_view_valor_hora_formato">$%1$s/hora</string>
     <string name="caregiver_view_discapacidad_detalle">%1$s · %2$s</string>
     <string name="caregiver_view_sobre_mi">SOBRE MÍ</string>
-    <string name="caregiver_view_regimen_tareas">RÉGIMEN DE TAREAS</string>
+    <string name="caregiver_view_regimen_tareas">Medicamentos y cuidados</string>
     <string name="family_edit_usar_calendario">Usar calendario</string>
 
     <!-- ActiveServiceTasksScreen -->
@@ -1746,4 +1746,5 @@ María González | Residencia Luz | +56912345678 | Encargada | Buena conducta</s
     <string name="media_picker_empty_all">No hay ninguna imagen multimedia para enviar</string>
     <string name="media_picker_empty_photos">No hay ninguna foto para enviar</string>
     <string name="media_picker_empty_videos">No hay ningún video para enviar</string>
+    <string name="medication_not_administered_at">No administrado a las %1$s</string>
 </resources>

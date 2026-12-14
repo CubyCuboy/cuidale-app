@@ -12,6 +12,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.cuidaleapp.models.PeriodoPruebaConfig
@@ -67,7 +69,6 @@ object PeriodoPrueba {
 }
 
 /** Selector que se muestra al crear la solicitud. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PeriodoPruebaSelector(
     activo: Boolean,
@@ -75,54 +76,104 @@ fun PeriodoPruebaSelector(
     opciones: List<OpcionPrueba>,
     onChange: (activo: Boolean, opcion: OpcionPrueba?) -> Unit
 ) {
-    val colors = MaterialTheme.colorScheme
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.HourglassTop, null, tint = colors.tertiary, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
+    val colores = MaterialTheme.colorScheme
+    val disponibles = opciones.filter { it.valida }
+    val elegida = disponibles.firstOrNull { it.etiqueta == etiqueta } ?: disponibles.firstOrNull()
+    var mostrarDuraciones by remember { mutableStateOf(false) }
+    var mostrarCondiciones by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = colores.tertiaryContainer,
+                contentColor = colores.onTertiaryContainer
+            ) {
+                Icon(Icons.Default.HourglassTop, null, Modifier.padding(10.dp))
+            }
             Column(Modifier.weight(1f)) {
-                Text("Período de prueba", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text(
-                    "Evalúa al cuidador antes de confirmarlo. Mínimo 3 turnos y máximo 3 meses.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant
-                )
+                Text("Período de prueba", style = MaterialTheme.typography.titleMedium)
+                Text("Opcional", style = MaterialTheme.typography.bodySmall, color = colores.onSurfaceVariant)
             }
             Switch(
                 checked = activo,
-                enabled = opciones.any { it.valida },
-                onCheckedChange = { onChange(it, opciones.firstOrNull { o -> o.etiqueta == etiqueta && o.valida } ?: opciones.lastOrNull { o -> o.valida }) },
-                colors = SwitchDefaults.colors(checkedTrackColor = colors.tertiary)
+                enabled = elegida != null,
+                onCheckedChange = { onChange(it, elegida) },
+                thumbContent = {
+                    if (activo) Icon(Icons.Default.Check, null, Modifier.size(SwitchDefaults.IconSize))
+                },
+                modifier = Modifier.semantics { contentDescription = "Incluir período de prueba" }
             )
         }
-        if (activo) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                opciones.forEach { opcion ->
-                    FilterChip(
-                        selected = opcion.etiqueta == etiqueta,
-                        enabled = opcion.valida,
-                        onClick = { onChange(true, opcion) },
-                        label = { Text(if (opcion.etiqueta.endsWith("turnos")) opcion.etiqueta else "${opcion.etiqueta} · ${opcion.turnos} turnos") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = colors.tertiaryContainer,
-                            selectedLabelColor = colors.onTertiaryContainer
+        Text(
+            if (elegida == null) "Tu agenda debe incluir al menos 3 turnos para activar la prueba."
+            else "Permite probar el servicio antes de confirmar al cuidador.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colores.onSurfaceVariant
+        )
+        if (activo && elegida != null) {
+            HorizontalDivider(color = colores.outlineVariant)
+            Text("Duración de la prueba", style = MaterialTheme.typography.labelLarge)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val ancho = maxWidth
+                OutlinedButton(
+                    onClick = { mostrarDuraciones = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(PeriodoPrueba.duracion(elegida.etiqueta, elegida.turnos), Modifier.weight(1f))
+                    Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                }
+                DropdownMenu(
+                    expanded = mostrarDuraciones,
+                    onDismissRequest = { mostrarDuraciones = false },
+                    modifier = Modifier.width(ancho)
+                ) {
+                    disponibles.forEach { opcion ->
+                        DropdownMenuItem(
+                            text = { Text(PeriodoPrueba.duracion(opcion.etiqueta, opcion.turnos)) },
+                            trailingIcon = if (opcion == elegida) {
+                                { Icon(Icons.Default.Check, contentDescription = "Seleccionada") }
+                            } else null,
+                            onClick = {
+                                onChange(true, opcion)
+                                mostrarDuraciones = false
+                            }
                         )
-                    )
+                    }
                 }
             }
-            Text(
-                "La prueba se mide en turnos realizados: un día sin turno o un turno que no se hizo no cuenta. " +
-                    "Parte cuando el cuidador acepta sus condiciones y cualquiera de las partes puede cancelarla sin esperar " +
-                    "la aceptación de la otra. Si se completan los turnos sin que confirmes al cuidador, el contrato termina " +
-                    "y la solicitud vuelve a publicarse.",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.onSurfaceVariant
-            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = colores.tertiaryContainer,
+                contentColor = colores.onTertiaryContainer
+            ) {
+                Text(
+                    "Según tu agenda, la prueba requiere ${elegida.turnos} turnos realizados.",
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            TextButton(onClick = { mostrarCondiciones = !mostrarCondiciones }) {
+                Text(if (mostrarCondiciones) "Ocultar condiciones" else "Cómo funciona la prueba")
+                Spacer(Modifier.width(4.dp))
+                Icon(if (mostrarCondiciones) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
+            }
+            if (mostrarCondiciones) {
+                Text(
+                    "La prueba comienza cuando el cuidador acepta sus condiciones. Cualquiera de las partes puede cancelarla. " +
+                        "Si se completan los turnos sin que confirmes al cuidador, el contrato termina y la solicitud vuelve a publicarse.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colores.onSurfaceVariant
+                )
+            }
         }
     }
 }
 
-/** Etiqueta para las tarjetas de solicitudes. */
 @Composable
 fun PruebaBadge(solicitud: SolicitudCuidado) {
     val config = solicitud.periodoPrueba?.takeIf { it.activo } ?: return

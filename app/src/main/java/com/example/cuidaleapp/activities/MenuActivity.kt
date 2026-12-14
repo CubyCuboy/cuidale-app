@@ -919,10 +919,17 @@ class MenuActivity : ComponentActivity() {
                                                             )
                                                         }
                                                         is ReviewRequest -> {
+                                                            val flujoSolicitud = remember(cs.solicitud.id) {
+                                                                solicitudViewModel.observarSolicitud(cs.solicitud.id)
+                                                            }
+                                                            val observada by flujoSolicitud.collectAsState(initial = cs.solicitud)
+                                                            val solicitudActual = observada ?: cs.solicitud
+                                                            val retorno = cs.copy(solicitud = solicitudActual)
                                                             ReviewSolicitudScreen(
-                                                                solicitud = cs.solicitud,
+                                                                solicitud = solicitudActual,
                                                                 viewModel = solicitudViewModel,
-                                                                isAccepted = (userData.rol == "cuidador" && cs.solicitud.cuidadorUid == userData.uid && cs.solicitud.estado == "cerrada") || (userData.rol == "representante" && cs.solicitud.estado == "cerrada"),
+                                                                isAccepted = solicitudActual.estado == "cerrada" &&
+                                                                    (userData.uid == solicitudActual.cuidadorUid || userData.uid == solicitudActual.representanteUid),
                                                                 onNavigateBack = { currentScreen = cs.returnTo },
                                                                 onViewFullFicha = { uid -> currentScreen = OtherFicha(uid, returnTo = cs) },
                                                                 onRedirectToRequests = { currentScreen = Requests },
@@ -930,8 +937,8 @@ class MenuActivity : ComponentActivity() {
                                                                     currentScreen = Chat(chatId, otherUid, returnTo = cs)
                                                                 },
                                                                 onNavigateToHistorial = { currentScreen = History(returnTo = cs) },
-                                                                onNavigateToTurnos = { currentScreen = Horarios(cs.solicitud, returnTo = cs) },
-                                                                onTerminarContrato = { currentScreen = CancelarContrato(cs.solicitud, returnTo = cs) }
+                                                                onNavigateToTurnos = { currentScreen = Horarios(solicitudActual, returnTo = retorno) },
+                                                                onTerminarContrato = { currentScreen = CancelarContrato(solicitudActual, returnTo = retorno) }
                                                             )
                                                         }
                                                         is CancelarContrato -> {
@@ -980,8 +987,24 @@ class MenuActivity : ComponentActivity() {
                                                                     onViewScheduleChange = { solicitudId, modificacionId ->
                                                                         abrirTurnoDesdeAviso(solicitudId, 1, modificacionId, volverA = cs)
                                                                     },
-                                                                    onAceptarPrecio = { solicitudId, rol ->
-                                                                        solicitudViewModel.aceptarPrecio(solicitudId, rol)
+                                                                    onAceptarPrecio = { solicitudId, _ ->
+                                                                        solicitudViewModel.aceptarPrecio(
+                                                                            solicitudId,
+                                                                            onReady = {
+                                                                                android.widget.Toast.makeText(
+                                                                                    this@MenuActivity,
+                                                                                    "Propuesta aceptada. Abre la solicitud para ver los siguientes pasos.",
+                                                                                    android.widget.Toast.LENGTH_SHORT
+                                                                                ).show()
+                                                                            },
+                                                                            onError = { mensaje ->
+                                                                                android.widget.Toast.makeText(
+                                                                                    this@MenuActivity,
+                                                                                    mensaje,
+                                                                                    android.widget.Toast.LENGTH_LONG
+                                                                                ).show()
+                                                                            }
+                                                                        )
                                                                     },
                                                                     onProponerPrecio = { solicitudId, monto, rol ->
                                                                         solicitudViewModel.proponerPrecio(
@@ -1026,8 +1049,12 @@ class MenuActivity : ComponentActivity() {
                                                         }
                                                         is ActiveTasks -> {
                                                             val tareasViewModel: TareasViewModel = viewModel()
+                                                            val flujoSolicitud = remember(cs.solicitud.id) {
+                                                                solicitudViewModel.observarSolicitud(cs.solicitud.id)
+                                                            }
+                                                            val observada by flujoSolicitud.collectAsState(initial = cs.solicitud)
                                                             ActiveServiceTasksScreen(
-                                                                solicitud = cs.solicitud,
+                                                                solicitud = observada ?: cs.solicitud,
                                                                 tareasViewModel = tareasViewModel,
                                                                 currentUserId = userData.uid,
                                                                 onNavigateBack = { currentScreen = Requests },
@@ -1073,7 +1100,27 @@ class MenuActivity : ComponentActivity() {
                                                                 viewModel = solicitudViewModel,
                                                                 userData = userData,
                                                                 onNavigateBack = { currentScreen = cs.returnTo },
-                                                                onViewProfile = { uid -> currentScreen = OtherFicha(uid, returnTo = cs) }
+                                                                onViewProfile = { uid -> currentScreen = OtherFicha(uid, returnTo = cs) },
+                                                                onViewSolicitud = { id ->
+                                                                    scope.launch {
+                                                                        try {
+                                                                            val solicitud = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                                                                .collection("solicitudes").document(id).get().await()
+                                                                                .toObject(SolicitudCuidado::class.java)
+                                                                            if (solicitud != null) {
+                                                                                currentScreen = ReviewRequest(solicitud, returnTo = cs)
+                                                                            } else {
+                                                                                android.widget.Toast.makeText(
+                                                                                    this@MenuActivity, "La solicitud ya no está disponible.", android.widget.Toast.LENGTH_SHORT
+                                                                                ).show()
+                                                                            }
+                                                                        } catch (e: com.google.firebase.firestore.FirebaseFirestoreException) {
+                                                                            android.widget.Toast.makeText(
+                                                                                this@MenuActivity, "No se pudo abrir la solicitud.", android.widget.Toast.LENGTH_SHORT
+                                                                            ).show()
+                                                                        }
+                                                                    }
+                                                                }
                                                             )
                                                         }
                                                         Billetera -> {

@@ -80,6 +80,13 @@ service cloud.firestore {
       allow read, write: if isAuthenticated() && resource.data.uid == request.auth.uid;
     }
 
+    match /fichas_salud_privada/{uid} {
+      allow get, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid) &&
+        request.resource.data.keys().hasOnly(['alergias']) &&
+        request.resource.data.alergias is list;
+    }
+
     // --- FICHAS TÉCNICAS ---
     match /fichas/{userId} {
       allow read: if isAuthenticated();
@@ -155,26 +162,34 @@ service cloud.firestore {
         }
         function puedeRegistrar(fecha) {
           let ruta = /databases/$(database)/documents/turnos_en_curso/$(solicitudId);
-          return solicitud().representanteUid == request.auth.uid ||
-            !('diasPlanificados' in solicitud()) ||
-            (exists(ruta) && get(ruta).data.cuidadorUid == request.auth.uid &&
-              get(ruta).data.cerradoMs == null && get(ruta).data.fecha == fecha);
+          return solicitud().get('cuidadorUid', null) == request.auth.uid &&
+            (!('diasPlanificados' in solicitud()) ||
+              (exists(ruta) && get(ruta).data.cuidadorUid == request.auth.uid &&
+                get(ruta).data.cerradoMs == null && get(ruta).data.fecha == fecha));
         }
         allow read: if esParteDeSolicitud(solicitudId);
         allow create: if esParteDeSolicitud(solicitudId) &&
           (puedeRegistrar(request.resource.data.fecha) ||
             (request.resource.data.get('completada', false) == false &&
               request.resource.data.get('postergada', false) == false &&
+              request.resource.data.get('tomaNoAdministrada', false) == false &&
+              request.resource.data.get('completadaPor', '') == '' &&
+              request.resource.data.get('fechaCompletado', null) == null &&
+              request.resource.data.get('fechaPostergacion', null) == null &&
+              request.resource.data.get('motivoPostergacion', '') == '' &&
               request.resource.data.get('fotoUrl', '') == '' &&
               request.resource.data.get('fotoStoragePath', '') == ''));
         allow update: if esParteDeSolicitud(solicitudId) &&
           (puedeRegistrar(resource.data.fecha) ||
             !request.resource.data.diff(resource.data).affectedKeys().hasAny([
               'fecha', 'tareaId', 'completada', 'completadaPor', 'fechaCompletado', 'postergada',
-              'fechaPostergacion', 'fotoUrl', 'fotoStoragePath', 'sinEvidenciaFotografica', 'notas', 'observacionCuidador', 'observacionRepresentante', 'fotoAportada', 'fotoRequeridaAlCompletar', 'completadaSinFoto'
+              'tomaNoAdministrada', 'motivoPostergacion', 'fechaPostergacion', 'fotoUrl', 'fotoStoragePath', 'sinEvidenciaFotografica', 'notas', 'observacionCuidador', 'observacionRepresentante', 'fotoAportada', 'fotoRequeridaAlCompletar', 'completadaSinFoto'
             ]));
         allow delete: if esParteDeSolicitud(solicitudId) &&
-          (puedeRegistrar(resource.data.fecha) || resource.data.get('completada', false) == false);
+          (puedeRegistrar(resource.data.fecha) ||
+            (resource.data.get('completada', false) == false &&
+              resource.data.get('postergada', false) == false &&
+              resource.data.get('tomaNoAdministrada', false) == false));
       }
     }
 

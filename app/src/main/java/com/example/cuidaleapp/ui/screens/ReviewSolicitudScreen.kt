@@ -20,7 +20,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -33,10 +32,11 @@ import com.example.cuidaleapp.models.EstadoAtencionFeriado
 import com.example.cuidaleapp.utils.DateUtils
 import com.example.cuidaleapp.models.SolicitudCuidado
 import com.example.cuidaleapp.models.TipoDuracion
+import com.example.cuidaleapp.models.Tarea
+import com.example.cuidaleapp.models.tiposCuidadosEspeciales
+import com.example.cuidaleapp.utils.normalizarAlergias
 import com.example.cuidaleapp.ui.components.*
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
-import com.example.cuidaleapp.utils.ErrorCodes
-import com.example.cuidaleapp.utils.ErrorMessages
 import com.example.cuidaleapp.utils.EstadoTurnoProyectado
 import com.example.cuidaleapp.utils.HorarioUtils
 import com.example.cuidaleapp.utils.MontoUtils
@@ -77,11 +77,10 @@ fun ReviewSolicitudScreen(
     onTerminarContrato: () -> Unit = {}
 ) {
     val scrollState = rememberScrollState()
-    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
-    var patientFicha by remember { mutableStateOf<Map<String, Any>?>(null) }
-    var patientTareas by remember { mutableStateOf<List<com.example.cuidaleapp.models.Tarea>>(emptyList()) }
-    var isLoadingFicha by remember { mutableStateOf(true) }
+    var patientFicha by remember(solicitud.pacienteFichaId) { mutableStateOf<Map<String, Any>?>(null) }
+    var patientTareas by remember(solicitud.pacienteFichaId) { mutableStateOf<List<com.example.cuidaleapp.models.Tarea>>(emptyList()) }
+    var isLoadingFicha by remember(solicitud.pacienteFichaId) { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
 
     val customColors = CuidaleThemeExtras.customColors
@@ -91,25 +90,56 @@ fun ReviewSolicitudScreen(
     val primaryColor = colors.primary
 
     val currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
-    val isRepresentative = currentUid == solicitud.representanteUid
+    val isRepresentative = currentUid != null && currentUid == solicitud.representanteUid
+    val isAssignedCaregiver = currentUid != null && currentUid == solicitud.cuidadorUid
+    val puedeVerSalud = isRepresentative || (isAccepted && isAssignedCaregiver)
+    var alergiasPrivadas by remember(solicitud.pacienteFichaId, currentUid) { mutableStateOf<List<String>?>(null) }
+    var cuidadosEspecialesDelPlan by remember(solicitud.id, puedeVerSalud) { mutableStateOf<List<Tarea>>(emptyList()) }
+
+    LaunchedEffect(solicitud.pacienteFichaId, currentUid, isRepresentative) {
+        if (isRepresentative && currentUid == solicitud.pacienteFichaId) {
+            try {
+                val salud = FirebaseFirestore.getInstance().collection("fichas_salud_privada")
+                    .document(solicitud.pacienteFichaId).get().await()
+                if (salud.exists()) alergiasPrivadas = normalizarAlergias(salud.get("alergias"))
+            } catch (e: com.google.firebase.firestore.FirebaseFirestoreException) {
+                android.util.Log.w("ReviewSolicitud", "No se pudo cargar el registro privado de alergias", e)
+            }
+        }
+    }
+    DisposableEffect(solicitud.id, puedeVerSalud, isRepresentative) {
+        val listener = if (puedeVerSalud) {
+            FirebaseFirestore.getInstance().collection("solicitudes").document(solicitud.id)
+                .collection("tareas_servicio").whereIn("tipo", tiposCuidadosEspeciales.map { it.name })
+                .addSnapshotListener { snapshot, _ ->
+                    if (snapshot != null) cuidadosEspecialesDelPlan = snapshot.toObjects(Tarea::class.java)
+                }
+        } else null
+        onDispose { listener?.remove() }
+    }
+    var aceptando by remember(solicitud.id) { mutableStateOf(false) }
 
     LaunchedEffect(solicitud.pacienteFichaId) {
         try {
-            val db = FirebaseFirestore.getInstance()
-            val doc = db.collection("fichas")
-                .document(solicitud.pacienteFichaId).get().await()
-            patientFicha = doc.data
-
-            val tasksSnapshot = db.collection("fichas")
-                .document(solicitud.pacienteFichaId)
-                .collection("tareas_plantilla")
-                .whereEqualTo("activa", true)
-                .get().await()
-            patientTareas = tasksSnapshot.toObjects(com.example.cuidaleapp.models.Tarea::class.java)
-        } catch (_: Exception) {
-            snackbarHostState.showSnackbar(ErrorMessages.resolve(context, ErrorCodes.Database.GENERIC))
+            if (solicitud.pacienteFichaId.isNotBlank()) {
+                val doc = FirebaseFirestore.getInstance().collection("fichas")
+                    .document(solicitud.pacienteFichaId).get().await()
+                patientFicha = doc.data
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
         } finally {
             isLoadingFicha = false
+        }
+        if (patientFicha != null) {
+            try {
+                val tasksSnapshot = FirebaseFirestore.getInstance().collection("fichas")
+                    .document(solicitud.pacienteFichaId).collection("tareas_plantilla")
+                    .whereEqualTo("activa", true).get().await()
+                patientTareas = tasksSnapshot.toObjects(com.example.cuidaleapp.models.Tarea::class.java)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+            }
         }
     }
 
@@ -164,19 +194,34 @@ fun ReviewSolicitudScreen(
                             val puedeAceptar = if (isRepresentative) {
                                 solicitud.estadoAcuerdo == "negociando" && !solicitud.acuerdoAceptadoRepresentante
                             } else {
-                                !isAccepted && !solicitud.acuerdoAceptadoCuidador
+                                isAssignedCaregiver && solicitud.estado == "abierta" && !solicitud.acuerdoAceptadoCuidador
                             }
                             if (!isAccepted && puedeAceptar) {
                                 HardShadowButton(
-                                    text = "Aceptar Solicitud / Propuesta",
+                                    text = if (aceptando) "Aceptando…" else "Aceptar propuesta",
                                     containerColor = primaryColor,
                                     contentColor = Color.White,
-                                    enabled = true,
+                                    enabled = !aceptando,
                                     icon = Icons.Default.CheckCircle,
                                     onClick = {
-                                        viewModel.aceptarPrecio(solicitud.id, if (isRepresentative) "representante" else "cuidador") {
-                                            onRedirectToRequests()
-                                        }
+                                        aceptando = true
+                                        viewModel.aceptarPrecio(
+                                            solicitud.id,
+                                            onReady = {
+                                                aceptando = false
+                                                if (isAssignedCaregiver && solicitud.periodoPrueba?.activo == true) {
+                                                    scope.launch {
+                                                        snackbarHostState.showSnackbar("Propuesta aceptada. Revisa las condiciones del período de prueba.")
+                                                    }
+                                                } else {
+                                                    onRedirectToRequests()
+                                                }
+                                            },
+                                            onError = { mensaje ->
+                                                aceptando = false
+                                                scope.launch { snackbarHostState.showSnackbar(mensaje) }
+                                            }
+                                        )
                                     }
                                 )
                             }
@@ -190,7 +235,7 @@ fun ReviewSolicitudScreen(
                 title = {
                     Column {
                         Text(
-                            if (isAccepted) "Servicio activo" else "Propuesta de servicio",
+                            if (isAccepted) "Servicio activo" else "Detalle de la solicitud",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Black
                         )
@@ -214,20 +259,6 @@ fun ReviewSolicitudScreen(
             )
         }
     ) { innerPadding ->
-        if (isLoadingFicha) {
-            Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            return@Scaffold
-        }
-        if (patientFicha == null) {
-            Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Default.ErrorOutline, null, modifier = Modifier.size(64.dp), tint = secondaryTextColor)
-                    Spacer(Modifier.height(16.dp))
-                    Text(stringResource(R.string.review_solicitud_error_cargar_info), color = secondaryTextColor)
-                }
-            }
-            return@Scaffold
-        }
 
         Column(
             modifier = Modifier
@@ -461,8 +492,8 @@ fun ReviewSolicitudScreen(
             }
 
             // 6. INFORMACIÓN DEL PACIENTE
-            val ficha = patientFicha!!
-            HardShadowPanel(
+            val ficha = patientFicha
+            if (ficha != null) HardShadowPanel(
                 backgroundColor = CuidaleThemeExtras.requestSurface,
                 shadowColor = Color.Transparent
             ) {
@@ -475,8 +506,7 @@ fun ReviewSolicitudScreen(
                 val enfermedades = (ficha["enfermedades"] as? List<*>)?.joinToString(", ")?.ifBlank { null } ?: "Ninguna"
                 val movilidad = ficha["movilidad"]?.toString() ?: "No especificada"
                 val observaciones = ficha["condiciones"]?.toString()?.ifBlank { null } ?: "Sin observaciones"
-                val alergias = if (isAccepted) (ficha["alergias"]?.toString()?.ifBlank { null } ?: "Ninguna") else "Privado (Confidencial hasta confirmar servicio)"
-                val medicamentos = if (isAccepted) (ficha["medicamentos"]?.toString()?.ifBlank { null } ?: "Ninguno") else "Privado (Confidencial hasta confirmar servicio)"
+                val alergias = alergiasPrivadas ?: normalizarAlergias(ficha["alergias"])
 
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -486,8 +516,13 @@ fun ReviewSolicitudScreen(
                     InfoLinea(Icons.Default.Place, "Dirección", direccion)
                     InfoLinea(Icons.Default.HealthAndSafety, "Enfermedades", enfermedades)
                     InfoLinea(Icons.Default.Accessibility, "Movilidad", movilidad)
-                    InfoLinea(Icons.Default.Medication, "Medicamentos", medicamentos)
-                    InfoLinea(Icons.Default.Warning, "Alergias", alergias, alerta = isAccepted && alergias != "Ninguna")
+                    InfoLinea(
+                        Icons.Default.Warning, "Alergias",
+                        if (!puedeVerSalud) "Privado (Confidencial hasta confirmar servicio)"
+                        else if (alergias.isEmpty()) "Sin alergias registradas"
+                        else alergias.joinToString("\n") { "• $it" },
+                        alerta = puedeVerSalud && alergias.isNotEmpty()
+                    )
                 }
 
                 Spacer(Modifier.height(14.dp))
@@ -504,12 +539,59 @@ fun ReviewSolicitudScreen(
                 }
             }
 
-            // 7. RÉGIMEN DE TAREAS
-            if (patientTareas.isNotEmpty()) {
+            if (ficha == null) {
+                ListItem(
+                    leadingContent = { Icon(Icons.Default.MedicalServices, contentDescription = null) },
+                    headlineContent = { Text("Ficha del paciente") },
+                    supportingContent = {
+                        Text(if (isLoadingFicha) "Cargando información de la ficha…"
+                            else "La ficha del paciente no está disponible para esta solicitud.")
+                    }
+                )
+            }
+
+            HardShadowPanel(
+                backgroundColor = CuidaleThemeExtras.requestSurface,
+                shadowColor = Color.Transparent
+            ) {
+                SeccionTitulo(Icons.Default.Medication, "Cuidados especiales")
+                Spacer(Modifier.height(8.dp))
+                if (puedeVerSalud) {
+                    val hoy = HorarioUtils.hoyChile().toString()
+                    val medicamentos = if (cuidadosEspecialesDelPlan.isNotEmpty()) {
+                        cuidadosEspecialesDelPlan.mapNotNull { tarea ->
+                            if (!isRepresentative && tarea.vigenteDesde > hoy) tarea.versionAnterior else tarea
+                        }.filter { it.activa }
+                    } else {
+                        patientTareas.filter { it.tipo in tiposCuidadosEspeciales }
+                    }
+                    medicamentos.sortedBy { it.horarioInicio }.forEach { medicamento ->
+                        TaskItemCardInView(medicamento, primaryColor, textColor, secondaryTextColor)
+                    }
+                    if (medicamentos.isEmpty()) {
+                        val textoAnterior = ficha?.get("medicamentos")
+                        val nombres = when (textoAnterior) {
+                            is String -> listOf(textoAnterior.trim()).filter(String::isNotBlank)
+                            is List<*> -> textoAnterior.filterIsInstance<String>().filter(String::isNotBlank)
+                            else -> emptyList()
+                        }
+                        if (nombres.isEmpty() || cuidadosEspecialesDelPlan.isNotEmpty()) {
+                            Text("Sin cuidados especiales programados.", style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            nombres.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
+                        }
+                    }
+                } else {
+                    Text("Confidencial hasta confirmar el servicio.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            val otrosCuidados = patientTareas.filter { it.tipo !in tiposCuidadosEspeciales }
+            if (otrosCuidados.isNotEmpty()) {
                 Column {
-                    SeccionTitulo(Icons.AutoMirrored.Filled.ListAlt, stringResource(R.string.caregiver_view_regimen_tareas))
+                    SeccionTitulo(Icons.AutoMirrored.Filled.ListAlt, "Otros cuidados")
                     Spacer(Modifier.height(12.dp))
-                    patientTareas.forEach { tarea ->
+                    otrosCuidados.forEach { tarea ->
                         TaskItemCardInView(tarea, primaryColor, textColor, secondaryTextColor)
                     }
                 }

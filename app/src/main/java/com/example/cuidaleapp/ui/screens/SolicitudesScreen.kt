@@ -211,7 +211,7 @@ fun SolicitudesScreen(
                         misPostulaciones = misPostulaciones,
                         representantesFotos = representantesFotos,
                         isOnline = isOnline,
-                        onViewDetails = onViewPatientDetails,
+                        onViewDetails = onViewActiveService,
                         onViewTasks = onViewTasks,
                         onFinalizarYCobrar = onViewTasks,
                         onCancelPostulacion = { if (isOnline) viewModel.eliminarPostulacionPorId(it) },
@@ -298,13 +298,28 @@ private fun RepresentanteRequestsLayout(
                         }
                     }
                     if (sol.estado == "finalizada") {
-                        ResenaPendienteCard(
-                            solicitud = sol,
-                            contraparte = sol.cuidadorNombre.ifBlank { "el cuidador" },
-                            nota = if (sol.reabiertaComo != null) "La solicitud quedó abierta sin cuidador." else "El servicio quedó en tu historial.",
-                            enabled = isOnline,
-                            onCalificar = { onDarResena(sol) }
-                        )
+                        if (sol.resenaPendienteRepresentante) {
+                            ResenaPendienteCard(
+                                solicitud = sol,
+                                contraparte = sol.cuidadorNombre.ifBlank { "el cuidador" },
+                                nota = if (sol.reabiertaComo != null) "La solicitud quedó abierta sin cuidador." else "El servicio quedó en tu historial.",
+                                enabled = isOnline,
+                                onCalificar = { onDarResena(sol) }
+                            )
+                        }
+                        BaseSolicitudCard(
+                            title = sol.nombrePaciente,
+                            subtitle = sol.horarioStr,
+                            imageUrl = sol.fotoPaciente,
+                            status = "Finalizada",
+                            statusColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        ) {
+                            CompactRequestAction(
+                                text = stringResource(R.string.solicitudes_detalles),
+                                modifier = Modifier.fillMaxWidth(),
+                                icon = Icons.Default.Info
+                            ) { onViewActiveService(sol) }
+                        }
                         return@items
                     }
                     val applicants = postulacionesMap[sol.id]?.filter { it.estado == "pendiente" } ?: emptyList()
@@ -348,12 +363,19 @@ private fun RepresentanteRequestsLayout(
 
                         SolicitudHorarioResumenBadges(solicitud = sol)
 
+                        if (sol.estado != "cerrada") {
+                            CompactRequestAction(
+                                text = stringResource(R.string.solicitudes_detalles),
+                                modifier = Modifier.fillMaxWidth(),
+                                icon = Icons.Default.Info,
+                                primary = true
+                            ) { onViewActiveService(sol) }
+                        }
                         if (sol.estado == "abierta") {
                             CompactRequestAction(
-                                text = "Planificar tareas",
+                                text = "Seguimiento diario",
                                 modifier = Modifier.fillMaxWidth(),
-                                icon = Icons.AutoMirrored.Filled.Assignment,
-                                enabled = isOnline
+                                icon = Icons.AutoMirrored.Filled.Assignment
                             ) { onViewTasks(sol) }
                             CompactRequestAction(
                                 text = "Ver agenda",
@@ -370,7 +392,7 @@ private fun RepresentanteRequestsLayout(
                                     CompactRequestAction(text = stringResource(R.string.solicitudes_detalles), modifier = Modifier.weight(1f), icon = Icons.Default.Info, containerColor = CuidaleThemeExtras.buttonDetallesContainer, contentColor = CuidaleThemeExtras.buttonDetallesContent) { onViewActiveService(sol) }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    CompactRequestAction(text = stringResource(R.string.solicitudes_editar_horario), modifier = Modifier.weight(1f), icon = Icons.Default.Edit, enabled = isOnline, containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant) { onEdit(sol.id) }
+                                    CompactRequestAction(text = stringResource(R.string.solicitudes_editar_horario), modifier = Modifier.weight(1f), icon = Icons.Default.Edit, enabled = isOnline && !sol.cuidadorUid.isNullOrBlank(), containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant) { onEdit(sol.id) }
                                     CompactRequestAction(text = "Horarios y turnos", modifier = Modifier.weight(1f), icon = Icons.Default.Schedule, containerColor = CuidaleThemeExtras.buttonHorariosContainer, contentColor = CuidaleThemeExtras.buttonHorariosContent) {
                                         onNavigateToHorarios(sol)
                                     }
@@ -423,7 +445,7 @@ fun CuidadorRequestsContent(
     misPostulaciones: List<Pair<SolicitudCuidado, PostulacionCuidado>>,
     representantesFotos: Map<String, String> = emptyMap(),
     isOnline: Boolean = true,
-    onViewDetails: (String) -> Unit,
+    onViewDetails: (SolicitudCuidado) -> Unit,
     onViewTasks: (SolicitudCuidado) -> Unit,
     onFinalizarYCobrar: (SolicitudCuidado) -> Unit,
     onCancelPostulacion: (String) -> Unit,
@@ -472,7 +494,7 @@ fun CuidadorRequestsContent(
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CompactRequestAction(text = stringResource(R.string.solicitudes_tareas), modifier = Modifier.weight(1f), icon = Icons.AutoMirrored.Filled.Assignment, primary = true, enabled = isOnline && acuerdoOk && !diaLibre) { onViewTasks(sol) }
-                        CompactRequestAction(text = stringResource(R.string.solicitudes_detalles), modifier = Modifier.weight(1f), icon = Icons.Default.Info, containerColor = CuidaleThemeExtras.buttonDetallesContainer, contentColor = CuidaleThemeExtras.buttonDetallesContent) { onViewDetails(sol.pacienteFichaId) }
+                        CompactRequestAction(text = stringResource(R.string.solicitudes_detalles), modifier = Modifier.weight(1f), icon = Icons.Default.Info, containerColor = CuidaleThemeExtras.buttonDetallesContainer, contentColor = CuidaleThemeExtras.buttonDetallesContent) { onViewDetails(sol) }
                     }
                     CompactRequestAction(text = "Horarios y turnos", modifier = Modifier.fillMaxWidth(), icon = Icons.Default.Schedule, containerColor = CuidaleThemeExtras.buttonHorariosContainer, contentColor = CuidaleThemeExtras.buttonHorariosContent) {
                         onNavigateToHorarios(sol)
@@ -541,7 +563,7 @@ fun CuidadorRequestsContent(
                         icon = Icons.Default.Info,
                         color = CuidaleThemeExtras.buttonDetallesContainer,
                         modifier = Modifier.fillMaxWidth()
-                    ) { onViewDetails(sol.pacienteFichaId) }
+                    ) { onViewDetails(sol) }
                 }
             }
         }
@@ -562,7 +584,7 @@ fun CuidadorRequestsContent(
                     representanteFoto = representantesFotos[sol.representanteUid] ?: "",
                     isOnline = isOnline,
                     onCancel = { onCancelPostulacion(post.id) },
-                    onViewDetails = { onViewDetails(sol.pacienteFichaId) }
+                    onViewDetails = { onViewDetails(sol) }
                 )
             }
         }

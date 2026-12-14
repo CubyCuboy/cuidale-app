@@ -7,6 +7,10 @@ enum class TipoTarea {
     COMIDA, MEDICACION, HIGIENE, ACTIVIDAD, INYECCION, CAMBIO_SUERO, CAMBIO_POSTURA, OTRO
 }
 
+internal val tiposCuidadosEspeciales = listOf(
+    TipoTarea.MEDICACION, TipoTarea.INYECCION, TipoTarea.CAMBIO_SUERO, TipoTarea.CAMBIO_POSTURA
+)
+
 enum class FrecuenciaTarea {
     UNA_VEZ, DIARIA, SEMANAL, MENSUAL
 }
@@ -44,6 +48,7 @@ data class RegistroTarea(
     val completadaPor: String = "",
     val fechaCompletado: Timestamp? = null,
     val postergada: Boolean = false,
+    val tomaNoAdministrada: Boolean = false,
     val motivoPostergacion: String = "",
     val fechaPostergacion: Timestamp? = null,
     val notas: String = "",

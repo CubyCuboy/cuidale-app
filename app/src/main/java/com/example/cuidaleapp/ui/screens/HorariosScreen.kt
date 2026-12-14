@@ -79,9 +79,17 @@ fun HorariosScreen(
         solicitudViewModel.observarHistorialCambios(contrato.id)
     }.collectAsState(initial = null)
     val sol = historialCambios?.let { contrato.copy(modificaciones = it) } ?: contrato
+    val cuidadorAsignado = sol.cuidadorUid?.takeIf { it.isNotBlank() && it != sol.representanteUid }
+    val contraparteUid = when {
+        cuidadorAsignado == null -> null
+        currentUserId == sol.representanteUid -> cuidadorAsignado
+        currentUserId == cuidadorAsignado -> sol.representanteUid.takeIf(String::isNotBlank)
+        else -> null
+    }
+    val puedeProponerCambios = contraparteUid != null && sol.estado == "cerrada"
 
-    LaunchedEffect(abrirTerminoInicial) {
-        if (abrirTerminoInicial) {
+    LaunchedEffect(abrirTerminoInicial, contraparteUid) {
+        if (abrirTerminoInicial && contraparteUid != null) {
             onNavigateToCancelarContrato(sol)
         }
     }
@@ -113,8 +121,8 @@ fun HorariosScreen(
     var proponerPatron by remember { mutableStateOf(false) }
 
     // Al llegar desde "Editar horario" de una solicitud activa, se abre directo la propuesta de cambio.
-    LaunchedEffect(sol.id, abrirPropuesta) {
-        if (abrirPropuesta && sol.estado == "cerrada") {
+    LaunchedEffect(sol.id, abrirPropuesta, puedeProponerCambios) {
+        if (abrirPropuesta && puedeProponerCambios) {
             modFechaInicial = hoy
             proponerSoloDia = false
             proponerPatron = true
@@ -124,6 +132,14 @@ fun HorariosScreen(
     var modARechazar by remember { mutableStateOf<ModificacionHorario?>(null) }
     var cerrarHilo by remember { mutableStateOf(false) }
     var modAContraproponer by remember { mutableStateOf<ModificacionHorario?>(null) }
+    LaunchedEffect(sol.id, puedeProponerCambios) {
+        if (!puedeProponerCambios) {
+            showProponerModDialog = false
+            showProponerFrecuenciaDialog = false
+            modARechazar = null
+            modAContraproponer = null
+        }
+    }
 
     val tipoDur = sol.resolvedTipoDuracion()
     val (defEntrada, defSalida) = remember(sol.horarioStr, sol.patronSemanal) {
@@ -173,7 +189,7 @@ fun HorariosScreen(
     }
 
     fun sincronizarTurnosParaMarcacion() {
-        if (ocupado) return
+        if (ocupado || !puedeProponerCambios) return
         val diasParaSync = turnosProyectadosCal
             .filter { it.esLaborable && !it.fecha.isBefore(hoy) }
             .take(31)
@@ -226,8 +242,8 @@ fun HorariosScreen(
                     }
                 },
                 actions = {
-                    val otherUid = if (currentUserId == sol.representanteUid) sol.cuidadorUid else sol.representanteUid
-                    if (!otherUid.isNullOrBlank()) {
+                    val otherUid = contraparteUid
+                    if (otherUid != null) {
                         IconButton(onClick = {
                             val chatId = if (currentUserId < otherUid) "${currentUserId}_$otherUid" else "${otherUid}_$currentUserId"
                             onNavigateToChat(chatId, otherUid, null)
@@ -389,6 +405,7 @@ fun HorariosScreen(
                                     )
                                 }
                                 FilledTonalButton(
+                                    enabled = puedeProponerCambios,
                                     onClick = {
                                         modFechaInicial = hoy
                                         proponerSoloDia = false
@@ -515,7 +532,8 @@ fun HorariosScreen(
                             if (turnosVisibles.isEmpty()) {
                                 CuidaleEmptyState(
                                     title = "Sin turnos en este rango",
-                                    subtitle = "Cambia de semana/mes o propone un nuevo patrón.",
+                                    subtitle = if (puedeProponerCambios) "Cambia de semana o mes, o propone un nuevo patrón."
+                                        else "Cambia de semana o mes para consultar la agenda.",
                                     icon = Icons.Default.DateRange,
                                     compact = true
                                 )
@@ -544,7 +562,7 @@ fun HorariosScreen(
                         }
 
                         // Sincronización para check-in de turnos en backend (solo representante)
-                        if (isRepresentative && sol.estado == "cerrada") {
+                        if (isRepresentative && puedeProponerCambios) {
                             item {
                                 OutlinedButton(
                                     onClick = { sincronizarTurnosParaMarcacion() },
@@ -601,6 +619,7 @@ fun HorariosScreen(
                         item {
                             HardShadowButton(
                                 text = "Proponer cambio de horario o patrón",
+                                enabled = puedeProponerCambios,
                                 icon = Icons.Default.AddCircleOutline,
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -636,13 +655,16 @@ fun HorariosScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    TextButton(onClick = { showProponerFrecuenciaDialog = true }) {
+                                    TextButton(
+                                        onClick = { showProponerFrecuenciaDialog = true },
+                                        enabled = puedeProponerCambios
+                                    ) {
                                         Text("Cambiar")
                                     }
                                 }
 
                                 val propFreq = sol.frecuenciaPagoPropuesta
-                                if (!propFreq.isNullOrBlank()) {
+                                if (puedeProponerCambios && !propFreq.isNullOrBlank()) {
                                     Spacer(Modifier.height(10.dp))
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                                     Spacer(Modifier.height(10.dp))
@@ -688,7 +710,11 @@ fun HorariosScreen(
                             item {
                                 CuidaleEmptyState(
                                     title = "Sin modificaciones registradas",
-                                    subtitle = "Cualquiera de las partes puede proponer cambios de un día, una semana especial o un nuevo patrón permanente indicando el motivo.",
+                                    subtitle = when {
+                                        cuidadorAsignado == null -> "Podrás proponer cambios cuando haya un cuidador asignado y el servicio esté confirmado."
+                                        puedeProponerCambios -> "Puedes proponer cambios para un día, una semana o el horario habitual."
+                                        else -> "Las propuestas están disponibles durante un servicio confirmado."
+                                    },
                                     icon = Icons.Default.HistoryEdu,
                                     compact = true
                                 )
@@ -698,8 +724,7 @@ fun HorariosScreen(
                                 ModificacionThreadCard(
                                     hilo = hilo,
                                     currentUserId = currentUserId,
-                                    esParticipante = sol.estado == "cerrada" &&
-                                        (currentUserId == sol.representanteUid || currentUserId == sol.cuidadorUid),
+                                    esParticipante = puedeProponerCambios,
                                     onAceptar = { mod ->
                                         solicitudViewModel.responderModificacionHorario(
                                             solicitud = sol,
@@ -1181,7 +1206,7 @@ fun HorariosScreen(
             confirmButton = {
                 val diaActual: LocalDate = listDiasPager.getOrElse(pagerState.currentPage) { diaInicial }
                 val tieneTurnoActual = !horario.esDiaLibre(sol, diaActual)
-                if (tieneTurnoActual && !diaActual.isBefore(hoy) && sol.estado == "cerrada") {
+                if (tieneTurnoActual && !diaActual.isBefore(hoy) && puedeProponerCambios) {
                     Button(onClick = {
                         modFechaInicial = diaActual
                         proponerSoloDia = true
@@ -1201,7 +1226,7 @@ fun HorariosScreen(
     // =========================================================================
     // DIALOG: PROPONER MODIFICACIÓN (DÍA PUNTUAL, SEMANA ESPECIAL, NUEVO PATRÓN)
     // =========================================================================
-    if (showProponerModDialog) {
+    if (puedeProponerCambios && showProponerModDialog) {
         ProponerModificacionDialog(
             fechaInicial = modFechaInicial,
             soloDia = proponerSoloDia,
@@ -1236,7 +1261,7 @@ fun HorariosScreen(
 
     // =========================================================================
     // =========================================================================
-    if (modARechazar != null) {
+    if (puedeProponerCambios && modARechazar != null) {
         val targetMod = modARechazar!!
         MotivoCambioDialog(
             cerrar = cerrarHilo,
@@ -1260,7 +1285,7 @@ fun HorariosScreen(
         )
     }
 
-    if (modAContraproponer != null) {
+    if (puedeProponerCambios && modAContraproponer != null) {
         val targetMod = modAContraproponer!!
         ProponerModificacionDialog(
             fechaInicial = runCatching { LocalDate.parse(targetMod.fechaAfectada) }.getOrDefault(hoy),
@@ -1289,7 +1314,7 @@ fun HorariosScreen(
 
     // DIALOG: CAMBIAR FRECUENCIA DE PAGO
     // =========================================================================
-    if (showProponerFrecuenciaDialog) {
+    if (puedeProponerCambios && showProponerFrecuenciaDialog) {
         var freqElegida by remember { mutableStateOf(FrecuenciaPago.fromString(sol.frecuenciaPago)) }
         AlertDialog(
             onDismissRequest = { showProponerFrecuenciaDialog = false },
