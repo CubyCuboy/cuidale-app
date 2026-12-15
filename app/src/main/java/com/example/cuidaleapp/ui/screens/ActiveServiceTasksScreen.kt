@@ -711,8 +711,7 @@ fun ActiveServiceTasksScreen(
                         if (esToma) {
                             Text(taskToConfirm?.titulo.orEmpty(), fontWeight = FontWeight.SemiBold)
                             val detalle = taskToConfirm?.let {
-                                listOf(it.horarioPrevisto, listOf(it.dosis, it.unidades)
-                                    .filter(String::isNotBlank).joinToString(" "))
+                                listOf(it.horarioPrevisto, it.resumenClinico)
                                     .filter(String::isNotBlank).joinToString(" · ")
                             }.orEmpty()
                             if (detalle.isNotBlank()) Text(detalle)
@@ -1123,8 +1122,8 @@ private fun DailyTaskCard(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    if (registro.tipo == TipoTarea.MEDICACION) {
-                        val dosis = listOf(registro.dosis, registro.unidades).filter { it.isNotBlank() }.joinToString(" ")
+                    if (registro.tipo in tiposCuidadosEspeciales) {
+                        val dosis = registro.resumenClinico
                         if (dosis.isNotBlank()) Text(dosis, style = MaterialTheme.typography.bodySmall)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1801,7 +1800,7 @@ private fun TarjetaPlanDeCuidados(
     onEditar: () -> Unit,
     onCambiarProgramacion: () -> Unit
 ) {
-    val dosis = listOf(tarea.dosis, tarea.unidades).filter { it.isNotBlank() }.joinToString(" ")
+    val dosis = tarea.resumenClinico
     val horas = (listOf(tarea.horarioInicio) + tarea.horariosAdicionales)
         .filter { it.isNotBlank() }.distinct().sorted()
     Surface(

@@ -519,12 +519,19 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val fichaDoc = db.collection("fichas").document(targetUid).get().await()
                 if (fichaDoc.exists()) {
-                    _otherFichaState.value = FichaState.View(fichaDoc.data ?: emptyMap())
-                    val tareasSnapshot = db.collection("fichas").document(targetUid)
-                        .collection("tareas_plantilla")
-                        .whereEqualTo("activa", true)
-                        .get().await()
-                    _otherTareasPlantilla.value = tareasSnapshot.toObjects(com.example.cuidaleapp.models.Tarea::class.java)
+                    // Los datos de salud y el plan de cuidados solo se ven con un contrato activo.
+                    _otherFichaState.value = FichaState.View(
+                        com.example.cuidaleapp.utils.SaludPrivada.completarFicha(targetUid, fichaDoc.data ?: emptyMap())
+                    )
+                    _otherTareasPlantilla.value = try {
+                        db.collection("fichas").document(targetUid)
+                            .collection("tareas_plantilla")
+                            .whereEqualTo("activa", true)
+                            .get().await()
+                            .toObjects(com.example.cuidaleapp.models.Tarea::class.java)
+                    } catch (e: com.google.firebase.firestore.FirebaseFirestoreException) {
+                        emptyList()
+                    }
                 } else {
                     _otherFichaState.value = FichaState.NotFound
                 }

@@ -938,3 +938,57 @@ test("Prueba: avisa cuando queda alrededor de una semana y al iniciar el último
   assert.deepEqual(prueba().avisos, ["semana", "ultimo"]);
   assert.equal(store.get(`solicitudes/${SOL}`).estado, "cerrada");
 });
+
+test("Salud: el cuidador tiene acceso mientras el contrato está activo y lo pierde al terminar", async () => {
+  const acceso = `accesos_salud/${REP}_${CUI}`;
+  const activa = store.get(`solicitudes/${SOL}`);
+  await P.sincronizarAccesoSalud({ data: { before: { exists: false }, after: { exists: true, data: () => activa } } });
+  assert.equal(store.get(acceso)?.solicitudId, SOL);
+
+  const abierta = { ...activa, estado: "abierta", cuidadorUid: null };
+  store.set(`solicitudes/${SOL}`, abierta);
+  await P.sincronizarAccesoSalud({ data: { before: { exists: true, data: () => activa }, after: { exists: true, data: () => abierta } } });
+  assert.equal(store.has(acceso), false);
+});
+
+test("Salud: otro contrato activo con el mismo cuidador mantiene el acceso", async () => {
+  const acceso = `accesos_salud/${REP}_${CUI}`;
+  store.set("solicitudes/sol2", { id: "sol2", estado: "cerrada", representanteUid: REP, cuidadorUid: CUI });
+  const antes = store.get(`solicitudes/${SOL}`);
+  const despues = { ...antes, estado: "finalizada" };
+  store.set(`solicitudes/${SOL}`, despues);
+  await P._pruebas.sincronizarAccesoSaludSolicitud(antes, despues);
+  assert.equal(store.get(acceso)?.solicitudId, "sol2");
+  await P.revisarTerminosContrato();
+  assert.equal(store.get(acceso)?.cuidadorUid, CUI);
+});
+
+test("Chat: al activarse el contrato queda el registro de inicio una sola vez", async () => {
+  const chat = [REP, CUI].sort().join("_");
+  const clave = `messages/${chat}/inicio_${SOL}`;
+  const antes = { ...store.get(`solicitudes/${SOL}`), estado: "abierta", cuidadorUid: CUI, estadoAcuerdo: "negociando" };
+  const despues = {
+    ...antes, estado: "cerrada", estadoAcuerdo: "acordado", tarifaHora: 2250, horarioStr: "De 05:00 a 11:59",
+    frecuenciaPago: "SEMANAL", esIndefinido: true, fechaInicio: "2026-12-10T12:00:00Z",
+    periodoPrueba: { activo: true, cantidad: 3, etiqueta: "3 turnos" }
+  };
+  const evento = { params: { solicitudId: SOL }, data: { before: { exists: true, data: () => antes }, after: { exists: true, data: () => despues } } };
+  await P.sincronizarAccesoSalud(evento);
+  const registro = store.get(clave);
+  assert.equal(registro.senderId, "system");
+  assert.equal(registro.metadata.tipoRegistro, "inicio_contrato");
+  assert.match(registro.text, /^REGISTRO DE INICIO DE CONTRATO/);
+  assert.match(registro.text, /Paciente: Rosa/);
+  assert.match(registro.text, /Inicio: 10-12-2026|Inicio: 10\/12\/2026/);
+  assert.match(registro.text, /Tarifa: \$2\.250\/hr/);
+  assert.match(registro.text, /Período de prueba: 3 turnos/);
+
+  store.set(clave, { ...registro, text: "original" });
+  await P.sincronizarAccesoSalud(evento);
+  assert.equal(store.get(clave).text, "original");
+
+  // Un cambio dentro del contrato activo no vuelve a registrar el inicio.
+  store.delete(clave);
+  await P.sincronizarAccesoSalud({ params: { solicitudId: SOL }, data: { before: { exists: true, data: () => despues }, after: { exists: true, data: () => ({ ...despues, horarioStr: "otro" }) } } });
+  assert.equal(store.has(clave), false);
+});

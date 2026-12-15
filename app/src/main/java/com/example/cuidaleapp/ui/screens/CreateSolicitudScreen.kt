@@ -1235,8 +1235,8 @@ fun CreateSolicitudScreen(
                                 // RESUMEN EJECUTIVO FINAL
                                 val tarifa = MontoUtils.parseMonto(tarifaStr) ?: 0L
                                 val tarifaValida = MontoUtils.validarTarifaHora(tarifa) && tarifa <= 100_000L
-                                val esNegociacion = requestId == null && cuidadorUid != null && tarifaValida &&
-                                    tarifa != valorReferencial && tarifa > 0L
+                                // Una solicitud dirigida siempre es una propuesta: el cuidador debe aceptarla.
+                                val esNegociacion = requestId == null && cuidadorUid != null && tarifaValida && tarifa > 0L
 
                                 HardShadowPanel(
                                     backgroundColor = MaterialTheme.colorScheme.surface,
@@ -1300,7 +1300,8 @@ fun CreateSolicitudScreen(
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(
-                                                "Tu tarifa difiere del valor referencial. Se enviará como propuesta de negociación al chat del cuidador.",
+                                                if (tarifa != valorReferencial) "Tu tarifa difiere del valor referencial. Se enviará como propuesta al chat del cuidador y él deberá aceptarla."
+                                                else "Se enviará como propuesta al chat del cuidador. El contrato comienza cuando él la acepte.",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.padding(8.dp)

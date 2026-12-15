@@ -11,6 +11,12 @@ class DeudaReminderReceiver : BroadcastReceiver() {
         val deuda = prefs.getLong("deuda_pendiente_monto", 0L)
         val activa = prefs.getBoolean("deuda_pendiente_activa", false)
 
+        // Al reiniciar el teléfono las alarmas se pierden: se reprograma sin notificar.
+        if (intent?.action == Intent.ACTION_BOOT_COMPLETED || intent?.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            if (activa && deuda > 0L) DeudaReminderManager.scheduleDailyReminder(context, deuda)
+            return
+        }
+
         if (activa && deuda > 0L) {
             val montoFmt = java.text.NumberFormat.getCurrencyInstance(java.util.Locale.forLanguageTag("es-CL")).format(deuda)
             NotificationHelper.showNotification(

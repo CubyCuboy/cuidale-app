@@ -19,6 +19,17 @@ service cloud.firestore {
       );
     }
 
+    // Datos de salud del paciente: solo el titular y el cuidador con contrato activo con él.
+    // El documento accesos_salud/{titular}_{cuidador} lo mantiene el backend (sincronizarAccesoSalud).
+    function camposSalud() {
+      return ['alergias', 'enfermedades', 'enfermedad_otro', 'discapacidades', 'discapacidad_otro', 'condiciones', 'medicamentos'];
+    }
+
+    function tieneAccesoSalud(titular) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/accesos_salud/$(titular + '_' + request.auth.uid));
+    }
+
     function esParteDeSolicitud(solId) {
       let sol = get(/databases/$(database)/documents/solicitudes/$(solId)).data;
       return isAuthenticated() && (request.auth.uid == sol.representanteUid || request.auth.uid == sol.cuidadorUid);
@@ -80,23 +91,34 @@ service cloud.firestore {
       allow read, write: if isAuthenticated() && resource.data.uid == request.auth.uid;
     }
 
+    match /accesos_salud/{accesoId} {
+      allow read, write: if false;
+    }
+
     match /fichas_salud_privada/{uid} {
-      allow get, delete: if isOwner(uid);
+      allow get: if isOwner(uid) || tieneAccesoSalud(uid);
+      allow delete: if isOwner(uid);
       allow create, update: if isOwner(uid) &&
-        request.resource.data.keys().hasOnly(['alergias']) &&
-        request.resource.data.alergias is list;
+        request.resource.data.keys().hasOnly(camposSalud()) &&
+        request.resource.data.get('alergias', []) is list;
     }
 
     // --- FICHAS TÉCNICAS ---
     match /fichas/{userId} {
       allow read: if isAuthenticated();
-      allow create: if isOwner(userId) && !request.resource.data.keys().hasAny(['rating_promedio', 'total_resenas']);
+      // Los datos de salud van en fichas_salud_privada; aquí solo se pueden borrar (migración).
+      allow create: if isOwner(userId) && !request.resource.data.keys().hasAny(['rating_promedio', 'total_resenas']) &&
+        !request.resource.data.keys().hasAny(camposSalud());
       allow update: if isOwner(userId) &&
-        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rating_promedio', 'total_resenas']);
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rating_promedio', 'total_resenas']) &&
+        (!request.resource.data.keys().hasAny(camposSalud()) ||
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(camposSalud()));
       allow delete: if isOwner(userId) && !resource.data.keys().hasAny(['rating_promedio', 'total_resenas']);
 
       match /{subcollection}/{documentId}/{rest=**} {
-        allow read: if isAuthenticated();
+        // El plan de cuidados (medicamentos incluidos) es dato de salud.
+        allow read: if isAuthenticated() &&
+          (subcollection != 'tareas_plantilla' || isOwner(userId) || tieneAccesoSalud(userId));
         allow write: if subcollection != 'resenas' && isOwner(userId);
       }
     }
@@ -116,12 +138,66 @@ service cloud.firestore {
     }
 
     match /solicitudes/{solicitudId} {
+      function cambia(campos) {
+        return request.resource.data.diff(resource.data).affectedKeys().hasAny(campos);
+      }
+      function escribeRepresentante() {
+        return resource.data.representanteUid == request.auth.uid;
+      }
+      // El cuidador solo negocia precio, propone feriados y la frecuencia de pago.
+      function cambiosCuidadorPermitidos() {
+        return escribeRepresentante() || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'tarifaHora', 'propuestaPrecio', 'estadoAcuerdo', 'acuerdoAceptadoRepresentante', 'acuerdoAceptadoCuidador',
+          'configuracionFeriados', 'frecuenciaPago', 'frecuenciaPagoPropuesta',
+          'frecuenciaPagoAceptadaRepresentante', 'frecuenciaPagoAceptadaCuidador'
+        ]);
+      }
+      // El precio solo se negocia antes del contrato y nadie puede aceptar por la otra parte.
+      // Cerrar una propuesta dirigida lo hace el backend (accion aceptar_propuesta).
+      function precioValido() {
+        let d = request.resource.data;
+        return !cambia(['tarifaHora', 'propuestaPrecio', 'estadoAcuerdo', 'acuerdoAceptadoRepresentante', 'acuerdoAceptadoCuidador']) ||
+          (resource.data.estado == 'abierta' && d.estado == 'abierta' && (
+            (escribeRepresentante() && resource.data.get('cuidadorUid', null) == null) ||
+            (escribeRepresentante() && d.get('estadoAcuerdo', '') == 'negociando' &&
+              d.get('acuerdoAceptadoCuidador', false) == false) ||
+            (!escribeRepresentante() && d.get('estadoAcuerdo', '') == 'negociando' &&
+              d.get('acuerdoAceptadoCuidador', false) == true && d.get('acuerdoAceptadoRepresentante', false) == false)
+          ));
+      }
+      // En un contrato activo la frecuencia de pago cambia solo si la otra parte la propuso.
+      function frecuenciaValida() {
+        let d = request.resource.data;
+        let r = resource.data;
+        return (!cambia(['frecuenciaPagoPropuesta']) || d.get('frecuenciaPagoPropuesta', null) == null ||
+            (escribeRepresentante() && d.get('frecuenciaPagoAceptadaRepresentante', false) == true &&
+              d.get('frecuenciaPagoAceptadaCuidador', true) == false) ||
+            (!escribeRepresentante() && d.get('frecuenciaPagoAceptadaCuidador', false) == true &&
+              d.get('frecuenciaPagoAceptadaRepresentante', true) == false)) &&
+          (!cambia(['frecuenciaPago']) || r.estado != 'cerrada' ||
+            (d.frecuenciaPago == r.get('frecuenciaPagoPropuesta', null) && (
+              (escribeRepresentante() && r.get('frecuenciaPagoAceptadaCuidador', false) == true &&
+                r.get('frecuenciaPagoAceptadaRepresentante', true) == false) ||
+              (!escribeRepresentante() && r.get('frecuenciaPagoAceptadaRepresentante', false) == true &&
+                r.get('frecuenciaPagoAceptadaCuidador', true) == false))));
+      }
+      // El representante solo cierra directamente al aceptar una postulación (sin cuidador previo).
+      function cierreValido() {
+        return !(resource.data.estado == 'abierta' && request.resource.data.estado == 'cerrada') ||
+          (escribeRepresentante() && resource.data.get('cuidadorUid', null) == null);
+      }
+
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() && request.resource.data.representanteUid == request.auth.uid &&
         request.resource.data.estado in ['abierta', 'cerrada'] &&
         request.resource.data.get('fechaEfectivaTermino', null) == null &&
         calendarioSolicitudValido() && request.resource.data.get('modificaciones', []) == [] &&
-        request.resource.data.get('prueba', null) == null;
+        request.resource.data.get('prueba', null) == null &&
+        // Una solicitud dirigida nace como propuesta: solo el cuidador puede aceptarla (backend).
+        (request.resource.data.get('cuidadorUid', null) == null ||
+          (request.resource.data.estado == 'abierta' &&
+            request.resource.data.get('estadoAcuerdo', '') == 'negociando' &&
+            request.resource.data.get('acuerdoAceptadoCuidador', false) == false));
       allow update: if isAuthenticated() &&
         (resource.data.representanteUid == request.auth.uid || resource.data.get('cuidadorUid', null) == request.auth.uid) &&
         resource.data.estado != 'finalizada' && request.resource.data.estado in ['abierta', 'cerrada'] &&
@@ -136,7 +212,8 @@ service cloud.firestore {
           'prueba'
         ]) &&
         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['diasPlanificados']) ||
-          (resource.data.representanteUid == request.auth.uid && calendarioSolicitudValido()));
+          (resource.data.representanteUid == request.auth.uid && calendarioSolicitudValido())) &&
+        cambiosCuidadorPermitidos() && precioValido() && frecuenciaValida() && cierreValido();
       allow delete: if isAuthenticated() && resource.data.estado == 'abierta' &&
         resource.data.representanteUid == request.auth.uid;
 

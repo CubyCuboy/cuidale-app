@@ -714,12 +714,14 @@ const {
   desvincularMp,
   cancelarRecarga,
   sincronizarMisRecargas,
-  sincronizarRecargasPendientes
+  sincronizarRecargasPendientes,
+  sincronizarAccesoSalud
 } = require("./pagos");
 
 exports.publicarResena = require("./pagos").publicarResena;
 exports.iniciarCobroTurno = iniciarCobroTurno;
 exports.revisarTerminosContrato = revisarTerminosContrato;
+exports.sincronizarAccesoSalud = sincronizarAccesoSalud;
 exports.webhookMercadoPago = webhookMercadoPago;
 exports.retornoPago = retornoPago;
 exports.crearRecarga = crearRecarga;

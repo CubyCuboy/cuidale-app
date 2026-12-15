@@ -814,12 +814,23 @@ fun ApplicantMiniCard(applicant: PostulacionCuidado, isOnline: Boolean = true, o
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AsyncImage(
-                    model = applicant.cuidadorFoto,
-                    contentDescription = null,
-                    modifier = Modifier.size(48.dp).clip(CircleShape),
-                    contentScale = ContentScale.Crop
-                )
+                if (applicant.cuidadorFoto.isNotBlank()) {
+                    AsyncImage(
+                        model = applicant.cuidadorFoto,
+                        contentDescription = null,
+                        modifier = Modifier.size(48.dp).clip(CircleShape),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    // Sin foto: un círculo con ícono en vez de un espacio vacío.
+                    Box(
+                        modifier = Modifier.size(48.dp).clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Person, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(applicant.cuidadorNombre, style = MaterialTheme.typography.titleMedium)
@@ -831,18 +842,24 @@ fun ApplicantMiniCard(applicant: PostulacionCuidado, isOnline: Boolean = true, o
                 }
             }
             Spacer(Modifier.height(12.dp))
+            // Dos filas para que los textos no se corten en pantallas angostas.
+            CompactRequestAction(text = stringResource(R.string.solicitudes_ver_perfil), modifier = Modifier.fillMaxWidth(), icon = Icons.Default.Person, primary = true, onClick = onViewProfile)
+            Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CompactRequestAction(text = stringResource(R.string.solicitudes_ver_perfil), modifier = Modifier.weight(1f), icon = Icons.Default.Person, primary = true, onClick = onViewProfile)
                 CompactRequestAction(text = stringResource(R.string.solicitudes_aceptar), modifier = Modifier.weight(1f), icon = Icons.Default.Check, enabled = isOnline, containerColor = CuidaleThemeExtras.customColors.success, contentColor = Color.White, onClick = onAccept)
                 OutlinedButton(
                     onClick = onReject,
                     enabled = isOnline,
                     modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) { Text(stringResource(R.string.solicitudes_rechazar), style = MaterialTheme.typography.labelLarge) }
+                ) {
+                    Icon(Icons.Default.Close, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.solicitudes_rechazar), style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
             }
         }
     }

@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import com.example.cuidaleapp.R
 import com.example.cuidaleapp.models.Tarea
 import com.example.cuidaleapp.models.tiposCuidadosEspeciales
+import com.example.cuidaleapp.models.resumenClinico
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 
 @Composable
@@ -508,7 +509,7 @@ fun TaskItemCardInView(tarea: Tarea, accentColor: Color, textColor: Color, secon
                 .filter(String::isNotBlank).distinct().sorted()
             if (tarea.tipo in tiposCuidadosEspeciales) {
                 Text(getTipoTareaLabel(tarea.tipo), style = MaterialTheme.typography.labelMedium, color = secondaryTextColor)
-                val dosis = listOf(tarea.dosis, tarea.unidades).filter(String::isNotBlank).joinToString(" ")
+                val dosis = tarea.resumenClinico
                 if (dosis.isNotBlank()) Text(dosis, style = MaterialTheme.typography.bodySmall, color = textColor)
                 Text(getFrecuenciaText(tarea), style = MaterialTheme.typography.bodySmall, color = secondaryTextColor)
                 Spacer(Modifier.height(6.dp))
