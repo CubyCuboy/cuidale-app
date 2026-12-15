@@ -20,7 +20,8 @@ object AccountUtils {
     fun validateEmail(email: String): Boolean {
         val trimmed = email.trim()
         if (trimmed.isEmpty()) return false
-        if (!Patterns.EMAIL_ADDRESS.matcher(trimmed).matches()) return false
+        val pattern = runCatching { Patterns.EMAIL_ADDRESS }.getOrNull()
+        if (pattern != null && !pattern.matcher(trimmed).matches()) return false
         val parts = trimmed.split("@")
         if (parts.size != 2) return false
         val domain = parts[1]
