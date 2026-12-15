@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -19,6 +20,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -29,6 +31,7 @@ import com.example.cuidaleapp.models.ModificacionHorario
 import com.example.cuidaleapp.models.SolicitudCuidado
 import com.example.cuidaleapp.models.TipoDuracion
 import com.example.cuidaleapp.models.TipoModificacionHorario
+import com.example.cuidaleapp.models.TipoTarea
 import com.example.cuidaleapp.ui.components.*
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 import com.example.cuidaleapp.utils.EstadoTurnoProyectado
@@ -1178,23 +1181,22 @@ fun HorariosScreen(
                                     )
                                 }
                                 registro == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                                registro.realizado || registro.enCurso || registro.inicioMs > 0 -> {
-                                    DetalleRegistroDia(registro, tieneTurno)
+                                tieneTurno -> {
+                                    DetalleRegistroDia(
+                                        registro = registro,
+                                        tieneTurno = true,
+                                        solicitud = sol,
+                                        fecha = dia,
+                                        horaEntradaPrevista = aprobado?.entrada ?: proy?.horaEntrada ?: "",
+                                        horaSalidaPrevista = aprobado?.salida ?: proy?.horaSalida ?: ""
+                                    )
                                 }
                                 else -> {
                                     CuidaleEmptyState(
-                                        title = when {
-                                            cambioAplicado != null -> "Sin marcaciones de turno"
-                                            dia.isBefore(hoy) -> "Sin registro de turno"
-                                            else -> "Turno agendado (Pendiente)"
-                                        },
-                                        subtitle = when {
-                                            !tieneTurno -> "No hay un turno programado para este día."
-                                            dia.isBefore(hoy) -> "No se registraron tareas ni marcaciones de entrada o salida para este día."
-                                            else -> "Las marcaciones y las tareas aparecerán cuando se registre la jornada."
-                                        },
-                                        icon = if (dia.isBefore(hoy)) Icons.Default.EventBusy else Icons.Default.EventAvailable,
-                                        tint = if (dia.isBefore(hoy)) colors.onSurfaceVariant else colors.primary,
+                                        title = "Día libre (Sin atención)",
+                                        subtitle = "No hay un turno programado para este día.",
+                                        icon = Icons.Default.EventAvailable,
+                                        tint = colors.onSurfaceVariant,
                                         compact = true
                                     )
                                 }
@@ -1515,75 +1517,346 @@ private fun ResultadoCambioDia(resultado: String, onVerDetalle: () -> Unit) {
 }
 
 @Composable
-private fun DetalleRegistroDia(registro: FirebaseFunctionsApi.DetalleDia, tieneTurno: Boolean) {
+private fun calcularAtrasoTurno(
+    horaInicioPrevista: String,
+    inicioMs: Long,
+    fecha: LocalDate,
+    hoy: LocalDate
+): String {
+    if (horaInicioPrevista.isBlank()) return "Sin atraso"
+    val partes = horaInicioPrevista.split(":")
+    if (partes.size < 2) return "Sin atraso"
+    val h = partes[0].toIntOrNull() ?: return "Sin atraso"
+    val m = partes[1].toIntOrNull() ?: return "Sin atraso"
+
+    val prevStart = fecha.atTime(h, m)
+
+    if (inicioMs > 0) {
+        val actualStart = java.time.Instant.ofEpochMilli(inicioMs)
+            .atZone(HorarioUtils.ZONA_CHILE).toLocalDateTime()
+        val diffMin = ChronoUnit.MINUTES.between(prevStart, actualStart)
+        return if (diffMin > 0) "Atraso de $diffMin min al iniciar" else "Sin atraso (Inició a tiempo)"
+    } else {
+        val ahora = java.time.LocalDateTime.now(HorarioUtils.ZONA_CHILE)
+        if (fecha.isBefore(hoy) || (fecha == hoy && ahora.isAfter(prevStart))) {
+            val endPoint = if (fecha == hoy) ahora else fecha.atTime(23, 59)
+            val diffMin = ChronoUnit.MINUTES.between(prevStart, endPoint)
+            if (diffMin > 0) return "Atraso acumulado: $diffMin min"
+        }
+        return "Sin atraso"
+    }
+}
+
+private fun resolverTipoTarea(tipoStr: String, tituloStr: String): TipoTarea {
+    runCatching { TipoTarea.valueOf(tipoStr) }.getOrNull()?.let { return it }
+    val tituloLower = tituloStr.lowercase()
+    return when {
+        "medicam" in tituloLower || "remedio" in tituloLower || "pildora" in tituloLower || "pastilla" in tituloLower || "dosis" in tituloLower || "fármaco" in tituloLower -> TipoTarea.MEDICACION
+        "inyec" in tituloLower || "vacuna" in tituloLower -> TipoTarea.INYECCION
+        "suero" in tituloLower -> TipoTarea.CAMBIO_SUERO
+        "postura" in tituloLower || "posicion" in tituloLower || "rotar" in tituloLower -> TipoTarea.CAMBIO_POSTURA
+        "comida" in tituloLower || "almuerzo" in tituloLower || "desayuno" in tituloLower || "cena" in tituloLower -> TipoTarea.COMIDA
+        "aseo" in tituloLower || "baño" in tituloLower || "ducha" in tituloLower || "higiene" in tituloLower -> TipoTarea.HIGIENE
+        "actividad" in tituloLower || "paseo" in tituloLower || "camin" in tituloLower -> TipoTarea.ACTIVIDAD
+        else -> TipoTarea.OTRO
+    }
+}
+
+@Composable
+private fun resolverEstadoColor(estadoStr: String): Pair<String, Color> {
+    val isDark = CuidaleThemeExtras.customColors.isDark
+    return when {
+        estadoStr.equals("Completada", ignoreCase = true) || estadoStr.equals("Realizada", ignoreCase = true) ->
+            "Realizada" to (if (isDark) Color(0xFF6ADE96) else Color(0xFF187842))
+        estadoStr.equals("No administrada", ignoreCase = true) ->
+            "No administrada" to (if (isDark) Color(0xFFFF8798) else Color(0xFFB9233B))
+        estadoStr.equals("Pospuesta", ignoreCase = true) || estadoStr.equals("Postergada", ignoreCase = true) ->
+            "Pospuesta" to (if (isDark) Color(0xFFC8ADFF) else Color(0xFF6946B6))
+        estadoStr.equals("Atrasada", ignoreCase = true) ->
+            "Atrasada" to (if (isDark) Color(0xFFFFC076) else Color(0xFFA75509))
+        else ->
+            (if (estadoStr.isNotBlank()) estadoStr else "Programada") to (if (isDark) Color(0xFF78C9FF) else Color(0xFF0069A6))
+    }
+}
+
+@Composable
+private fun TareaItemCardInDialog(tarea: FirebaseFunctionsApi.TareaDelDia) {
     val colors = MaterialTheme.colorScheme
-    val hora = DateTimeFormatter.ofPattern("HH:mm").withZone(HorarioUtils.ZONA_CHILE)
-    fun formato(ms: Long) = hora.format(java.time.Instant.ofEpochMilli(ms))
+    val (statusLabel, statusColor) = resolverEstadoColor(tarea.estado)
+    val tipoTarea = resolverTipoTarea(tarea.tipo, tarea.titulo)
+    val icon = getIconForTaskType(tipoTarea)
 
-    val entrada = if (registro.inicioMs > 0) formato(registro.inicioMs) else registro.entradaHistorica
-    val salida = if (registro.cierreMs > 0) formato(registro.cierreMs) else registro.salidaHistorica
-    if (entrada.isNotBlank()) Text("Entrada registrada: $entrada", color = colors.onSurface)
-    if (salida.isNotBlank()) Text("Salida registrada: $salida", color = colors.onSurface)
-    if (registro.acciones.isNotEmpty()) {
-        Text("Acciones registradas", style = MaterialTheme.typography.titleSmall, color = colors.onSurface, fontWeight = FontWeight.Bold)
-        registro.acciones.forEach { Text(it, color = colors.onSurfaceVariant) }
-    }
-    if (registro.horas > 0) Text("Horas trabajadas: ${MontoUtils.formatHoras(registro.horas)} h", color = colors.onSurface, fontWeight = FontWeight.SemiBold)
-    if (registro.observaciones.isNotEmpty()) {
-        Text("Observaciones del turno", style = MaterialTheme.typography.titleSmall, color = colors.onSurface, fontWeight = FontWeight.Bold)
-        registro.observaciones.forEach { Text(it, color = colors.onSurfaceVariant) }
-    }
-
-    val tareas = if (tieneTurno && !registro.realizado) registro.tareas + registro.previstas else registro.tareas
-    if (tieneTurno || registro.realizado || tareas.isNotEmpty()) {
-        HorizontalDivider(color = colors.outline.copy(alpha = 0.3f))
-        Text("Tareas", style = MaterialTheme.typography.titleSmall, color = colors.onSurface, fontWeight = FontWeight.Bold)
-        if (tareas.isEmpty()) Text("Sin tareas registradas para este día.", color = colors.onSurfaceVariant)
-        tareas.sortedBy { it.horario }.forEach { tarea ->
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(tarea.titulo, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
-                Text(
-                    listOf(tarea.estado, tarea.horario).filter { it.isNotBlank() }.joinToString(" · "),
-                    color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall
-                )
-                if (tarea.descripcion.isNotBlank()) Text(tarea.descripcion, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                if (tarea.completadaMs > 0) Text("Registrada a las ${formato(tarea.completadaMs)}", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                
-                val obsCuidador = tarea.observacionCuidador.ifBlank { tarea.notas }
-                val obsRep = tarea.observacionRepresentante
-                if (obsCuidador.isNotBlank()) {
-                    Text("Observación del Cuidador: $obsCuidador", color = colors.onSurface, style = MaterialTheme.typography.bodySmall)
-                }
-                if (obsRep.isNotBlank()) {
-                    Text("Observación del Representante: $obsRep", color = colors.onSurface, style = MaterialTheme.typography.bodySmall)
-                }
-
-                if (tarea.sinEvidenciaFotografica) {
-                    Surface(
-                        color = Color(0xFFFFF3E0),
-                        shape = RoundedCornerShape(6.dp),
-                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
-                    ) {
-                        Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Warning, null, tint = Color(0xFFE65100), modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                "Realizada sin evidencia fotográfica",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFE65100),
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = CuidaleThemeExtras.requestSurface,
+        border = BorderStroke(1.dp, CuidaleThemeExtras.requestBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    color = statusColor.copy(alpha = 0.12f),
+                    shape = CircleShape,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = statusColor,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                 }
 
-                if (tarea.fotoUrl.isNotBlank()) {
+                Spacer(modifier = Modifier.width(16.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = tarea.titulo,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onSurface
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (tarea.horario.isNotBlank()) {
+                            Text(
+                                text = "Horario: ${tarea.horario}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = statusColor,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "Indicaciones",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Black,
+                color = statusColor
+            )
+            Text(
+                text = if (tarea.descripcion.isNotBlank()) tarea.descripcion else "Sin indicaciones específicas.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant
+            )
+
+            if (tarea.estado.equals("Postergada", ignoreCase = true) || tarea.estado.equals("No administrada", ignoreCase = true)) {
+                if (tarea.notas.isNotBlank()) {
+                    Text(
+                        text = "Motivo:",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Black,
+                        color = Color.Red
+                    )
+                    Text(
+                        text = tarea.notas,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (tarea.completadaMs > 0) {
+                val horaFmt = DateTimeFormatter.ofPattern("HH:mm").withZone(HorarioUtils.ZONA_CHILE)
+                    .format(java.time.Instant.ofEpochMilli(tarea.completadaMs))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.History, null, tint = Color(0xFF4CAF50), modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Realizada a las $horaFmt",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF4CAF50),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            val obsCuidador = tarea.observacionCuidador.ifBlank { tarea.notas }
+            val obsRep = tarea.observacionRepresentante
+
+            if (obsCuidador.isNotBlank() && !tarea.estado.equals("Postergada", ignoreCase = true)) {
+                Text(
+                    text = "Observación del Cuidador:",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Black,
+                    color = statusColor
+                )
+                Text(
+                    text = obsCuidador,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurface
+                )
+            }
+
+            if (obsRep.isNotBlank()) {
+                Text(
+                    text = "Observación del Representante:",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Black,
+                    color = colors.primary
+                )
+                Text(
+                    text = obsRep,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurface
+                )
+            }
+
+            if (tarea.sinEvidenciaFotografica) {
+                Surface(
+                    color = Color(0xFFFFF3E0),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Warning, null, tint = Color(0xFFE65100), modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "Completada sin evidencia fotográfica",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFE65100),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            if (tarea.fotoUrl.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 180.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = 0.05f))
+                ) {
                     coil3.compose.AsyncImage(
                         model = tarea.fotoUrl,
                         contentDescription = "Evidencia de ${tarea.titulo}",
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp)
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetalleRegistroDia(
+    registro: FirebaseFunctionsApi.DetalleDia,
+    tieneTurno: Boolean,
+    solicitud: SolicitudCuidado,
+    fecha: LocalDate,
+    horaEntradaPrevista: String,
+    horaSalidaPrevista: String
+) {
+    val colors = MaterialTheme.colorScheme
+    val customColors = CuidaleThemeExtras.customColors
+    val hoy = remember { HorarioUtils.hoyChile() }
+    val horaFmt = DateTimeFormatter.ofPattern("HH:mm").withZone(HorarioUtils.ZONA_CHILE)
+    fun formato(ms: Long) = if (ms > 0) horaFmt.format(java.time.Instant.ofEpochMilli(ms)) else ""
+
+    val hayCuidador = !solicitud.cuidadorUid.isNullOrBlank()
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (hayCuidador) colors.surfaceVariant.copy(alpha = 0.4f) else colors.errorContainer.copy(alpha = 0.25f),
+        border = BorderStroke(1.dp, if (hayCuidador) colors.outline.copy(alpha = 0.25f) else colors.error.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(
+                    imageVector = if (hayCuidador) Icons.Default.Person else Icons.Default.PersonOff,
+                    contentDescription = null,
+                    tint = if (hayCuidador) colors.primary else colors.error,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = if (hayCuidador) "Cuidador asignado: ${solicitud.cuidadorNombre.ifBlank { "Asignado" }}" else "Sin cuidador asignado",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (hayCuidador) colors.onSurface else colors.error
+                )
+            }
+
+            if (hayCuidador && tieneTurno) {
+                val entradaReal = formato(registro.inicioMs).ifBlank { registro.entradaHistorica }
+                val salidaReal = formato(registro.cierreMs).ifBlank { registro.salidaHistorica }
+                val atrasoTexto = calcularAtrasoTurno(horaEntradaPrevista, registro.inicioMs, fecha, hoy)
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Inicio de turno", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                        Text(
+                            text = if (entradaReal.isNotBlank()) "Entrada: $entradaReal" else "Previsto: ${horaEntradaPrevista.ifBlank { "Sin hora" }}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Término de turno", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                        Text(
+                            text = if (salidaReal.isNotBlank()) "Salida: $salidaReal" else "Previsto: ${horaSalidaPrevista.ifBlank { "Sin hora" }}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Default.AccessTime, null, tint = if (atrasoTexto.contains("Atraso")) colors.error else customColors.success, modifier = Modifier.size(14.dp))
+                    Text(
+                        text = atrasoTexto,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (atrasoTexto.contains("Atraso")) colors.error else customColors.success
+                    )
+                }
+            } else if (!hayCuidador) {
+                Text(
+                    text = "No hay un cuidador asignado a esta solicitud. No se registra atraso ni marcaciones.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant
+                )
+            }
+        }
+    }
+
+    if (registro.horas > 0) {
+        Text("Horas trabajadas: ${MontoUtils.formatHoras(registro.horas)} h", color = colors.onSurface, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+    }
+    if (registro.observaciones.isNotEmpty()) {
+        Text("Observaciones del turno:", style = MaterialTheme.typography.titleSmall, color = colors.onSurface, fontWeight = FontWeight.Bold)
+        registro.observaciones.forEach { Text("• $it", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+    }
+
+    if (tieneTurno) {
+        val todasTareas = (registro.tareas + registro.previstas).distinctBy { 
+            if (it.id.isNotBlank()) it.id else "${it.titulo}_${it.horario}" 
+        }
+        HorizontalDivider(color = colors.outline.copy(alpha = 0.3f))
+        Text("Tareas del turno", style = MaterialTheme.typography.titleSmall, color = colors.onSurface, fontWeight = FontWeight.Bold)
+        if (todasTareas.isEmpty()) {
+            Text("Sin tareas registradas para este día.", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                todasTareas.sortedBy { it.horario }.forEach { tarea ->
+                    TareaItemCardInDialog(tarea)
                 }
             }
         }

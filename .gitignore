@@ -25,3 +25,5 @@ Thumbs.db
 
 # Respaldos comprimidos (pueden contener secretos)
 *.rar
+.idea/deploymentTargetSelector.xml
+.idea/caches/deviceStreaming.xml

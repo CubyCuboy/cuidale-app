@@ -331,7 +331,7 @@ fun ActiveServiceTasksScreen(
                         }) }
                     )
                 }
-                if (isRepresentative && isOnline && !isCreatingTask && !mostrarPlan) {
+                if ((isRepresentative || puedeRegistrar) && isOnline && !isCreatingTask && !mostrarPlan) {
                     FloatingActionButton(
                         onClick = {
                             mostrarPlan = true
@@ -359,9 +359,10 @@ fun ActiveServiceTasksScreen(
 
             if (mostrarPlan && !isCreatingTask) {
                 val hoy = HorarioUtils.hoyChile().toString()
+                val puedeGestionarTarea = isRepresentative || puedeRegistrar
                 val plantillas = tareasPlantilla.mapNotNull { tarea ->
                     if (!isRepresentative && tarea.vigenteDesde > hoy) tarea.versionAnterior else tarea
-                }.filter { (isRepresentative || it.activa) && (it.tipo in tiposCuidadosEspeciales) == cuidadosEspecialesEnPlan }
+                }.filter { (puedeGestionarTarea || it.activa) && (it.tipo in tiposCuidadosEspeciales) == cuidadosEspecialesEnPlan }
                     .sortedWith(compareByDescending<Tarea> { it.activa }.thenBy { it.horarioInicio }.thenBy { it.titulo })
                 val etiquetaAnadir = "Añadir al plan"
                 val crear = {
@@ -382,8 +383,8 @@ fun ActiveServiceTasksScreen(
                                     "Aquí aparecen los medicamentos, inyecciones, cambios de suero y cambios de postura."
                                 } else "Aquí aparece lo que está programado para el cuidado.",
                                 icon = if (cuidadosEspecialesEnPlan) Icons.Default.Medication else Icons.Default.Checklist,
-                                actionText = etiquetaAnadir.takeIf { isRepresentative },
-                                onActionClick = crear.takeIf { isRepresentative }
+                                actionText = etiquetaAnadir.takeIf { puedeGestionarTarea },
+                                onActionClick = crear.takeIf { puedeGestionarTarea }
                             )
                         }
                     } else {
@@ -392,7 +393,7 @@ fun ActiveServiceTasksScreen(
                             contentPadding = PaddingValues(16.dp, 12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if (isRepresentative) item {
+                            if (puedeGestionarTarea) item {
                                 Button(enabled = isOnline, modifier = Modifier.fillMaxWidth(), onClick = crear) {
                                     Icon(Icons.Default.Add, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
@@ -403,7 +404,7 @@ fun ActiveServiceTasksScreen(
                                 TarjetaPlanDeCuidados(
                                     tarea = tarea,
                                     vigenteHoy = tarea.vigenteDesde <= hoy,
-                                    puedeGestionar = isRepresentative,
+                                    puedeGestionar = puedeGestionarTarea,
                                     habilitada = isOnline && !actualizandoProgramacion,
                                     onEditar = { plantillaEditada = tarea },
                                     onCambiarProgramacion = { cambioProgramacion = tarea }
@@ -425,7 +426,7 @@ fun ActiveServiceTasksScreen(
                     }
                 }
                 val guardar: (Tarea) -> Unit = { tarea ->
-                    if (isRepresentative && isOnline && !guardandoPlan) {
+                    if (isOnline && !guardandoPlan) {
                         guardandoPlan = true
                         tareasViewModel.agregarTareaAServicio(solicitud.id, tarea) { guardado ->
                             guardandoPlan = false
@@ -519,9 +520,9 @@ fun ActiveServiceTasksScreen(
                         val pospuestas = tareasHoy.filter { it.postergada && !it.completada }
                         val pendientes = tareasHoy.filter { !it.completada && !it.postergada }
                             .sortedWith(compareBy<RegistroTarea> { it.horarioPrevisto.isBlank() }.thenBy { it.horarioPrevisto })
-                        val proxima = pendientes.firstOrNull { estados[it.id] == EstadoProgresoDia.PROXIMA }
+                        val proxima = pendientes.firstOrNull { (estados[it.id] ?: estadoProgresoDia(it, fechaSeguimiento, ahora, hayResponsable)) == EstadoProgresoDia.PROXIMA }
                         (proxima ?: pendientes.firstOrNull())?.let { siguiente ->
-                            val estado = estados.getValue(siguiente.id)
+                            val estado = estados[siguiente.id] ?: estadoProgresoDia(siguiente, fechaSeguimiento, ahora, hayResponsable)
                             item {
                                 ListItem(
                                     overlineContent = {
@@ -1002,7 +1003,7 @@ private fun TaskExpandableSection(
                     tasks.forEach { registro ->
                         DailyTaskCard(
                             registro = registro,
-                            estado = estados.getValue(registro.id),
+                            estado = estados[registro.id] ?: EstadoProgresoDia.PROXIMA,
                             isOnline = isOnline,
                             isRepresentative = isRepresentative,
                             onToggleStatus = if (puedeRegistrar) ({ completed ->
@@ -1395,7 +1396,7 @@ private fun SeguimientoDiarioTurnoCard(
         .replaceFirstChar { it.titlecase(locale) }
 
     val totalTareas = tareasHoy.size
-    val conteos = tareasHoy.groupingBy { estados.getValue(it.id) }.eachCount()
+    val conteos = tareasHoy.groupingBy { estados[it.id] ?: EstadoProgresoDia.PROXIMA }.eachCount()
     val completadasCount = conteos[EstadoProgresoDia.REALIZADA] ?: 0
     val progreso = if (totalTareas > 0) completadasCount.toFloat() / totalTareas else 0f
     val porcentajeInt = completadasCount * 100 / totalTareas.coerceAtLeast(1)
@@ -1627,7 +1628,7 @@ private fun SeguimientoDiarioTurnoCard(
                 contentPadding = PaddingValues(horizontal = 2.dp)
             ) {
                 items(tareasHoy.sortedWith(compareBy<RegistroTarea> { it.horarioPrevisto.isBlank() }.thenBy { it.horarioPrevisto }), key = { it.id }) { tarea ->
-                    SeguimientoTareaBloqueCard(tarea, estados.getValue(tarea.id))
+                    SeguimientoTareaBloqueCard(tarea, estados[tarea.id] ?: EstadoProgresoDia.PROXIMA)
                 }
             }
         } else {

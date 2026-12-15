@@ -85,7 +85,8 @@ object FirebaseFunctionsApi {
         val fotoUrl: String,
         val completadaMs: Long,
         val exigirFoto: Boolean = false,
-        val sinEvidenciaFotografica: Boolean = false
+        val sinEvidenciaFotografica: Boolean = false,
+        val tipo: String = "OTRO"
     )
 
     data class DetalleDia(
@@ -273,7 +274,8 @@ object FirebaseFunctionsApi {
                     fotoUrl = tarea["fotoUrl"] as? String ?: "",
                     completadaMs = (tarea["completadaMs"] as? Number)?.toLong() ?: 0L,
                     exigirFoto = tarea["exigirFoto"] == true,
-                    sinEvidenciaFotografica = tarea["sinEvidenciaFotografica"] == true
+                    sinEvidenciaFotografica = tarea["sinEvidenciaFotografica"] == true,
+                    tipo = tarea["tipo"] as? String ?: "OTRO"
                 )
             }.sortedBy { it.horario }
             val res = DetalleDia(
@@ -306,15 +308,18 @@ object FirebaseFunctionsApi {
                 val enCurso = estado == "en_curso"
                 val realizado = estado == "cerrado" || estado == "pagado" || horas > 0
 
-                val tareasSnap = db.collection("solicitudes").document(solicitudId)
-                    .collection("tareas").get().await()
-                val listaTareas = tareasSnap.documents.mapNotNull { doc ->
+                val registrosSnap = db.collection("solicitudes").document(solicitudId)
+                    .collection("registros_tareas").whereEqualTo("fecha", fecha).get().await()
+
+                var listaTareas = registrosSnap.documents.mapNotNull { doc ->
                     val titulo = doc.getString("titulo") ?: doc.getString("nombre") ?: ""
                     if (titulo.isBlank()) return@mapNotNull null
                     val completada = doc.getBoolean("completada") == true
                     val postergada = doc.getBoolean("postergada") == true
+                    val tomaNoAdmin = doc.getBoolean("tomaNoAdministrada") == true
                     val estStr = when {
                         completada -> "Completada"
+                        tomaNoAdmin -> "No administrada"
                         postergada -> "Postergada"
                         else -> "Programada"
                     }
@@ -336,9 +341,68 @@ object FirebaseFunctionsApi {
                         fotoUrl = fotoUrl,
                         completadaMs = doc.getTimestamp("fechaCompletado")?.toDate()?.time ?: 0L,
                         exigirFoto = exigirFoto,
-                        sinEvidenciaFotografica = sinEvidencia
+                        sinEvidenciaFotografica = sinEvidencia,
+                        tipo = doc.getString("tipo") ?: "OTRO"
                     )
                 }.sortedBy { it.horario }
+
+                if (listaTareas.isEmpty()) {
+                    val plantillasSnap = db.collection("solicitudes").document(solicitudId)
+                        .collection("tareas_servicio").get().await()
+                    val fechaLocal = runCatching { java.time.LocalDate.parse(fecha) }.getOrNull()
+                    if (fechaLocal != null) {
+                        val calendar = java.util.Calendar.getInstance().apply {
+                            set(fechaLocal.year, fechaLocal.monthValue - 1, fechaLocal.dayOfMonth)
+                        }
+                        val dayOfWeek = calendar.get(java.util.Calendar.DAY_OF_WEEK)
+                        val adjustDay = if (dayOfWeek == 1) 7 else dayOfWeek - 1
+                        val dayOfMonth = calendar.get(java.util.Calendar.DAY_OF_MONTH)
+                        val monthOfYear = calendar.get(java.util.Calendar.MONTH) + 1
+
+                        listaTareas = plantillasSnap.documents.mapNotNull { doc ->
+                            val activa = doc.getBoolean("activa") ?: true
+                            if (!activa) return@mapNotNull null
+                            val vigenteDesde = doc.getString("vigenteDesde") ?: ""
+                            if (vigenteDesde.isNotBlank() && vigenteDesde > fecha) return@mapNotNull null
+                            val frecuencia = doc.getString("frecuencia") ?: "DIARIA"
+                            val diasSeleccionados = (doc.get("diasSeleccionados") as? List<*>)?.mapNotNull { (it as? Number)?.toInt() } ?: emptyList()
+                            val mesesSeleccionados = (doc.get("mesesSeleccionados") as? List<*>)?.mapNotNull { (it as? Number)?.toInt() } ?: emptyList()
+                            val fechaEspecifica = doc.getString("fechaEspecifica") ?: ""
+
+                            val aplicaHoy = when (frecuencia) {
+                                "DIARIA" -> true
+                                "SEMANAL" -> diasSeleccionados.contains(adjustDay)
+                                "MENSUAL" -> (mesesSeleccionados.isEmpty() || mesesSeleccionados.contains(monthOfYear)) && diasSeleccionados.contains(dayOfMonth)
+                                "UNA_VEZ" -> fechaEspecifica == fecha
+                                else -> true
+                            }
+                            if (!aplicaHoy) return@mapNotNull null
+
+                            val titulo = doc.getString("titulo") ?: ""
+                            val horarioInicio = doc.getString("horarioInicio") ?: ""
+                            val horariosAdic = (doc.get("horariosAdicionales") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                            val todosHorarios = (listOf(horarioInicio) + horariosAdic).filter { it.isNotBlank() }.distinct()
+
+                            todosHorarios.map { hr ->
+                                TareaDelDia(
+                                    id = "${doc.id}_$hr",
+                                    titulo = titulo,
+                                    descripcion = doc.getString("descripcion") ?: "",
+                                    horario = hr,
+                                    notas = "",
+                                    observacionCuidador = "",
+                                    observacionRepresentante = "",
+                                    estado = "Programada",
+                                    fotoUrl = "",
+                                    completadaMs = 0L,
+                                    exigirFoto = doc.getBoolean("exigirFoto") == true,
+                                    sinEvidenciaFotografica = false,
+                                    tipo = doc.getString("tipo") ?: "OTRO"
+                                )
+                            }
+                        }.flatten().sortedBy { it.horario }
+                    }
+                }
 
                 val obsMap = (turnoDoc.get("observaciones") as? Map<*, *>)
                     ?: (cobroDoc.get("observaciones") as? Map<*, *>)

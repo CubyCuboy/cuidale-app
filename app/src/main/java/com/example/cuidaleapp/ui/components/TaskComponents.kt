@@ -350,7 +350,7 @@ fun TaskCreationScreen(
                             categorias.firstOrNull { categoria -> categoria != tipo && etiquetasTipo[categoria] == etiqueta }
                                 ?.let { tipo = it }
                         },
-                        iconos = categorias.associate { etiquetasTipo.getValue(it) to getIconForTaskType(it) }
+                        iconos = categorias.associate { (etiquetasTipo[it] ?: getTipoTareaLabel(it)) to getIconForTaskType(it) }
                     )
                 }
                 EtiquetaCampo(stringResource(R.string.task_title), obligatorio = true)
