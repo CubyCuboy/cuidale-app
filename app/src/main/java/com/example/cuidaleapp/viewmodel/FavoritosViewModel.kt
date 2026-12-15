@@ -46,8 +46,7 @@ class FavoritosViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private suspend fun getMyUserDocRef(uid: String): com.google.firebase.firestore.DocumentReference? {
-        val query = db.collection("usuarios").whereEqualTo("uid", uid).get().await()
-        return if (!query.isEmpty) query.documents[0].reference else null
+        return db.collection("usuarios").document(uid)
     }
 
     fun loadSocialData() {

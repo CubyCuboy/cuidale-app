@@ -14,6 +14,7 @@ import com.example.cuidaleapp.utils.RecargaUi
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.Query
 import com.google.firebase.functions.FirebaseFunctionsException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -120,9 +121,8 @@ class BilleteraViewModel : ViewModel() {
 
     private var _retiroPendienteMovimientoId: String? = null
 
-    private val _cargandoLegacy = MutableStateFlow(false)
-
     private var billeteraListener: ListenerRegistration? = null
+    private var movimientosListener: ListenerRegistration? = null
     private var cobrosListener: ListenerRegistration? = null
     private var cobroDetalleListener: ListenerRegistration? = null
     private var cuentasListener: ListenerRegistration? = null
@@ -141,8 +141,8 @@ class BilleteraViewModel : ViewModel() {
         val uid = currentUid ?: return
         viewModelScope.launch {
             val rol = try {
-                val q = db.collection("usuarios").whereEqualTo("uid", uid).get().await()
-                if (q.isEmpty) "" else q.documents[0].getString("rol") ?: ""
+                val doc = db.collection("usuarios").document(uid).get().await()
+                doc.getString("rol") ?: ""
             } catch (_: Exception) {
                 ""
             }
@@ -158,73 +158,46 @@ class BilleteraViewModel : ViewModel() {
 
     private fun escucharBilletera(uid: String) {
         billeteraListener?.remove()
-        billeteraListener = db.collection("billetera").document(uid)
-            .addSnapshotListener { snap, error ->
-                if (error != null) {
-                    _billeteraState.value = BilleteraUiState.Error("La billetera aún no está disponible.")
-                    return@addSnapshotListener
-                }
-                val existeNuevo = snap != null && snap.exists()
-                val b = if (existeNuevo) {
-                    snap.toObject(Billetera::class.java) ?: Billetera(uid = uid)
-                } else {
-                    Billetera(uid = uid)
-                }
-                val tieneDatos = b.saldo != 0L || b.movimientos.isNotEmpty()
-                if (existeNuevo && tieneDatos) {
-                    _billeteraState.value = BilleteraUiState.Contenido(b)
-                    _transferencias.value = ordenarMovimientos(b.movimientos)
-                    val idPendiente = _retiroPendienteMovimientoId
-                    if (idPendiente != null) {
-                        val mov = b.movimientos.find { it.id == idPendiente }
-                        if (mov != null && mov.estado != "procesando") {
-                            _retiroUi.value = RetiroUi.Final(mov.estado)
-                            _retiroPendienteMovimientoId = null
-                        }
-                    }
-                } else {
-                    // El documento nuevo (billetera/{uid}) aún no tiene datos: se
-                    // intenta leer de las colecciones anteriores (billeteras / transferencias)
-                    // para no mostrar la billetera vacía durante la migración.
-                    cargarDatosLegacy(uid)
-                }
-            }
-    }
+        movimientosListener?.remove()
 
-    private fun cargarDatosLegacy(uid: String) {
-        if (_cargandoLegacy.value) return
-        _cargandoLegacy.value = true
-        viewModelScope.launch {
-            try {
-                var saldo = 0L
-                runCatching {
-                    db.collection("billeteras").document(uid).get().await()
-                }.onSuccess { doc ->
-                    if (doc.exists()) saldo = doc.getLong("saldo") ?: 0L
+        val docRef = db.collection("billetera").document(uid)
+        var ultimoSaldo = 0L
+        var ultimosMovs: List<MovimientoBilletera> = emptyList()
+
+        fun publicarEstado() {
+            val b = Billetera(uid = uid, saldo = ultimoSaldo, movimientos = ultimosMovs)
+            _billeteraState.value = BilleteraUiState.Contenido(b)
+            _transferencias.value = ultimosMovs
+            val idPendiente = _retiroPendienteMovimientoId
+            if (idPendiente != null) {
+                val mov = ultimosMovs.find { it.id == idPendiente }
+                if (mov != null && mov.estado != "procesando") {
+                    _retiroUi.value = RetiroUi.Final(mov.estado)
+                    _retiroPendienteMovimientoId = null
                 }
-
-                val transSnap = runCatching {
-                    db.collection("transferencias").whereEqualTo("uid", uid).limit(100).get().await()
-                }.getOrNull()
-
-                val items = transSnap?.documents?.mapNotNull { d ->
-                    val mov = d.toObject(MovimientoBilletera::class.java) ?: return@mapNotNull null
-                    mov.copy(
-                        tipoMovimiento = "recarga",
-                        timestamp = d.getTimestamp("createdAt") ?: mov.timestamp
-                    )
-                } ?: emptyList()
-
-                val movs = ordenarMovimientos(items)
-                _billeteraState.value = BilleteraUiState.Contenido(
-                    Billetera(uid = uid, saldo = saldo, movimientos = movs)
-                )
-                _transferencias.value = movs
-            } catch (_: Exception) {
-            } finally {
-                _cargandoLegacy.value = false
             }
         }
+
+        billeteraListener = docRef.addSnapshotListener { snap, error ->
+            if (error != null) {
+                _billeteraState.value = BilleteraUiState.Error("La billetera aún no está disponible.")
+                return@addSnapshotListener
+            }
+            ultimoSaldo = if (snap != null && snap.exists()) snap.getLong("saldo") ?: 0L else 0L
+            publicarEstado()
+        }
+
+        movimientosListener = docRef.collection("movimientos")
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .limit(100)
+            .addSnapshotListener { snap, error ->
+                if (error != null || snap == null) return@addSnapshotListener
+                val items = snap.documents.mapNotNull { d ->
+                    d.toObject(MovimientoBilletera::class.java)?.copy(id = d.id)
+                }
+                ultimosMovs = ordenarMovimientos(items)
+                publicarEstado()
+            }
     }
 
     private fun escucharCobros(uid: String, rol: String) {
@@ -587,6 +560,7 @@ class BilleteraViewModel : ViewModel() {
     override fun onCleared() {
         super.onCleared()
         billeteraListener?.remove()
+        movimientosListener?.remove()
         cobrosListener?.remove()
         cobroDetalleListener?.remove()
         cuentasListener?.remove()

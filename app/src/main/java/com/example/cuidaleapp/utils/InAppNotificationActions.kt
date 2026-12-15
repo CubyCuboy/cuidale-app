@@ -18,32 +18,25 @@ object InAppNotificationActions {
         val chatId = notification.payload["chatId"].orEmpty()
         val notifId = notification.payload["notifId"].orEmpty()
 
-        db.collection("usuarios").whereEqualTo("uid", uid).get()
-            .addOnSuccessListener { query ->
-                if (query.isEmpty) return@addOnSuccessListener
-                val docs = query.documents
-                val canonical = docs.firstOrNull { it.getBoolean("completado") == true || !it.getString("rut").isNullOrBlank() }
-                    ?: docs.first()
-                val notifRef = canonical.reference.collection("notificaciones")
+        val notifRef = db.collection("usuarios").document(uid).collection("notificaciones")
 
-                // Marcar la notificación específica si tenemos su id.
-                if (notifId.isNotBlank()) {
-                    notifRef.document(notifId).update("leida", true)
-                }
+        // Marcar la notificación específica si tenemos su id.
+        if (notifId.isNotBlank()) {
+            notifRef.document(notifId).update("leida", true)
+        }
 
-                // Si hay chat, marcar todas las notificaciones pendientes de ese chat.
-                if (chatId.isNotBlank()) {
-                    notifRef
-                        .whereEqualTo("tipo", "nuevo_mensaje")
-                        .whereEqualTo("data.chatId", chatId)
-                        .get()
-                        .addOnSuccessListener { snapshot ->
-                            val batch = db.batch()
-                            snapshot.documents.forEach { batch.update(it.reference, "leida", true) }
-                            batch.commit()
-                        }
+        // Si hay chat, marcar todas las notificaciones pendientes de ese chat.
+        if (chatId.isNotBlank()) {
+            notifRef
+                .whereEqualTo("tipo", "nuevo_mensaje")
+                .whereEqualTo("data.chatId", chatId)
+                .get()
+                .addOnSuccessListener { snapshot ->
+                    val batch = db.batch()
+                    snapshot.documents.forEach { batch.update(it.reference, "leida", true) }
+                    batch.commit()
                 }
-            }
+        }
 
         // Marcar mensajes como leídos en Realtime Database.
         if (chatId.isNotBlank()) {

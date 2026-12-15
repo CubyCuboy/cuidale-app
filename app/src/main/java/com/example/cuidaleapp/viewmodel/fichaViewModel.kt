@@ -97,10 +97,9 @@ class FichaViewModel(application: Application) : AndroidViewModel(application) {
             
             _isRefreshing.value = true
             try {
-                val query = db.collection("usuarios").whereEqualTo("uid", user.uid).get().await()
-                val userDoc = if (!query.isEmpty) query.documents[0] else null
-                val currentRole = userDoc?.getString("rol") ?: ""
-                val currentRegion = userDoc?.getString("region") ?: ""
+                val userDoc = db.collection("usuarios").document(user.uid).get().await()
+                val currentRole = userDoc.getString("rol") ?: ""
+                val currentRegion = userDoc.getString("region") ?: ""
                 
                 _role.value = currentRole
                 _userRegion.value = currentRegion
@@ -208,10 +207,8 @@ class FichaViewModel(application: Application) : AndroidViewModel(application) {
                     "activa" to true,
                     "ultima_actualizacion" to Timestamp.now()
                 )
-                val userDocs = db.collection("usuarios").whereEqualTo("uid", user.uid).get().await()
-                val estadoVerificacion = if (!userDocs.isEmpty) {
-                    userDocs.documents[0].getString("verificacionOficial") ?: "pendiente"
-                } else "pendiente"
+                val userDoc = db.collection("usuarios").document(user.uid).get().await()
+                val estadoVerificacion = userDoc.getString("verificacionOficial") ?: "pendiente"
                 data["verificacionOficial"] = estadoVerificacion
                 db.collection("fichas").document(user.uid).set(data, com.google.firebase.firestore.SetOptions.merge()).await()
 
@@ -320,7 +317,7 @@ class FichaViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val fichaRef = db.collection("fichas").document(user.uid)
                 val batch = db.batch()
-                batch.set(db.collection("fichas_salud_privada").document(user.uid), salud, com.google.firebase.firestore.SetOptions.merge())
+                batch.set(fichaRef.collection("salud_privada").document("actual"), salud, com.google.firebase.firestore.SetOptions.merge())
                 batch.set(fichaRef, data, com.google.firebase.firestore.SetOptions.merge())
                 val tareasRef = fichaRef.collection("tareas_plantilla")
                 
@@ -396,26 +393,11 @@ class FichaViewModel(application: Application) : AndroidViewModel(application) {
     private fun listenToTareas(uid: String) {
         tareasListener?.remove()
         tareasListener = db.collection("fichas").document(uid)
-            .collection("rutina_data").document("actual")
+            .collection("tareas_plantilla")
+            .whereEqualTo("activa", true)
             .addSnapshotListener { snapshot, _ ->
-                if (snapshot != null && snapshot.exists()) {
-                    @Suppress("UNCHECKED_CAST")
-                    val list = snapshot.get("tareas") as? List<Map<String, Any>> ?: emptyList()
-                    _tareasPlantilla.value = list.map { map ->
-                        Tarea(
-                            id = map["id"] as? String ?: "",
-                            titulo = map["titulo"] as? String ?: "",
-                            tipo = TipoTarea.valueOf(map["tipo"] as? String ?: "OTRO"),
-                            horarioInicio = map["horarioInicio"] as? String ?: "",
-                            frecuencia = FrecuenciaTarea.valueOf(map["frecuencia"] as? String ?: "DIARIA")
-                        )
-                    }.filter { it.id.isNotEmpty() }
-                } else {
-                    db.collection("fichas").document(uid).collection("tareas_plantilla")
-                        .whereEqualTo("activa", true)
-                        .get().addOnSuccessListener { subSnap ->
-                            _tareasPlantilla.value = subSnap.toObjects(Tarea::class.java)
-                        }
+                if (snapshot != null) {
+                    _tareasPlantilla.value = snapshot.toObjects(Tarea::class.java)
                 }
             }
     }

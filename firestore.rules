@@ -10,15 +10,6 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    // ¿El documento de usuario (por hashedRut) pertenece al solicitante?
-    function esDuenoDeUsuario(hashedRut) {
-      let userDoc = get(/databases/$(database)/documents/usuarios/$(hashedRut)).data;
-      return userDoc != null && (
-        userDoc.uid == request.auth.uid ||
-        userDoc.correo == request.auth.email
-      );
-    }
-
     // Datos de salud del paciente: solo el titular y el cuidador con contrato activo con él.
     // El documento accesos_salud/{titular}_{cuidador} lo mantiene el backend (sincronizarAccesoSalud).
     function camposSalud() {
@@ -35,34 +26,54 @@ service cloud.firestore {
       return isAuthenticated() && (request.auth.uid == sol.representanteUid || request.auth.uid == sol.cuidadorUid);
     }
 
-    // --- USUARIOS ---
+    // --- USUARIOS (id del documento = uid de Firebase Auth) ---
 
-    match /usuarios/{hashedRut} {
-      // Solo usuarios autenticados (bloquea enumeración anónima de RUTs).
+    match /usuarios/{uid} {
+      // Solo usuarios autenticados (bloquea enumeración anónima).
       allow read: if isAuthenticated();
 
-      // Solo se puede crear si el documento declara mi propio UID.
-      allow create: if isAuthenticated() && request.resource.data.uid == request.auth.uid;
-
-      allow update, delete: if isAuthenticated() && (
-        ('uid' in resource.data && resource.data.uid == request.auth.uid) ||
-        ('correo' in resource.data && resource.data.correo == request.auth.email) ||
-        (!('uid' in resource.data) && request.resource != null && request.resource.data.uid == request.auth.uid)
-      );
+      // Solo el propio dueño puede crear, actualizar o eliminar su documento.
+      allow create: if isOwner(uid) && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if isOwner(uid);
 
       match /notificaciones/{notifId} {
         // Se permite crear notificaciones para OTROS usuarios (flujo push actual).
         allow create: if isAuthenticated();
-        // Leer/marcar/eliminar: solo el destinatario o el dueño del documento.
-        allow read, update, delete: if (
-          resource.data.receptor == request.auth.uid ||
-          esDuenoDeUsuario(hashedRut)
-        );
+        // Leer/marcar/eliminar: solo el dueño de la bandeja o el destinatario declarado.
+        allow read, update, delete: if isOwner(uid) ||
+          (isAuthenticated() && resource.data.receptor == request.auth.uid);
       }
 
-      match /historial_cuenta/{entryId} {
-        allow read, write: if esDuenoDeUsuario(hashedRut);
+      match /archived_messages/{chatId}/history/{msgId} {
+        allow read, write: if isOwner(uid) && request.auth.uid in chatId.split("_");
       }
+    }
+
+    // --- COLECCIONES INTERNAS DEL BACKEND (Admin SDK) ---
+    match /rut_indice/{rutKey} {
+      allow read, write: if false;
+    }
+    match /rate_limits/{key} {
+      allow read, write: if false;
+    }
+    match /mp_conexiones/{uid} {
+      allow read, write: if false;
+    }
+    match /mp_oauth_estados/{state} {
+      allow read, write: if false;
+    }
+    match /mp_retiros/{id} {
+      allow read, write: if false;
+    }
+
+    // --- CENSURA LOCAL (solo lectura para usuarios autenticados) ---
+    match /censored_metadata/{docId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+    match /censored_content/{docId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
     }
 
     // Plantillas de horario: solo las ve y modifica el representante que las creó.
@@ -84,6 +95,9 @@ service cloud.firestore {
     match /billetera/{uid} {
       allow read: if isOwner(uid);
       // Las escrituras las hace únicamente el backend (Admin SDK).
+      match /movimientos/{movId} {
+        allow read: if isOwner(uid);
+      }
     }
 
     // --- CUENTAS DESTINO DE RETIRO (varias por usuario; solo su dueño) ---
@@ -95,18 +109,10 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    match /fichas_salud_privada/{uid} {
-      allow get: if isOwner(uid) || tieneAccesoSalud(uid);
-      allow delete: if isOwner(uid);
-      allow create, update: if isOwner(uid) &&
-        request.resource.data.keys().hasOnly(camposSalud()) &&
-        request.resource.data.get('alergias', []) is list;
-    }
-
     // --- FICHAS TÉCNICAS ---
     match /fichas/{userId} {
       allow read: if isAuthenticated();
-      // Los datos de salud van en fichas_salud_privada; aquí solo se pueden borrar (migración).
+      // Los datos de salud van en la subcolección salud_privada; aquí solo se pueden borrar (migración).
       allow create: if isOwner(userId) && !request.resource.data.keys().hasAny(['rating_promedio', 'total_resenas']) &&
         !request.resource.data.keys().hasAny(camposSalud());
       allow update: if isOwner(userId) &&
@@ -114,6 +120,13 @@ service cloud.firestore {
         (!request.resource.data.keys().hasAny(camposSalud()) ||
           !request.resource.data.diff(resource.data).affectedKeys().hasAny(camposSalud()));
       allow delete: if isOwner(userId) && !resource.data.keys().hasAny(['rating_promedio', 'total_resenas']);
+
+      match /salud_privada/{docId} {
+        allow read: if isOwner(userId) || tieneAccesoSalud(userId);
+        allow create, update, delete: if isOwner(userId) &&
+          request.resource.data.keys().hasOnly(camposSalud()) &&
+          request.resource.data.get('alergias', []) is list;
+      }
 
       match /{subcollection}/{documentId}/{rest=**} {
         // El plan de cuidados (medicamentos incluidos) es dato de salud.
@@ -292,11 +305,6 @@ service cloud.firestore {
         resource.data.uid1 == request.auth.uid ||
         resource.data.uid2 == request.auth.uid
       );
-
-      match /mensajes/{mensajeId} {
-        allow read, create: if isAuthenticated() && request.auth.uid in get(/databases/$(database)/documents/vinculos/$(vinculoId)).data.uids;
-        allow update, delete: if isAuthenticated() && request.auth.uid == resource.data.senderId;
-      }
     }
 
     // --- POSTULACIONES ---
@@ -325,15 +333,6 @@ service cloud.firestore {
         resource.data.cuidadorUid == request.auth.uid
       );
       allow create: if isAuthenticated() && request.resource.data.cuidadorUid == request.auth.uid;
-    }
-
-    // --- ARCHIVO DE MENSAJES (copia local en Firestore) ---
-    match /archived_messages/{chatId} {
-      allow read, write: if isAuthenticated() && request.auth.uid in chatId.split("_");
-
-      match /history/{msgId} {
-        allow read, write: if isAuthenticated() && request.auth.uid in chatId.split("_");
-      }
     }
   }
 }

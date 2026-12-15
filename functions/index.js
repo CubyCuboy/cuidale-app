@@ -1,7 +1,6 @@
 const { setGlobalOptions } = require("firebase-functions/v2");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { onDocumentCreated, onDocumentWritten } = require("firebase-functions/v2/firestore");
-const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { defineSecret } = require("firebase-functions/params");
 const admin = require("firebase-admin");
 const nodemailer = require("nodemailer");
@@ -23,7 +22,6 @@ const RUN_OPTIONS = { memory: "512MiB", timeoutSeconds: 120 };
 
 const RATE_LIMIT_MIN_INTERVAL_MS = 60 * 1000;
 const RATE_LIMIT_HOURLY_CAP = 8;
-const TRASH_TTL_MS = 48 * 60 * 60 * 1000;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const RUT_RE = /^\d{7,8}[0-9K]$/;
 
@@ -83,116 +81,28 @@ function mergeLinkedAccount(currentList, providerId, providerName, accountName, 
 }
 
 async function findUserDocByEmailOrUid(email, uid) {
-  if (email) {
-    const userQuery = await db.collection("usuarios").where("correo", "==", email).limit(1).get();
-    if (!userQuery.empty) {
-      return { ref: userQuery.docs[0].ref, data: userQuery.docs[0].data(), id: userQuery.docs[0].id };
-    }
-  }
   if (uid) {
-    const uidQuery = await db.collection("usuarios").where("uid", "==", uid).limit(1).get();
-    if (!uidQuery.empty) {
-      const doc = uidQuery.docs[0];
-      const data = doc.data() || {};
-      if (!email) return { ref: doc.ref, data, id: doc.id };
+    const directSnap = await db.collection("usuarios").doc(String(uid)).get();
+    if (directSnap.exists) {
+      const data = directSnap.data() || {};
+      if (!email) return { ref: directSnap.ref, data, id: directSnap.id };
       const normalizedEmail = String(email).trim().toLowerCase();
       const linkedMatches = (Array.isArray(data.linkedAccounts) ? data.linkedAccounts : []).some(
         (it) => String((it && it.accountName) || "").trim().toLowerCase() === normalizedEmail
       );
       if (String(data.correo || "").trim().toLowerCase() === normalizedEmail || linkedMatches) {
-        return { ref: doc.ref, data, id: doc.id };
+        return { ref: directSnap.ref, data, id: directSnap.id };
       }
+    }
+  }
+  if (email) {
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const userQuery = await db.collection("usuarios").where("correo", "==", normalizedEmail).limit(1).get();
+    if (!userQuery.empty) {
+      return { ref: userQuery.docs[0].ref, data: userQuery.docs[0].data(), id: userQuery.docs[0].id };
     }
   }
   return null;
-}
-
-async function moveToTrash(canonicalRef, sourceRef, sourceId, sourceData, reason) {
-  try {
-    const trashRef = canonicalRef.collection("basura").doc(sourceId);
-    await trashRef.set({
-      idOriginal: String(sourceId),
-      motivo: String(reason || ""),
-      movidaA: admin.firestore.FieldValue.serverTimestamp(),
-      data: sourceData || {}
-    });
-  } catch (e) {
-    console.error("moveToTrash error:", e);
-  }
-}
-
-async function deleteTrashEntry(canonicalRef, sourceId) {
-  try {
-    await canonicalRef.collection("basura").doc(String(sourceId)).delete();
-  } catch (e) {
-    console.error("deleteTrashEntry error:", e);
-  }
-}
-
-async function cleanupExpiredTrash(canonicalRef, maxAgeMs) {
-  const limit = maxAgeMs || TRASH_TTL_MS;
-  try {
-    const snap = await canonicalRef.collection("basura").get();
-    const now = Date.now();
-    const batch = admin.firestore().batch();
-    let changes = 0;
-    snap.docs.forEach((doc) => {
-      const data = doc.data() || {};
-      const moved = data.movidaA;
-      const ts = moved && moved.toMillis ? moved.toMillis() : 0;
-      if (!ts || now - ts > limit) {
-        batch.delete(doc.ref);
-        changes++;
-      }
-    });
-    if (changes > 0) await batch.commit();
-  } catch (e) {
-    console.error("cleanupExpiredTrash error:", e);
-  }
-}
-
-async function cleanupUserDocuments(canonicalRef, canonicalId, email, uid) {
-  const ephemeralIds = new Set();
-  if (uid) ephemeralIds.add(uid);
-  if (email) ephemeralIds.add(email);
-
-  try {
-    const snap = await db.collection("usuarios").where("correo", "==", email).get();
-    for (const doc of snap.docs) {
-      const id = doc.id;
-      if (id === canonicalId) continue;
-      const data = doc.data() || {};
-      const isGhost =
-        id === uid ||
-        id === email ||
-        (data.completado !== true && (data.uid === uid || !data.rut));
-      if (isGhost) {
-        await moveToTrash(canonicalRef, doc.ref, id, data, "documento_duplicado_o_ghost");
-        await doc.ref.delete().catch(() => {});
-      }
-    }
-  } catch (e) {
-    console.error("cleanupUserDocuments error:", e);
-  }
-
-  try {
-    for (const id of ephemeralIds) {
-      if (id && id !== canonicalId) {
-        const ref = db.collection("usuarios").doc(id);
-        const doc = await ref.get();
-        if (doc.exists) {
-          const data = doc.data() || {};
-          const isGhost = data.completado !== true || (data.uid === uid && id !== canonicalId);
-          if (isGhost) {
-            await moveToTrash(canonicalRef, ref, id, data, "documento_temporal_por_uid_o_email");
-            await ref.delete().catch(() => {});
-          }
-        }
-      }
-    }
-  } catch (e) {
-    console.error("cleanup ephemeral docs error:", e);
-  }
 }
 
 function buildCodeEntry(prefix, code, now, ttl) {
@@ -232,19 +142,21 @@ async function sendEmailCode(email, type, uid) {
   const user = await findUserDocByEmailOrUid(email, uid);
   if (!user) throw new HttpsError("not-found", "Usuario no registrado");
 
-  const previous = getCode(user.data, prefix);
-  await enforceRateLimit("code_" + normalizedEmail, "solicitud", !!previous);
+  await enforceRateLimit("code_" + normalizedEmail, "solicitud", false);
 
   const code = Math.floor(100000 + Math.random() * 900000).toString();
   const now = Date.now();
   const entry = buildCodeEntry(prefix, code, now, ttl);
 
-  if (previous) {
-    await user.ref.update({ codigos: admin.firestore.FieldValue.arrayRemove(previous) });
-  }
-  await user.ref.update({ codigos: admin.firestore.FieldValue.arrayUnion(entry) });
+  const currentCodigos = Array.isArray(user.data.codigos) ? user.data.codigos : [];
+  const filteredCodigos = currentCodigos.filter((it) => it && it.tipo !== prefix);
+  filteredCodigos.push(entry);
 
-  await user.ref.update(cleanupCodeFields(prefix)).catch(() => {});
+  const updateData = {
+    codigos: filteredCodigos,
+    ...cleanupCodeFields(prefix)
+  };
+  await user.ref.update(updateData);
 
   try {
     await transporter(GMAIL_EMAIL.value(), GMAIL_PASS.value()).sendMail({
@@ -277,30 +189,39 @@ async function verifyEmailCode(email, code, type, uid) {
   const attempts = (entry.attempts || 0) + 1;
   if (hash(code) !== entry.code_hash) {
     const updatedEntry = { ...entry, attempts };
-    await user.ref.update({ codigos: admin.firestore.FieldValue.arrayRemove(entry) }).catch(() => {});
-    await user.ref.update({ codigos: admin.firestore.FieldValue.arrayUnion(updatedEntry) });
+    const currentCodigos = Array.isArray(data.codigos) ? data.codigos : [];
+    const filteredCodigos = currentCodigos.filter((it) => it && it.tipo !== prefix);
+    filteredCodigos.push(updatedEntry);
+    await user.ref.update({ codigos: filteredCodigos });
     if (attempts >= MAX_ATTEMPTS) throw new HttpsError("resource-exhausted", "Máximo de intentos");
     throw new HttpsError("permission-denied", "Código incorrecto");
   }
 
   const now = Date.now();
-  await moveToTrash(user.ref, user.ref, `${prefix}_code`, entry, "codigo_usado");
-  await user.ref.update({ codigos: admin.firestore.FieldValue.arrayRemove(entry) }).catch(() => {});
-  await deleteTrashEntry(user.ref, `${prefix}_code`);
-  await cleanupExpiredTrash(user.ref);
+  const currentCodigos = Array.isArray(data.codigos) ? data.codigos : [];
+  const remainingCodigos = currentCodigos.filter((it) => it && it.tipo !== prefix);
 
-  const updateSuccess = { ...cleanupCodeFields(prefix), updatedAt: admin.firestore.FieldValue.serverTimestamp() };
+  const updateSuccess = {
+    codigos: remainingCodigos,
+    ...cleanupCodeFields(prefix),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp()
+  };
+
+  const resolvedEmail = String(email || data.correo || "").trim().toLowerCase();
 
   if (type === "verification") {
     updateSuccess["verificado"] = true;
     updateSuccess["verification_verified"] = admin.firestore.FieldValue.delete();
-    const mergedLinked = mergeLinkedAccount(data.linkedAccounts, "email", "", email, true, now);
+    const mergedLinked = mergeLinkedAccount(data.linkedAccounts, "email", "", resolvedEmail, true, now);
     updateSuccess["linkedAccounts"] = mergedLinked;
     await user.ref.update(updateSuccess);
-    await cleanupUserDocuments(user.ref, user.id, email, data.uid || null);
   } else {
     updateSuccess["recovery_verified"] = true;
     await user.ref.update(updateSuccess);
+  }
+
+  if (resolvedEmail) {
+    await db.collection("rate_limits").doc("code_" + resolvedEmail).delete().catch(() => {});
   }
 
   return { success: true };
@@ -340,19 +261,52 @@ exports.confirmPasswordReset = onCall(RUN_OPTIONS, async (req) => {
   const userAuth = await auth.getUserByEmail(targetEmail);
   await auth.updateUser(userAuth.uid, { password: newPassword });
 
-  const leftover = getCode(user.data, "recovery");
-  if (leftover) {
-    await user.ref.update({ codigos: admin.firestore.FieldValue.arrayRemove(leftover) }).catch(() => {});
-  }
+  const currentCodigos = Array.isArray(user.data.codigos) ? user.data.codigos : [];
+  const remainingCodigos = currentCodigos.filter((it) => it && it.tipo !== "recovery");
 
   const updateData = {
+    codigos: remainingCodigos,
     ...cleanupCodeFields("recovery"),
     updatedAt: admin.firestore.FieldValue.serverTimestamp()
   };
   await user.ref.update(updateData);
-  await cleanupUserDocuments(user.ref, user.id, email, user.data.uid || null);
+  if (targetEmail) {
+    await db.collection("rate_limits").doc("code_" + targetEmail).delete().catch(() => {});
+  }
   return { success: true };
 });
+
+exports.reservarRut = onCall(
+  { ...RUN_OPTIONS, secrets: [RUT_HMAC_SECRET] },
+  async (req) => {
+    if (!req.auth || !req.auth.uid) {
+      throw new HttpsError("unauthenticated", "Debes iniciar sesión.");
+    }
+    const uid = req.auth.uid;
+    const rut = String((req.data && req.data.rut) || "");
+    const clean = rut.replace(/\./g, "").replace(/-/g, "").trim().toUpperCase();
+    if (!RUT_RE.test(clean)) {
+      throw new HttpsError("invalid-argument", "RUT no válido.");
+    }
+    const email = String((req.data && req.data.email) || req.auth.token.email || "").trim().toLowerCase();
+    const key = rutKey(clean);
+    const indiceRef = db.collection("rut_indice").doc(key);
+
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(indiceRef);
+      if (snap.exists && snap.data().uid !== uid) {
+        throw new HttpsError("already-exists", "Este RUT ya está registrado.");
+      }
+      tx.set(indiceRef, {
+        uid,
+        correo: email,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+    });
+
+    return { ok: true, rutKey: key };
+  }
+);
 
 exports.resolveAccountByRut = onCall(
   { ...RUN_OPTIONS, secrets: [RUT_HMAC_SECRET] },
@@ -365,15 +319,25 @@ exports.resolveAccountByRut = onCall(
     await enforceRateLimit("rut_" + clean, "consulta");
 
     const key = rutKey(clean);
-    const query = await db.collection("usuarios").where("rut_key", "==", key).limit(1).get();
-    let doc = query.empty ? null : query.docs[0];
+    let doc = null;
 
+    // 1. Búsqueda O(1) en índice dedicado rut_indice/{rutKey}
+    const indiceSnap = await db.collection("rut_indice").doc(key).get();
+    if (indiceSnap.exists && indiceSnap.data().uid) {
+      const userSnap = await db.collection("usuarios").doc(indiceSnap.data().uid).get();
+      if (userSnap.exists) doc = userSnap;
+    }
+
+    // 2. Fallback por rut_key en usuarios/{uid}
     if (!doc) {
-      const legacy = crypto.createHash("sha256").update(clean).digest("hex");
-      const legacySnap = await db.collection("usuarios").doc(legacy).get();
-      if (legacySnap.exists) {
-        doc = legacySnap;
-        await doc.ref.update({ rut_key: key }).catch(() => {});
+      const query = await db.collection("usuarios").where("rut_key", "==", key).limit(1).get();
+      if (!query.empty) {
+        doc = query.docs[0];
+        await db.collection("rut_indice").doc(key).set({
+          uid: doc.id,
+          correo: String((doc.data() && doc.data().correo) || "").trim().toLowerCase(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        }, { merge: true }).catch(() => {});
       }
     }
 
@@ -408,13 +372,21 @@ exports.resolveAccountByRut = onCall(
 );
 
 exports.maintainRutKey = onDocumentWritten(
-  { document: "usuarios/{userId}" },
+  { document: "usuarios/{userId}", secrets: [RUT_HMAC_SECRET] },
   async (event) => {
     const after = event.data.after.exists ? event.data.after.data() : null;
     if (!after) return;
     const rut = String(after.rut || "");
-    if (!rut || after.rut_key) return;
-    await event.data.after.ref.update({ rut_key: rutKey(rut) }).catch(() => {});
+    if (!rut) return;
+    const key = rutKey(rut);
+    if (!after.rut_key) {
+      await event.data.after.ref.update({ rut_key: key }).catch(() => {});
+    }
+    await db.collection("rut_indice").doc(key).set({
+      uid: event.params.userId,
+      correo: String(after.correo || "").trim().toLowerCase(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp()
+    }, { merge: true }).catch(() => {});
   }
 );
 
@@ -506,25 +478,8 @@ function buildNotificationContent(type, data) {
 
 async function resolveRecipientToken(userId) {
   const userDoc = await db.collection("usuarios").doc(userId).get();
-  const directData = userDoc.exists ? userDoc.data() : null;
-  if (directData && directData.fcmToken) return { data: directData, ref: userDoc.ref };
-
-  const uidQuery = await db.collection("usuarios").where("uid", "==", userId).limit(50).get();
-  let best = null;
-  for (const doc of uidQuery.docs) {
-    const d = doc.data() || {};
-    if (!d.fcmToken) continue;
-    if (!best || (d.completado === true && !best.data.completado)) {
-      best = { data: d, ref: doc.ref };
-    }
-  }
-  if (best) return best;
-
-  if (!uidQuery.empty) {
-    const first = uidQuery.docs[0];
-    return { data: first.data() || {}, ref: first.ref };
-  }
-  return null;
+  if (!userDoc.exists) return null;
+  return { data: userDoc.data() || {}, ref: userDoc.ref };
 }
 
 exports.sendPushNotification = onDocumentCreated(
@@ -556,9 +511,9 @@ exports.sendPushNotification = onDocumentCreated(
       let senderPhoto = (notification.data || {}).emisorFoto || "";
       if (notification.emisor && (!senderName || !senderPhoto)) {
         try {
-          const senderQuery = await db.collection("usuarios").where("uid", "==", notification.emisor).limit(1).get();
-          if (!senderQuery.empty) {
-            const senderData = senderQuery.docs[0].data() || {};
+          const senderDoc = await db.collection("usuarios").doc(String(notification.emisor)).get();
+          if (senderDoc.exists) {
+            const senderData = senderDoc.data() || {};
             if (!senderName) senderName = senderData.nombre || "";
             if (!senderPhoto) senderPhoto = senderData.fotoUrl || "";
           }
@@ -610,6 +565,24 @@ exports.notifyMatchingUsers = onDocumentCreated(
     const newUserId = event.params.newUserId;
     if (!newUser || !newUser.rol || !newUser.comuna) return;
 
+    const nombre = String(newUser.nombre || newUser.nombre_completo || "").trim();
+    if (!nombre || ["cuidador", "usuario", "representante", "n/a", "sin nombre"].includes(nombre.toLowerCase())) {
+      return;
+    }
+
+    if (newUser.rol === "cuidador") {
+      const fotoUrl = String(newUser.fotoUrl || newUser.foto || "").trim();
+      if (!fotoUrl) return;
+    }
+
+    try {
+      const fichaDoc = await db.collection("fichas").doc(newUserId).get();
+      if (!fichaDoc.exists) return;
+    } catch (e) {
+      console.error("Error checking ficha for notifyMatchingUsers:", e);
+      return;
+    }
+
     const targetRol = newUser.rol === "cuidador" ? "representante" : "cuidador";
 
     try {
@@ -640,25 +613,16 @@ exports.notifyMatchingUsers = onDocumentCreated(
             }
           };
 
-          if (userData.uid) {
-            await db.collection("usuarios").where("uid", "==", userData.uid).limit(1).get()
-              .then((q) => {
-                if (!q.empty) {
-                  const notifRef = q.docs[0].ref.collection("notificaciones").doc();
-                  return notifRef.set({
-                    id: notifRef.id,
-                    tipo: "nuevo_usuario_zona",
-                    emisor: String(newUser.uid || newUserId),
-                    receptor: String(userData.uid),
-                    timestamp: Date.now(),
-                    leida: false,
-                    data: { title, text: body, uid: String(newUser.uid || newUserId) }
-                  });
-                }
-                return null;
-              })
-              .catch((e) => console.error("Error guardando notificación in-app:", e));
-          }
+          const notifRef = doc.ref.collection("notificaciones").doc();
+          await notifRef.set({
+            id: notifRef.id,
+            tipo: "nuevo_usuario_zona",
+            emisor: String(newUser.uid || newUserId),
+            receptor: doc.id,
+            timestamp: Date.now(),
+            leida: false,
+            data: { title, text: body, uid: String(newUser.uid || newUserId) }
+          }).catch((e) => console.error("Error guardando notificación in-app:", e));
 
           return admin.messaging().send(message);
         }
@@ -672,27 +636,24 @@ exports.notifyMatchingUsers = onDocumentCreated(
   }
 );
 
-exports.cleanupTrashScheduler = onSchedule(
-  {
-    schedule: "every 12 hours",
-    timeZone: "America/Santiago",
-    region: "southamerica-east1"
-  },
-  async () => {
-    const now = Date.now();
-    const snap = await db.collectionGroup("basura").get();
-    const batch = admin.firestore().batch();
-    let changes = 0;
-    snap.docs.forEach((doc) => {
-      const data = doc.data() || {};
-      const moved = data.movidaA;
-      const ts = moved && moved.toMillis ? moved.toMillis() : 0;
-      if (!ts || now - ts > TRASH_TTL_MS) {
-        batch.delete(doc.ref);
-        changes++;
+exports.crearBilleteraUsuario = onDocumentCreated(
+  { ...RUN_OPTIONS, document: "usuarios/{userId}" },
+  async (event) => {
+    const userId = event.params.userId;
+    if (!userId) return;
+    try {
+      const billeteraRef = db.collection("billetera").doc(userId);
+      const snap = await billeteraRef.get();
+      if (!snap.exists) {
+        await billeteraRef.set({
+          uid: userId,
+          saldo: 0,
+          actualizadoAt: admin.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
       }
-    });
-    if (changes > 0) await batch.commit();
+    } catch (error) {
+      console.error("Error crearBilleteraUsuario:", error);
+    }
   }
 );
 

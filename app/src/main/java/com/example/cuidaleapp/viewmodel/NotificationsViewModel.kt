@@ -60,43 +60,30 @@ class NotificationsViewModel(application: Application) : AndroidViewModel(applic
         _loadError.value = false
         userDocRef = null
 
-        db.collection("usuarios").whereEqualTo("uid", uid).get().addOnSuccessListener { query ->
-            if (load != currentLoad) return@addOnSuccessListener
-            val ref = query.documents.firstOrNull()?.reference
-            if (ref == null) {
+        val ref = db.collection("usuarios").document(uid)
+        userDocRef = ref
+        listenerRegistration = ref.collection("notificaciones")
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .addSnapshotListener { snapshot, e ->
+                if (load != currentLoad) return@addSnapshotListener
                 _loading.value = false
-                _loadError.value = true
-                return@addOnSuccessListener
-            }
-            userDocRef = ref
-            listenerRegistration = ref.collection("notificaciones")
-                .orderBy("timestamp", Query.Direction.DESCENDING)
-                .addSnapshotListener { snapshot, e ->
-                    if (load != currentLoad) return@addSnapshotListener
-                    _loading.value = false
-                    _loadError.value = e != null
-                    if (e != null) return@addSnapshotListener
-                    val list = snapshot?.documents.orEmpty().mapNotNull { doc ->
-                        doc.toObject(Notification::class.java)?.copy(id = doc.id)
-                    }
-                    val previous = _notifications.value
-                    _notifications.value = list
-                    _unreadCount.value = list.count { !it.leida }
-                    fetchUsers(list)
-                    // La primera carga no debe emitir in-app (son notificaciones previas),
-                    // solo las que llegan en vivo después.
-                    if (initialLoadDone) {
-                        emitNewAsInApp(previous, list)
-                    } else {
-                        initialLoadDone = true
-                    }
+                _loadError.value = e != null
+                if (e != null) return@addSnapshotListener
+                val list = snapshot?.documents.orEmpty().mapNotNull { doc ->
+                    doc.toObject(Notification::class.java)?.copy(id = doc.id)
                 }
-        }.addOnFailureListener {
-            if (load == currentLoad) {
-                _loading.value = false
-                _loadError.value = true
+                val previous = _notifications.value
+                _notifications.value = list
+                _unreadCount.value = list.count { !it.leida }
+                fetchUsers(list)
+                // La primera carga no debe emitir in-app (son notificaciones previas),
+                // solo las que llegan en vivo después.
+                if (initialLoadDone) {
+                    emitNewAsInApp(previous, list)
+                } else {
+                    initialLoadDone = true
+                }
             }
-        }
     }
 
     fun retry() = listenNotifications()
@@ -176,28 +163,17 @@ class NotificationsViewModel(application: Application) : AndroidViewModel(applic
         if (uids.isEmpty()) return
 
         uids.forEach { targetUid ->
-            db.collection("usuarios").whereEqualTo("uid", targetUid).get().addOnSuccessListener { query ->
-                if (!query.isEmpty) {
-                    val user = query.documents[0].toObject(UserData::class.java) ?: return@addOnSuccessListener
+            db.collection("usuarios").document(targetUid).get().addOnSuccessListener { doc ->
+                if (doc.exists()) {
+                    val user = doc.toObject(UserData::class.java) ?: return@addOnSuccessListener
                     _users.value += targetUid to user
                 }
             }
         }
     }
 
-    /**
-     * Ejecuta una acción sobre el documento canónico del usuario (evita el documento
-     * fantasma temporal por uid, que puede no tener notificaciones).
-     */
     private fun runOnCanonicalUserDoc(uid: String, action: (com.google.firebase.firestore.DocumentReference) -> Unit) {
-        db.collection("usuarios").whereEqualTo("uid", uid).get()
-            .addOnSuccessListener { query ->
-                if (query.isEmpty) return@addOnSuccessListener
-                val docs = query.documents
-                val canonical = docs.firstOrNull { it.getBoolean("completado") == true || !it.getString("rut").isNullOrBlank() }
-                    ?: docs.first()
-                action(canonical.reference)
-            }
+        action(db.collection("usuarios").document(uid))
     }
 
     fun markAsRead(notificationId: String) {

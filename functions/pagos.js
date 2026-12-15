@@ -71,8 +71,8 @@ function functionUrl(name) {
 
 async function rolDeUsuario(uid) {
   try {
-    const q = await db().collection("usuarios").where("uid", "==", uid).limit(1).get();
-    return q.empty ? "" : String(q.docs[0].data().rol || "");
+    const snap = await db().collection("usuarios").doc(String(uid)).get();
+    return snap.exists ? String(snap.data().rol || "") : "";
   } catch (_) {
     return "";
   }
@@ -80,9 +80,7 @@ async function rolDeUsuario(uid) {
 
 async function notificar(uid, tipo, emisor, data) {
   try {
-    const q = await db().collection("usuarios").where("uid", "==", uid).limit(1).get();
-    if (q.empty) return;
-    const ref = q.docs[0].ref.collection("notificaciones").doc();
+    const ref = db().collection("usuarios").doc(String(uid)).collection("notificaciones").doc();
     const clean = {};
     for (const [k, v] of Object.entries(data || {})) clean[k] = String(v);
     await ref.set({
@@ -100,8 +98,7 @@ async function leerBilletera(tx, uid) {
   const data = snap.exists ? snap.data() : {};
   return {
     ref,
-    saldo: Number(data.saldo || 0),
-    movimientos: Array.isArray(data.movimientos) ? data.movimientos : []
+    saldo: Number(data.saldo || 0)
   };
 }
 
@@ -109,9 +106,9 @@ function agregarMovimiento(tx, billetera, mov) {
   tx.set(billetera.ref, {
     uid: billetera.ref.id,
     saldo: billetera.saldo,
-    movimientos: [...billetera.movimientos, mov],
     actualizadoAt: FieldValue.serverTimestamp()
   }, { merge: true });
+  tx.set(billetera.ref.collection("movimientos").doc(mov.id), mov);
 }
 
 function formatoCLP(n) {
@@ -391,118 +388,55 @@ exports.webhookMercadoPago = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOK
     const pago = await mpFetch(`/v1/payments/${encodeURIComponent(paymentId)}`, { method: "GET" });
     const ext = String(pago.external_reference || "");
 
-    let uid;
-    let recargaId;
-    let legacyRef = null;
-
-    if (ext.includes("#")) {
-      [uid, recargaId] = ext.split("#", 2);
-      if (!uid || !recargaId) {
-        res.status(200).send("Sin referencia");
-        return;
-      }
-    } else if (ext) {
-      legacyRef = db().collection("recargas").doc(ext);
-      const legacySnap = await legacyRef.get();
-      if (!legacySnap.exists) {
-        res.status(200).send("Sin referencia");
-        return;
-      }
-      const legacy = legacySnap.data();
-      uid = legacy.uid;
-      recargaId = legacy.id || ext;
-      if (legacy.estado === "aprobada") {
-        res.status(200).send("OK");
-        return;
-      }
-    } else {
+    if (!ext.includes("#")) {
+      res.status(200).send("Sin referencia");
+      return;
+    }
+    const [uid, recargaId] = ext.split("#", 2);
+    if (!uid || !recargaId) {
       res.status(200).send("Sin referencia");
       return;
     }
 
     const billeteraRef = db().collection("billetera").doc(uid);
+    const movRef = billeteraRef.collection("movimientos").doc(recargaId);
 
     const recargaRechazada = await db().runTransaction(async (tx) => {
       const billetera = await leerBilletera(tx, uid);
-      const idx = billetera.movimientos.findIndex(
-        (m) => m.id === recargaId && m.tipoMovimiento === "recarga"
-      );
-      const mov = idx >= 0 ? billetera.movimientos[idx] : null;
+      const movSnap = await tx.get(movRef);
+      const mov = movSnap.exists ? movSnap.data() : null;
 
-      let estadoPrevio = mov?.estado;
-      let montoRecarga = mov ? Number(mov.monto) : 0;
-      if (!montoRecarga && legacyRef) {
-        const legacySnap = await tx.get(legacyRef);
-        if (legacySnap.exists) {
-          montoRecarga = Number(legacySnap.data().monto || 0);
-          estadoPrevio = legacySnap.data().estado;
-        }
-      }
+      const estadoPrevio = mov?.estado;
+      const montoRecarga = mov ? Number(mov.monto) : 0;
       if (!montoRecarga) return;
 
       if (mov && mov.estado === "aprobada") return;
 
       if (pago.status === "approved") {
         if (Number(pago.transaction_amount) !== montoRecarga || pago.currency_id !== "CLP") {
-          if (mov) {
-            billetera.movimientos[idx] = {
-              ...mov, estado: "revision", paymentId, detalle: "monto o moneda no coinciden"
-            };
-            tx.update(billeteraRef, { movimientos: billetera.movimientos });
-          } else if (legacyRef) {
-            tx.update(legacyRef, { estado: "revision", paymentId });
-          }
+          tx.update(movRef, {
+            estado: "revision", paymentId, detalle: "monto o moneda no coinciden"
+          });
           return;
         }
         const nuevoSaldo = billetera.saldo + montoRecarga;
-        if (mov) {
-          billetera.movimientos[idx] = {
-            ...mov, estado: "aprobada", paymentId,
-            saldoResultante: nuevoSaldo, aprobadaAt: ahora()
-          };
-        } else {
-          billetera.movimientos = [
-            {
-              id: recargaId,
-              tipoMovimiento: "recarga",
-              monto: montoRecarga,
-              saldoResultante: nuevoSaldo,
-              referencia: recargaId,
-              descripcion: "Recarga con Mercado Pago",
-              estado: "aprobada",
-              paymentId,
-              timestamp: ahora(),
-              aprobadaAt: ahora()
-            },
-            ...billetera.movimientos
-          ];
-        }
         tx.set(billeteraRef, {
-          uid, saldo: nuevoSaldo, movimientos: billetera.movimientos,
+          uid, saldo: nuevoSaldo,
           actualizadoAt: FieldValue.serverTimestamp()
         }, { merge: true });
-        if (legacyRef) {
-          tx.update(legacyRef, { estado: "aprobada", paymentId, aprobadaAt: FieldValue.serverTimestamp() });
-        }
+        tx.set(movRef, {
+          ...mov, estado: "aprobada", paymentId,
+          saldoResultante: nuevoSaldo, aprobadaAt: ahora()
+        }, { merge: true });
       } else if (["rejected", "cancelled", "refunded", "charged_back"].includes(pago.status)) {
         if (estadoPrevio === "rechazada") return;
-        if (mov) {
-          billetera.movimientos[idx] = {
-            ...mov, estado: "rechazada", paymentId,
-            detalle: String(pago.status_detail || pago.status)
-          };
-          tx.update(billeteraRef, { movimientos: billetera.movimientos });
-        } else if (legacyRef) {
-          tx.update(legacyRef, { estado: "rechazada", paymentId, detalle: String(pago.status_detail || pago.status) });
-        }
+        tx.update(movRef, {
+          estado: "rechazada", paymentId,
+          detalle: String(pago.status_detail || pago.status)
+        });
         return true;
       } else {
-        if (mov) {
-          billetera.movimientos[idx] = { ...mov, paymentId };
-          tx.update(billeteraRef, { movimientos: billetera.movimientos });
-        } else if (legacyRef) {
-          tx.update(legacyRef, { paymentId });
-        }
+        tx.update(movRef, { paymentId });
       }
     });
 
@@ -512,26 +446,14 @@ exports.webhookMercadoPago = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOK
         recargaId
       });
     }
-    const final = await billeteraRef.get();
-    if (final.exists) {
-      const mov = (final.data().movimientos || []).find((m) => m.id === recargaId);
+    const finalMovSnap = await movRef.get();
+    if (finalMovSnap.exists) {
+      const mov = finalMovSnap.data();
       if (mov && mov.estado === "aprobada" && !mov.notificada) {
-        const newMovimientos = final.data().movimientos.map((m) =>
-          m.id === recargaId ? { ...m, notificada: true } : m
-        );
-        await billeteraRef.update({ movimientos: newMovimientos });
+        await movRef.update({ notificada: true });
         await notificar(uid, "recarga_aprobada", "sistema", {
           titulo: "Recarga aprobada",
           texto: `Se abonaron ${formatoCLP(mov.monto)} a tu billetera.`
-        });
-      }
-    } else if (legacyRef) {
-      const legacySnap = await legacyRef.get();
-      if (legacySnap.exists && legacySnap.data().estado === "aprobada" && !legacySnap.data().notificada) {
-        await legacyRef.update({ notificada: true });
-        await notificar(uid, "recarga_aprobada", "sistema", {
-          titulo: "Recarga aprobada",
-          texto: `Se abonaron ${formatoCLP(legacySnap.data().monto || 0)} a tu billetera.`
         });
       }
     }
@@ -703,10 +625,13 @@ exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_PAYOUT_TEST_TOKEN] 
     if (billetera.saldo < totalDebito) {
       throw new HttpsError("failed-precondition", "Saldo insuficiente en tu billetera.");
     }
-    const retirosHoy = billetera.movimientos.filter((mv) =>
-      mv.tipoMovimiento === "retiro" &&
-      mv.fechaLocal === hoy &&
-      ["procesando", "aprobada"].includes(mv.estado)
+    const retirosHoySnap = await tx.get(
+      billetera.ref.collection("movimientos")
+        .where("tipoMovimiento", "==", "retiro")
+        .where("fechaLocal", "==", hoy)
+    );
+    const retirosHoy = retirosHoySnap.docs.filter((d) =>
+      ["procesando", "aprobada"].includes(d.data().estado)
     );
     if (retirosHoy.length >= RETIROS_MAX_POR_DIA) {
       throw new HttpsError("failed-precondition", `Alcanzaste el límite de ${RETIROS_MAX_POR_DIA} retiros por día.`);
@@ -787,21 +712,21 @@ exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_PAYOUT_TEST_TOKEN] 
       : amigableDetalleRetiro(httpPayout === 403 ? "forbidden" : mpErrorDetalle || e.message);
     await db().runTransaction(async (tx) => {
       const billetera = await leerBilletera(tx, uid);
-      const idx = billetera.movimientos.findIndex((mv) => mv.id === resultado.movimientoId);
-      if (idx >= 0) {
-        const mov = billetera.movimientos[idx];
+      const movRef = billetera.ref.collection("movimientos").doc(resultado.movimientoId);
+      const movSnap = await tx.get(movRef);
+      if (movSnap.exists) {
+        const mov = movSnap.data();
         if (mov.estado === "procesando") {
           billetera.saldo += totalDebito;
-          billetera.movimientos[idx] = {
-            ...mov,
+          tx.set(billetera.ref, {
+            uid, saldo: billetera.saldo,
+            actualizadoAt: FieldValue.serverTimestamp()
+          }, { merge: true });
+          tx.update(movRef, {
             estado: "rechazada",
             detalle,
             saldoResultante: billetera.saldo
-          };
-          tx.set(billetera.ref, {
-            uid, saldo: billetera.saldo, movimientos: billetera.movimientos,
-            actualizadoAt: FieldValue.serverTimestamp()
-          }, { merge: true });
+          });
           tx.update(retiroRef, { estado: "rechazada", envio: "rechazado", httpPayout });
         }
       }
@@ -816,17 +741,16 @@ exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_PAYOUT_TEST_TOKEN] 
   const payoutId = String(payout.id || "");
   const transactionId = String(payout.transactions?.[0]?.id || "");
   await db().runTransaction(async tx => {
-    const bill = await leerBilletera(tx, uid);
-    const i = bill.movimientos.findIndex(m => m.id === resultado.movimientoId);
-    if (i < 0) return;
-    const mov = bill.movimientos[i];
+    const movRef = db().collection("billetera").doc(uid).collection("movimientos").doc(resultado.movimientoId);
+    const movSnap = await tx.get(movRef);
+    if (!movSnap.exists) return;
+    const mov = movSnap.data();
     const ids = {
       payoutId: payoutId || mov.payoutId || "",
       transactionId: transactionId || mov.transactionId || ""
     };
     tx.update(retiroRef, { ...ids, envio: "aceptado", httpPayout });
-    bill.movimientos[i] = { ...mov, ...ids };
-    tx.update(bill.ref, { movimientos: bill.movimientos });
+    tx.update(movRef, ids);
   });
   return { estado: "procesando", movimientoId: resultado.movimientoId, payoutId, comision };
 });
@@ -853,12 +777,19 @@ async function procesarWebhookPayoutLogic(req, res) {
       : rechazo ? "rechazada" : "procesando";
     const cambioFinal = await db().runTransaction(async tx => {
       const bill = await leerBilletera(tx, registro.uid);
-      const i = bill.movimientos.findIndex(m => m.id === id && m.tipoMovimiento === "retiro");
-      if (i < 0 || bill.movimientos[i].estado !== "procesando") return;
-      const m = bill.movimientos[i];
+      const movRef = bill.ref.collection("movimientos").doc(id);
+      const movSnap = await tx.get(movRef);
+      if (!movSnap.exists) return;
+      const m = movSnap.data();
+      if (m.tipoMovimiento !== "retiro" || m.estado !== "procesando") return;
       if (estado === "rechazada") bill.saldo += Math.abs(m.monto);
-      bill.movimientos[i] = { ...m, estado, payoutId, transactionId, detalle: String(t.status_detail || t.status || ""), ...(estado === "rechazada" ? { saldoResultante: bill.saldo } : {}), ...(estado === "aprobada" ? { fechaAcreditado: ahora() } : {}) };
-      tx.update(bill.ref, { saldo: bill.saldo, movimientos: bill.movimientos, actualizadoAt: FieldValue.serverTimestamp() });
+      tx.update(bill.ref, { saldo: bill.saldo, actualizadoAt: FieldValue.serverTimestamp() });
+      tx.update(movRef, {
+        estado, payoutId, transactionId,
+        detalle: String(t.status_detail || t.status || ""),
+        ...(estado === "rechazada" ? { saldoResultante: bill.saldo } : {}),
+        ...(estado === "aprobada" ? { fechaAcreditado: ahora() } : {})
+      });
       tx.update(db().collection("mp_retiros").doc(id), {
         estado, payoutId, transactionId, webhookAt: ahora(),
         estadoProveedor: String(t.status || ""), detalleProveedor: String(t.status_detail || "")
@@ -1063,16 +994,16 @@ exports.pagarCobro = onCall(RUN_OPTIONS, async (req) => {
     };
 
     if (monto > 0) {
+      repBilletera.saldo = nuevoRep;
+      cuiBilletera.saldo = nuevoCui;
       tx.set(repBilletera.ref, {
-        uid: c.representanteUid, saldo: nuevoRep,
-        movimientos: [...repBilletera.movimientos, movRep],
-        actualizadoAt: timestamp
+        uid: c.representanteUid, saldo: nuevoRep, actualizadoAt: timestamp
       }, { merge: true });
+      tx.set(repBilletera.ref.collection("movimientos").doc(movRep.id), movRep);
       tx.set(cuiBilletera.ref, {
-        uid: c.cuidadorUid, saldo: nuevoCui,
-        movimientos: [...cuiBilletera.movimientos, movCui],
-        actualizadoAt: timestamp
+        uid: c.cuidadorUid, saldo: nuevoCui, actualizadoAt: timestamp
       }, { merge: true });
+      tx.set(cuiBilletera.ref.collection("movimientos").doc(movCui.id), movCui);
     }
 
     for (const item of cobrosPago) {
@@ -1407,12 +1338,25 @@ async function eliminarMultimediaChat(chatId) {
   });
   if (Object.keys(cambios).length) await mensajesRef.update(cambios);
 
-  const archivados = await db().collection("archived_messages").doc(chatId).collection("history").get();
-  const conMedia = archivados.docs.filter((d) => tieneMultimedia(d.data()));
-  for (let i = 0; i < conMedia.length; i += 400) {
-    const batch = db().batch();
-    conMedia.slice(i, i + 400).forEach((d) => batch.update(d.ref, mensajeSinMultimedia(d.data())));
-    await batch.commit();
+  const pathsToClean = [];
+  try {
+    const usersSnap = await db().collection("usuarios").get();
+    usersSnap.docs.forEach((uDoc) => {
+      pathsToClean.push(uDoc.ref.collection("archived_messages").doc(chatId).collection("history"));
+    });
+  } catch (e) { /* ignore */ }
+  pathsToClean.push(db().collection("archived_messages").doc(chatId).collection("history"));
+
+  for (const colRef of pathsToClean) {
+    try {
+      const archivados = await colRef.get();
+      const conMedia = archivados.docs.filter((d) => tieneMultimedia(d.data()));
+      for (let i = 0; i < conMedia.length; i += 400) {
+        const batch = db().batch();
+        conMedia.slice(i, i + 400).forEach((d) => batch.update(d.ref, mensajeSinMultimedia(d.data())));
+        await batch.commit();
+      }
+    } catch (e) { /* ignore */ }
   }
   await admin.storage().bucket().deleteFiles({ prefix: `chat_media/${chatId}/` });
 }
@@ -1492,8 +1436,8 @@ async function calificarServicio(uid, historialId, datos) {
         sol.representanteUid !== uid || sol.cuidadorUid !== h.cuidadorUid) {
       throw new HttpsError("failed-precondition", "El contrato debe estar finalizado.");
     }
-    const usuarios = await tx.get(db().collection("usuarios").where("uid", "==", uid).limit(1));
-    if (usuarios.docs[0]?.data().rol !== "representante") {
+    const usuarioSnap = await tx.get(db().collection("usuarios").doc(uid));
+    if (!usuarioSnap.exists || usuarioSnap.data().rol !== "representante") {
       throw new HttpsError("permission-denied", "Solo los representantes pueden publicar reseñas.");
     }
     const destino = h.cuidadorUid;
@@ -1528,7 +1472,7 @@ async function calificarServicio(uid, historialId, datos) {
       const fecha = d.fecha?.toMillis?.() || Date.parse(d.fecha) || 0;
       if (!porAutor.has(key) || fecha > porAutor.get(key).fecha) porAutor.set(key, { fecha, nota: Number(d.calificacion) });
     }
-    const autor = h.representanteNombre || usuarios.docs[0].data().nombre || "Representante";
+    const autor = h.representanteNombre || usuarioSnap.data().nombre || "Representante";
     const total = porAutor.size + 1;
     const suma = [...porAutor.values()].reduce((acc, valor) => acc + valor.nota, nota);
     tx.set(propia, { autorNombre: autor, autorUid: uid, calificacion: nota, notas, comentario,
@@ -2741,24 +2685,20 @@ async function detalleDiaTurno(uid, solicitudId, fecha) {
     (await porSolicitud("historial_servicios").get()).docs.some((doc) => esParte(doc.data()));
   if (!autorizado) throw new HttpsError("permission-denied", "El turno pertenece a otro contrato.");
 
-  const [turnos, jornadaDoc, informes, registros, plantillas, historicos] = await Promise.all([
+  const [turnos, jornadaDoc, informes, registros, plantillas] = await Promise.all([
     porSolicitud("turnos").get(),
     db().collection("turnos_en_curso").doc(solicitudId).get(),
     porSolicitud("informes_servicios").get(),
     solRef.collection("registros_tareas").where("fecha", "==", fecha).get(),
-    solRef.collection("tareas_servicio").get(),
-    porSolicitud("historial_turnos").get()
+    solRef.collection("tareas_servicio").get()
   ]);
   const turno = turnos.docs.map((doc) => doc.data()).find((item) => item.fecha === fecha);
-  const historico = historicos.docs.map((doc) => doc.data()).find((item) => item.fecha === fecha);
   const jornada = jornadaDoc.data();
   const marcacion = jornada?.fecha === fecha ? jornada : null;
   const informesDia = informes.docs.map((doc) => doc.data()).filter((item) => item.fecha === fecha);
   const revision = turno?.revisionTurno;
   const observaciones = [
     turno?.comentario,
-    historico?.comentario,
-    typeof historico?.observaciones === "string" ? historico.observaciones : null,
     ...Object.values(turno?.observaciones || {}),
     ...informesDia.map((informe) => informe.observacionesGenerales)
   ].filter((texto) => typeof texto === "string" && texto.trim());
@@ -2771,11 +2711,11 @@ async function detalleDiaTurno(uid, solicitudId, fecha) {
     tareas.set(tarea.tareaId || doc.id, tarea);
   }
   return {
-    realizado: Boolean(turno || marcacion?.cerradoMs || informesDia.length || historico),
+    realizado: Boolean(turno || marcacion?.cerradoMs || informesDia.length),
     enCurso: Boolean(marcacion && !marcacion.cerradoMs),
-    entradaHistorica: typeof historico?.entrada === "string" ? historico.entrada : "",
-    salidaHistorica: typeof historico?.salida === "string" ? historico.salida : "",
-    acciones: (Array.isArray(historico?.acciones) ? historico.acciones : []).filter((accion) => typeof accion === "string"),
+    entradaHistorica: "",
+    salidaHistorica: "",
+    acciones: [],
     inicioMs: revision?.inicioMs || marcacion?.inicioMs || 0,
     cierreMs: revision?.cierreMs || marcacion?.cerradoMs || 0,
     horas: turno?.horasTrabajadas || 0,
@@ -3088,6 +3028,13 @@ exports.iniciarOauthMp = onCall(
   async (req) => {
     const uid = requireAuth(req);
     if (oauthMpConfigurado()) {
+      const expiredSnap = await db().collection("mp_oauth_estados").where("expiraAt", "<", Date.now()).limit(20).get();
+      if (!expiredSnap.empty) {
+        const batch = db().batch();
+        expiredSnap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit().catch(() => {});
+      }
+
       const state = crypto.randomBytes(24).toString("hex");
       await db().collection("mp_oauth_estados").doc(state).set({
         uid,
@@ -3239,23 +3186,17 @@ exports.cancelarRecarga = onCall(RUN_OPTIONS, async (req) => {
   const recargaId = String((req.data && req.data.recargaId) || "");
   if (!recargaId) throw new HttpsError("invalid-argument", "Falta la recarga.");
 
-  const ref = db().collection("billetera").doc(uid);
+  const movRef = db().collection("billetera").doc(uid).collection("movimientos").doc(recargaId);
   await db().runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
+    const snap = await tx.get(movRef);
     if (!snap.exists) return;
-    const data = snap.data();
-    const movs = Array.isArray(data.movimientos) ? data.movimientos : [];
-    const idx = movs.findIndex(
-      (m) => m.id === recargaId && m.tipoMovimiento === "recarga" && m.estado === "pendiente"
-    );
-    if (idx < 0) return;
-    movs[idx] = {
-      ...movs[idx],
+    const mov = snap.data();
+    if (mov.tipoMovimiento !== "recarga" || mov.estado !== "pendiente") return;
+    tx.update(movRef, {
       estado: "rechazada",
       detalle: "Cancelada por el usuario",
       canceladaAt: ahora()
-    };
-    tx.update(ref, { movimientos: movs });
+    });
   });
   return { ok: true };
 });
@@ -3268,58 +3209,70 @@ exports.sincronizarMisRecargas = onCall(
     let acreditadas = 0;
 
     try {
-      await db().runTransaction(async (tx) => {
-        const billetera = await leerBilletera(tx, uid);
-        const movs = Array.isArray(billetera.movimientos) ? [...billetera.movimientos] : [];
-        let cambio = false;
+      const pendientesSnap = await billeteraRef.collection("movimientos")
+        .where("tipoMovimiento", "==", "recarga")
+        .where("estado", "==", "pendiente")
+        .get();
+      if (pendientesSnap.empty) return { ok: true, acreditadas: 0 };
 
-        for (let i = 0; i < movs.length; i++) {
-          const m = movs[i];
-          if (m.tipoMovimiento !== "recarga" || m.estado !== "pendiente") continue;
-          const ext = `${uid}#${m.id}`;
-          try {
-            const search = await mpFetch(
-              `/v1/payments/search?external_reference=${encodeURIComponent(ext)}&limit=1`
-            );
-            const results = search.results || [];
-            if (results.length > 0) {
-              const pago = results[0];
-              const status = String(pago.status || "");
-              const pagoId = String(pago.id || "");
-              if (status === "approved") {
-                const montoRecarga = Number(m.monto || 0);
-                if (montoRecarga > 0 && Number(pago.transaction_amount || 0) === montoRecarga) {
-                  const nuevoSaldo = billetera.saldo + montoRecarga;
-                  billetera.saldo = nuevoSaldo;
-                  movs[i] = {
-                    ...m,
-                    estado: "aprobada",
-                    paymentId: pagoId,
-                    saldoResultante: nuevoSaldo,
-                    aprobadaAt: ahora()
-                  };
-                  cambio = true;
-                  acreditadas++;
-                }
-              } else if (["rejected", "cancelled", "refunded", "charged_back"].includes(status)) {
-                movs[i] = { ...m, estado: "rechazada", paymentId: pagoId, detalle: `MP: ${status}` };
-                cambio = true;
-              }
-            }
-          } catch (e) {
-            console.error("sincronizarMisRecargas payment search error:", e.message);
+      const resultados = [];
+      for (const mDoc of pendientesSnap.docs) {
+        const ext = `${uid}#${mDoc.id}`;
+        try {
+          const search = await mpFetch(
+            `/v1/payments/search?external_reference=${encodeURIComponent(ext)}&limit=1`
+          );
+          const results = search.results || [];
+          if (results.length > 0) {
+            resultados.push({ id: mDoc.id, pago: results[0] });
           }
+        } catch (e) {
+          console.error("sincronizarMisRecargas payment search error:", e.message);
         }
+      }
 
-        if (cambio) {
-          tx.set(billeteraRef, {
-            uid,
-            saldo: billetera.saldo,
-            movimientos: movs,
-            actualizadoAt: FieldValue.serverTimestamp()
-          }, { merge: true });
-        }
-      });
+      if (resultados.length > 0) {
+        await db().runTransaction(async (tx) => {
+          const billetera = await leerBilletera(tx, uid);
+          const movSnaps = await Promise.all(
+            resultados.map((r) => tx.get(billeteraRef.collection("movimientos").doc(r.id)))
+          );
+          let cambio = false;
+          for (let i = 0; i < resultados.length; i++) {
+            const snap = movSnaps[i];
+            if (!snap.exists) continue;
+            const m = snap.data();
+            if (m.estado !== "pendiente") continue;
+            const pago = resultados[i].pago;
+            const status = String(pago.status || "");
+            const pagoId = String(pago.id || "");
+            if (status === "approved") {
+              const montoRecarga = Number(m.monto || 0);
+              if (montoRecarga > 0 && Number(pago.transaction_amount || 0) === montoRecarga) {
+                billetera.saldo += montoRecarga;
+                tx.update(snap.ref, {
+                  estado: "aprobada",
+                  paymentId: pagoId,
+                  saldoResultante: billetera.saldo,
+                  aprobadaAt: ahora()
+                });
+                cambio = true;
+                acreditadas++;
+              }
+            } else if (["rejected", "cancelled", "refunded", "charged_back"].includes(status)) {
+              tx.update(snap.ref, { estado: "rechazada", paymentId: pagoId, detalle: `MP: ${status}` });
+              cambio = true;
+            }
+          }
+          if (cambio) {
+            tx.set(billeteraRef, {
+              uid,
+              saldo: billetera.saldo,
+              actualizadoAt: FieldValue.serverTimestamp()
+            }, { merge: true });
+          }
+        });
+      }
     } catch (e) {
       console.error("sincronizarMisRecargas transaction error:", e.message);
     }
@@ -3339,51 +3292,45 @@ exports.sincronizarRecargasPendientes = onSchedule(
   async () => {
     let actualizadas = 0;
     try {
-      const docs = await db().collection("billetera")
-        .orderBy("actualizadoAt", "desc")
+      const snap = await db().collectionGroup("movimientos")
+        .where("tipoMovimiento", "==", "recarga")
+        .where("estado", "==", "pendiente")
         .limit(400)
         .get();
       const batch = db().batch();
-      for (const doc of docs.docs) {
-        const uid = doc.id;
-        const data = doc.data();
-        const movs = Array.isArray(data.movimientos) ? data.movimientos : [];
-        let cambio = false;
-        for (let i = 0; i < movs.length; i++) {
-          const m = movs[i];
-          if (m.tipoMovimiento !== "recarga" || m.estado !== "pendiente") continue;
-          let nuevo = null;
-          const ext = `${uid}#${m.id}`;
-          try {
-            const search = await mpFetch(
-              `/v1/payments/search?external_reference=${encodeURIComponent(ext)}&limit=1`
-            );
-            const results = (search.results || []);
-            if (results.length > 0) {
-              const status = String(results[0].status || "");
-              const pagoId = String(results[0].id || "");
-              if (status === "approved") {
-                nuevo = { estado: "aprobada", paymentId: pagoId, aprobadaAt: ahora() };
-              } else if (["rejected", "cancelled", "refunded", "charged_back"].includes(status)) {
-                nuevo = { estado: "rechazada", paymentId: pagoId, detalle: `MP: ${status}` };
-              }
-            }
-          } catch (e) {
-            console.error("mp payment search error:", e.message);
-          }
-          if (!nuevo) {
-            const ts = m.timestamp ? (m.timestamp.toMillis ? m.timestamp.toMillis() : Date.now()) : 0;
-            if (Date.now() - ts > 24 * 60 * 60 * 1000) {
-              nuevo = { estado: "rechazada", detalle: "Vencida por falta de confirmación" };
+      for (const doc of snap.docs) {
+        const m = doc.data();
+        const uid = doc.ref.parent.parent ? doc.ref.parent.parent.id : "";
+        if (!uid) continue;
+        let nuevo = null;
+        const ext = `${uid}#${doc.id}`;
+        try {
+          const search = await mpFetch(
+            `/v1/payments/search?external_reference=${encodeURIComponent(ext)}&limit=1`
+          );
+          const results = search.results || [];
+          if (results.length > 0) {
+            const status = String(results[0].status || "");
+            const pagoId = String(results[0].id || "");
+            if (status === "approved") {
+              nuevo = { estado: "aprobada", paymentId: pagoId, aprobadaAt: ahora() };
+            } else if (["rejected", "cancelled", "refunded", "charged_back"].includes(status)) {
+              nuevo = { estado: "rechazada", paymentId: pagoId, detalle: `MP: ${status}` };
             }
           }
-          if (nuevo) {
-            movs[i] = { ...m, ...nuevo };
-            cambio = true;
-            actualizadas++;
+        } catch (e) {
+          console.error("mp payment search error:", e.message);
+        }
+        if (!nuevo) {
+          const ts = m.timestamp ? (m.timestamp.toMillis ? m.timestamp.toMillis() : Date.now()) : 0;
+          if (Date.now() - ts > 24 * 60 * 60 * 1000) {
+            nuevo = { estado: "rechazada", detalle: "Vencida por falta de confirmación" };
           }
         }
-        if (cambio) batch.update(doc.ref, { movimientos: movs });
+        if (nuevo) {
+          batch.update(doc.ref, nuevo);
+          actualizadas++;
+        }
       }
       if (actualizadas > 0) await batch.commit();
     } catch (e) {

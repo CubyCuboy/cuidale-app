@@ -186,17 +186,13 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
 
-                        val freshCachedUser = userSession.getUser()
-                        if (freshCachedUser.rut.isNotBlank() && (freshCachedUser.uid == currentUser.uid || freshCachedUser.correo == currentUser.email)) {
-                            val hashedRut = HashUtils.hashRut(freshCachedUser.rut)
-                            val doc = db.collection("usuarios").document(hashedRut).get().await()
-                            if (doc.exists()) {
-                                canonicalDoc = doc
-                                val userData = parseDocumentToUserData(doc, currentUser.uid)
-                                if (userData != null) {
-                                    loadedUser = userData
-                                    return@withTimeoutOrNull
-                                }
+                        val directDoc = db.collection("usuarios").document(currentUser.uid).get().await()
+                        if (directDoc.exists()) {
+                            canonicalDoc = directDoc
+                            val userData = parseDocumentToUserData(directDoc, currentUser.uid)
+                            if (userData != null) {
+                                loadedUser = userData
+                                return@withTimeoutOrNull
                             }
                         }
                     }
@@ -368,16 +364,12 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                         throw Exception("Credenciales incorrectas")
                     }
 
-                    // 2) Con sesión iniciada, cargar el perfil desde Firestore, usando
-                    //    primero el documento por RUT hasheado (cacheado) y luego el
-                    //    canónico por correo/uid.
+                    // 2) Con sesión iniciada, cargar el perfil directo desde usuarios/{uid}.
                     val uid = auth.currentUser?.uid ?: throw Exception("Error al recuperar datos")
-                    val userData = cachedRutKey?.let { key ->
-                        db.collection("usuarios").document(key).get().await()
-                            .takeIf { it.exists() }
+                    val directDoc = db.collection("usuarios").document(uid).get().await()
+                    val userData = directDoc.takeIf { it.exists() }?.let { parseDocumentToUserData(it, uid) }
+                        ?: com.example.cuidaleapp.utils.AccountUtils.findCanonicalUserDocument(db, targetEmail, uid)
                             ?.let { parseDocumentToUserData(it, uid) }
-                    } ?: com.example.cuidaleapp.utils.AccountUtils.findCanonicalUserDocument(db, targetEmail, uid)
-                        ?.let { parseDocumentToUserData(it, uid) }
                         ?: throw Exception("Error al recuperar datos")
 
                     val passwordAccount = userData.findLinkedAccount("email")

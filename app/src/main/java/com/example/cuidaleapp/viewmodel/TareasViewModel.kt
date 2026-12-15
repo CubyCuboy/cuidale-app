@@ -115,8 +115,6 @@ class TareasViewModel : ViewModel() {
     ) {
         if (uid.isBlank()) return
         try {
-            val usuario = db.collection("usuarios").whereEqualTo("uid", uid).limit(1)
-                .get().await().documents.firstOrNull() ?: return
             if (!puedeRecordar()) return
             val notif = Notification(
                 id = UUID.randomUUID().toString(),
@@ -125,7 +123,7 @@ class TareasViewModel : ViewModel() {
                 timestamp = System.currentTimeMillis(),
                 data = mapOf("titulo" to titulo, "body" to body, "tareaId" to tareaId, "solicitudId" to solicitudId)
             )
-            usuario.reference.collection("notificaciones").document(notif.id).set(notif).await()
+            db.collection("usuarios").document(uid).collection("notificaciones").document(notif.id).set(notif).await()
         } catch (e: com.google.firebase.firestore.FirebaseFirestoreException) {
             android.util.Log.w("TareasViewModel", "No se pudo guardar el recordatorio", e)
         }
@@ -458,11 +456,7 @@ class TareasViewModel : ViewModel() {
                     timestamp = System.currentTimeMillis(),
                     data = data
                 )
-                db.collection("usuarios").whereEqualTo("uid", receptor).get().addOnSuccessListener { query ->
-                    if (!query.isEmpty) {
-                        query.documents[0].reference.collection("notificaciones").document(notif.id).set(notif)
-                    }
-                }
+                db.collection("usuarios").document(receptor).collection("notificaciones").document(notif.id).set(notif)
             } catch (e: Exception) {}
         }
     }
@@ -500,20 +494,10 @@ class TareasViewModel : ViewModel() {
 
                 if (solDoc.getString("ultimaGeneracion") == null && plantillas.isEmpty() && pacienteFichaId.isNotEmpty()) {
                     val fichaTareas = db.collection("fichas").document(pacienteFichaId)
-                        .collection("rutina_data").document("actual").get().await()
-                        .let { doc ->
-                            val list = doc.get("tareas") as? List<Map<String, Any>> ?: emptyList()
-                            list.map { map ->
-                                Tarea(
-                                    id = map["id"] as? String ?: "",
-                                    titulo = map["titulo"] as? String ?: "",
-                                    tipo = TipoTarea.valueOf(map["tipo"] as? String ?: "OTRO"),
-                                    horarioInicio = map["horarioInicio"] as? String ?: "",
-                                    frecuencia = FrecuenciaTarea.valueOf(map["frecuencia"] as? String ?: "DIARIA"),
-                                    descripcion = map["descripcion"] as? String ?: ""
-                                )
-                            }.filter { it.id.isNotEmpty() }
-                        }
+                        .collection("tareas_plantilla")
+                        .whereEqualTo("activa", true)
+                        .get().await()
+                        .toObjects(Tarea::class.java)
                     
                     if (fichaTareas.isNotEmpty()) {
                         val batchImport = db.batch()

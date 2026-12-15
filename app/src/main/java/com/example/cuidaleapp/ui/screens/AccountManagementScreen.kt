@@ -189,27 +189,22 @@ fun AccountManagementScreen(
     fun sendAccountNotification(text: String) {
         val uid = currentUser?.uid ?: return
         val db = FirebaseFirestore.getInstance()
-        db.collection("usuarios").whereEqualTo("uid", uid).get().addOnSuccessListener { query ->
-            if (!query.isEmpty) {
-                val userDocRef = query.documents[0].reference
-                val notifRef = userDocRef.collection("notificaciones").document()
-                val data = mapOf("title" to context.getString(R.string.settings_account_management), "text" to text)
-                val resolved = com.example.cuidaleapp.utils.NotificationTemplates.resolve(context, "configuracion_cuenta", data)
-                val notif = mapOf(
-                    "id" to notifRef.id,
-                    "tipo" to "configuracion_cuenta",
-                    "emisor" to uid,
-                    "receptor" to uid,
-                    "timestamp" to System.currentTimeMillis(),
-                    "leida" to false,
-                    "data" to mapOf(
-                        "title" to resolved.title,
-                        "text" to resolved.body
-                    )
-                )
-                notifRef.set(notif)
-            }
-        }
+        val notifRef = db.collection("usuarios").document(uid).collection("notificaciones").document()
+        val data = mapOf("title" to context.getString(R.string.settings_account_management), "text" to text)
+        val resolved = com.example.cuidaleapp.utils.NotificationTemplates.resolve(context, "configuracion_cuenta", data)
+        val notif = mapOf(
+            "id" to notifRef.id,
+            "tipo" to "configuracion_cuenta",
+            "emisor" to uid,
+            "receptor" to uid,
+            "timestamp" to System.currentTimeMillis(),
+            "leida" to false,
+            "data" to mapOf(
+                "title" to resolved.title,
+                "text" to resolved.body
+            )
+        )
+        notifRef.set(notif)
     }
 
     fun parseLinkingError(e: Exception): String {
@@ -248,47 +243,35 @@ fun AccountManagementScreen(
         val db = FirebaseFirestore.getInstance()
         val now = System.currentTimeMillis()
         try {
-            val query = db.collection("usuarios").whereEqualTo("uid", uid).get().await()
-            val userDocRef = if (!query.isEmpty) {
-                query.documents[0].reference
+            val userDocRef = db.collection("usuarios").document(uid)
+            val updates = mutableMapOf<String, Any>()
+            if (actionType == "unlink") {
+                updates["linkedAccounts"] = com.example.cuidaleapp.utils.AccountUtils.removeLinkedAccount(userData.linkedAccounts, providerId)
             } else {
-                val currentRut = userData.rut
-                if (currentRut.isNotBlank()) {
-                    val hashedRut = com.example.cuidaleapp.utils.HashUtils.hashRut(currentRut)
-                    db.collection("usuarios").document(hashedRut)
-                } else null
+                updates["linkedAccounts"] = com.example.cuidaleapp.utils.AccountUtils.mergeLinkedAccount(
+                    userData.linkedAccounts,
+                    providerId,
+                    providerName,
+                    accountEmail.ifBlank { userData.correo },
+                    verificado = true,
+                    timestamp = now
+                )
             }
+            userDocRef.set(updates, com.google.firebase.firestore.SetOptions.merge()).await()
 
-            if (userDocRef != null) {
-                val updates = mutableMapOf<String, Any>()
-                if (actionType == "unlink") {
-                    updates["linkedAccounts"] = com.example.cuidaleapp.utils.AccountUtils.removeLinkedAccount(userData.linkedAccounts, providerId)
-                } else {
-                    updates["linkedAccounts"] = com.example.cuidaleapp.utils.AccountUtils.mergeLinkedAccount(
-                        userData.linkedAccounts,
-                        providerId,
-                        providerName,
-                        accountEmail.ifBlank { userData.correo },
-                        verificado = true,
-                        timestamp = now
-                    )
-                }
-                userDocRef.set(updates, com.google.firebase.firestore.SetOptions.merge()).await()
-
-                val title = when (actionType) {
-                    "link" -> context.getString(R.string.account_management_history_linked, providerName)
-                    "change" -> context.getString(R.string.account_management_history_changed, providerName)
-                    "unlink" -> context.getString(R.string.account_management_history_unlinked, providerName)
-                    else -> context.getString(R.string.account_management_history_update)
-                }
-                val desc = when (actionType) {
-                    "link" -> context.getString(R.string.account_management_history_link_desc, providerName, accountEmail.ifEmpty { context.getString(R.string.account_management_link_success_placeholder) })
-                    "change" -> context.getString(R.string.account_management_history_change_desc, providerName, accountEmail.ifEmpty { context.getString(R.string.account_management_change_success_placeholder) })
-                    "unlink" -> context.getString(R.string.account_management_history_unlink_desc, providerName)
-                    else -> context.getString(R.string.account_management_history_modify_desc, providerName)
-                }
-                viewModel.logAccountHistory("provider_$actionType", title, desc)
+            val title = when (actionType) {
+                "link" -> context.getString(R.string.account_management_history_linked, providerName)
+                "change" -> context.getString(R.string.account_management_history_changed, providerName)
+                "unlink" -> context.getString(R.string.account_management_history_unlinked, providerName)
+                else -> context.getString(R.string.account_management_history_update)
             }
+            val desc = when (actionType) {
+                "link" -> context.getString(R.string.account_management_history_link_desc, providerName, accountEmail.ifEmpty { context.getString(R.string.account_management_link_success_placeholder) })
+                "change" -> context.getString(R.string.account_management_history_change_desc, providerName, accountEmail.ifEmpty { context.getString(R.string.account_management_change_success_placeholder) })
+                "unlink" -> context.getString(R.string.account_management_history_unlink_desc, providerName)
+                else -> context.getString(R.string.account_management_history_modify_desc, providerName)
+            }
+            viewModel.logAccountHistory("provider_$actionType", title, desc)
         } catch (e: Exception) {
             android.util.Log.e("AccountMgmt", "Error updating history/timestamp: ${e.message}")
         }
@@ -305,16 +288,7 @@ fun AccountManagementScreen(
             try {
                 val db = FirebaseFirestore.getInstance()
                 val updates = mapOf("correo" to newEmail)
-                val currentRut = userData.rut
-                if (currentRut.isNotBlank()) {
-                    val hashedRut = com.example.cuidaleapp.utils.HashUtils.hashRut(currentRut)
-                    db.collection("usuarios").document(hashedRut).set(updates, com.google.firebase.firestore.SetOptions.merge()).await()
-                } else {
-                    val query = db.collection("usuarios").whereEqualTo("uid", user.uid).get().await()
-                    if (!query.isEmpty) {
-                        query.documents[0].reference.set(updates, com.google.firebase.firestore.SetOptions.merge()).await()
-                    }
-                }
+                db.collection("usuarios").document(user.uid).set(updates, com.google.firebase.firestore.SetOptions.merge()).await()
             } catch (e: Exception) {
                 android.util.Log.e("AccountMgmt", "Error actualizando correo principal: ${e.message}")
             }
@@ -405,23 +379,11 @@ fun AccountManagementScreen(
 
                         val uid = currentUser?.uid ?: ""
                         if (uid.isNotBlank()) {
-                            val updates = mapOf<String, Any>(
-                                "correo" to newEmail
-                            )
-                            val db = FirebaseFirestore.getInstance()
-                            val currentRut = userData.rut
-                            if (currentRut.isNotBlank()) {
-                                val hashedRut = com.example.cuidaleapp.utils.HashUtils.hashRut(currentRut)
-                                db.collection("usuarios")
-                                    .document(hashedRut)
-                                    .set(updates, com.google.firebase.firestore.SetOptions.merge())
-                                    .await()
-                            } else if (uid.isNotBlank()) {
-                                val query = db.collection("usuarios").whereEqualTo("uid", uid).get().await()
-                                if (!query.isEmpty) {
-                                    query.documents[0].reference.set(updates, com.google.firebase.firestore.SetOptions.merge()).await()
-                                }
-                            }
+                            val updates = mapOf<String, Any>("correo" to newEmail)
+                            FirebaseFirestore.getInstance().collection("usuarios")
+                                .document(uid)
+                                .set(updates, com.google.firebase.firestore.SetOptions.merge())
+                                .await()
                         }
 
                         updateProviderTimestampAndHistory("google.com", context.getString(R.string.provider_google), if (isChangingGoogle) "change" else "link", newEmail)

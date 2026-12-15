@@ -14,17 +14,17 @@ const CUI = "uid_cui";
 const SOL = "sol1";
 const call = (fn, uid, data) => fn({ auth: uid ? { uid } : null, data });
 const saldo = (uid) => (store.get(`billetera/${uid}`) || {}).saldo || 0;
-const movimientos = (uid) => (store.get(`billetera/${uid}`) || {}).movimientos || [];
+const movimientos = (uid) => [...store.entries()].filter(([k]) => k.startsWith(`billetera/${uid}/movimientos/`)).map(([, d]) => d);
 const notifs = (docId) => [...store.keys()].filter((k) => k.startsWith(`usuarios/${docId}/notificaciones/`)).map((k) => store.get(k).tipo);
 
 beforeEach(() => {
   store.clear();
-  store.set("usuarios/hashRep", { uid: REP, rol: "representante", nombre: "Ana" });
-  store.set("usuarios/hashCui", { uid: CUI, rol: "cuidador", nombre: "Bruno" });
+  store.set(`usuarios/${REP}`, { uid: REP, rol: "representante", nombre: "Ana" });
+  store.set(`usuarios/${CUI}`, { uid: CUI, rol: "cuidador", nombre: "Bruno" });
   store.set(`solicitudes/${SOL}`, { id: SOL, estado: "cerrada", representanteUid: REP, cuidadorUid: CUI, cuidadorNombre: "Bruno", representanteNombre: "Ana", nombrePaciente: "Rosa", pacienteFichaId: "fp1", montoAcordado: 30000, horasAcordadas: 6 });
   store.set(`fichas/${CUI}`, { especializacion: "Adulto mayor" });
   store.set("fichas/fp1", { edad: "85" });
-  store.set(`billetera/${REP}`, { uid: REP, saldo: 50000, movimientos: [] });
+  store.set(`billetera/${REP}`, { uid: REP, saldo: 50000 });
 });
 
 test("Término: requiere contraparte y conserva cobros, historial y un turno abierto", async () => {
@@ -64,7 +64,7 @@ test("C20-51: el cuidador inicia el cobro y queda pendiente para el representant
   assert.equal(r.estado, "pendiente");
   assert.equal(r.saldoSuficiente, true);
   assert.equal(store.get(`cobros/${SOL}`).monto, 30000);
-  assert.ok(notifs("hashRep").includes("cobro_recibido"));
+  assert.ok(notifs(REP).includes("cobro_recibido"));
 });
 
 test("C20-52: cambiar monto u horas exige confirmación del representante", async () => {
@@ -94,8 +94,8 @@ test("C20-55: pago exitoso transfiere el saldo, notifica y finaliza el servicio"
   assert.equal(store.get(`cobros/${SOL}`).estado, "pagado");
   assert.equal(store.get(`solicitudes/${SOL}`).estado, "cerrada");
   assert.equal([...store.keys()].some((k) => k.startsWith("historial_servicios/")), false);
-  assert.ok(notifs("hashCui").includes("pago_realizado"));
-  assert.ok(notifs("hashRep").includes("pago_realizado"));
+  assert.ok(notifs(CUI).includes("pago_realizado"));
+  assert.ok(notifs(REP).includes("pago_realizado"));
 });
 
 test("C20-56 / C20-58: saldo insuficiente rechaza el pago y avisa a ambos", async () => {
@@ -104,8 +104,8 @@ test("C20-56 / C20-58: saldo insuficiente rechaza el pago y avisa a ambos", asyn
   await assert.rejects(call(P.pagarCobro, REP, { cobroId: SOL }), /Saldo insuficiente/);
   assert.equal(saldo(REP), 10000);
   assert.equal(saldo(CUI), 0);
-  assert.ok(notifs("hashRep").includes("pago_saldo_insuficiente"));
-  assert.ok(notifs("hashCui").includes("pago_pendiente"));
+  assert.ok(notifs(REP).includes("pago_saldo_insuficiente"));
+  assert.ok(notifs(CUI).includes("pago_pendiente"));
 });
 
 test("C20-57: pagar un servicio ya pagado se rechaza", async () => {
@@ -141,7 +141,7 @@ test("Turno: inicia el cobro del turno con tarifa y notifica al representante", 
   assert.equal(turno.horasTrabajadas, 9);
   assert.equal(store.get(`cobros/${r.turnoId}`).monto, 81000);
   assert.equal(store.get(`solicitudes/${SOL}`).cobroEstado, "pendiente_confirmacion_rep");
-  assert.ok(notifs("hashRep").includes("cobro_recibido"));
+  assert.ok(notifs(REP).includes("cobro_recibido"));
   assert.equal(store.has(`solicitudes/${SOL}`), true, "el contrato sigue vivo");
 });
 
@@ -174,10 +174,11 @@ test("Turno: rechaza si el contrato no está activo o pertenece a otro cuidador"
 });
 
 test("Recarga: cancelar marca la recarga pendiente como rechazada", async () => {
-  store.set(`billetera/${REP}`, { uid: REP, saldo: 50000, movimientos: [{ id: "r1", tipoMovimiento: "recarga", monto: 5000, estado: "pendiente" }] });
+  store.set(`billetera/${REP}`, { uid: REP, saldo: 50000 });
+  store.set(`billetera/${REP}/movimientos/r1`, { id: "r1", tipoMovimiento: "recarga", monto: 5000, estado: "pendiente" });
   const r = await call(P.cancelarRecarga, REP, { recargaId: "r1" });
   assert.equal(r.ok, true);
-  const mov = store.get(`billetera/${REP}`).movimientos[0];
+  const mov = movimientos(REP)[0];
   assert.equal(mov.estado, "rechazada");
 });
 
@@ -248,10 +249,8 @@ test("Recarga: con un token de prueba APP_USR- también abre el sandbox", async 
 });
 
 test("Webhook: acredita el pago aprobado una sola vez aunque llegue repetido", async () => {
-  store.set(`billetera/${REP}`, {
-    uid: REP, saldo: 50000,
-    movimientos: [{ id: "rc1", tipoMovimiento: "recarga", monto: 20000, estado: "pendiente", timestamp: 1 }]
-  });
+  store.set(`billetera/${REP}`, { uid: REP, saldo: 50000 });
+  store.set(`billetera/${REP}/movimientos/rc1`, { id: "rc1", tipoMovimiento: "recarga", monto: 20000, estado: "pendiente", timestamp: 1 });
   global.fetch = async () => ({ ok: true, json: async () => ({ status: "approved", transaction_amount: 20000, currency_id: "CLP", external_reference: `${REP}#rc1` }) });
   const r1 = fakeRes(); await P.webhookMercadoPago(webhookReq("999", "secreto-webhook"), r1);
   const r2 = fakeRes(); await P.webhookMercadoPago(webhookReq("999", "secreto-webhook"), r2);
@@ -263,10 +262,8 @@ test("Webhook: acredita el pago aprobado una sola vez aunque llegue repetido", a
 });
 
 test("Webhook: rechaza firmas inválidas y no acredita montos alterados", async () => {
-  store.set(`billetera/${REP}`, {
-    uid: REP, saldo: 50000,
-    movimientos: [{ id: "rc2", tipoMovimiento: "recarga", monto: 20000, estado: "pendiente", timestamp: 1 }]
-  });
+  store.set(`billetera/${REP}`, { uid: REP, saldo: 50000 });
+  store.set(`billetera/${REP}/movimientos/rc2`, { id: "rc2", tipoMovimiento: "recarga", monto: 20000, estado: "pendiente", timestamp: 1 });
   const bad = fakeRes(); await P.webhookMercadoPago(webhookReq("1000", "otra-clave"), bad);
   assert.equal(bad.code, 401);
   global.fetch = async () => ({ ok: true, json: async () => ({ status: "approved", transaction_amount: 1, currency_id: "CLP", external_reference: `${REP}#rc2` }) });
@@ -276,27 +273,15 @@ test("Webhook: rechaza firmas inválidas y no acredita montos alterados", async 
 });
 
 test("Webhook: una recarga rechazada repetida genera un solo aviso", async () => {
-  store.set(`billetera/${REP}`, {
-    uid: REP, saldo: 50000,
-    movimientos: [{ id: "rcRechazada", tipoMovimiento: "recarga", monto: 10000, estado: "pendiente" }]
-  });
+  store.set(`billetera/${REP}`, { uid: REP, saldo: 50000 });
+  store.set(`billetera/${REP}/movimientos/rcRechazada`, { id: "rcRechazada", tipoMovimiento: "recarga", monto: 10000, estado: "pendiente" });
   global.fetch = async () => ({ ok: true, json: async () => ({
     status: "rejected", external_reference: `${REP}#rcRechazada`
   }) });
   await P.webhookMercadoPago(webhookReq("1234", "secreto-webhook"), fakeRes());
   await P.webhookMercadoPago(webhookReq("1234", "secreto-webhook"), fakeRes());
   assert.equal(saldo(REP), 50000);
-  assert.equal(notifs("hashRep").filter((tipo) => tipo === "recarga_rechazada").length, 1);
-});
-
-test("Webhook: acredita y migra una recarga legacy (external_reference sin uid)", async () => {
-  store.set("recargas/rcLegacy", { id: "rcLegacy", uid: REP, monto: 15000, estado: "pendiente" });
-  global.fetch = async () => ({ ok: true, json: async () => ({ status: "approved", transaction_amount: 15000, currency_id: "CLP", external_reference: "rcLegacy" }) });
-  const r = fakeRes(); await P.webhookMercadoPago(webhookReq("1234", "secreto-webhook"), r);
-  assert.equal(r.code, 200);
-  assert.equal(saldo(REP), 65000, "se acredita el monto legacy");
-  assert.ok(movimientos(REP).some((m) => m.id === "rcLegacy" && m.estado === "aprobada"));
-  assert.equal(store.get("recargas/rcLegacy").estado, "aprobada");
+  assert.equal(notifs(REP).filter((tipo) => tipo === "recarga_rechazada").length, 1);
 });
 
 async function cerrarTurnoRegistrado({ atraso = 0, incluirFaltas = false, minutosPrevistos = 1200 } = {}) {
@@ -318,7 +303,7 @@ async function cerrarTurnoRegistrado({ atraso = 0, incluirFaltas = false, minuto
   await call(P.iniciarCobroTurno, CUI, { solicitudId: SOL, accion: "responder_horario", propuestaId, acepta: true });
   await call(P.iniciarCobroTurno, CUI, { solicitudId: SOL, accion: "iniciar" });
   await call(P.iniciarCobroTurno, CUI, { solicitudId: SOL, accion: "iniciar" });
-  assert.equal(notifs("hashRep").filter((tipo) => tipo === "turno_iniciado").length, 1);
+  assert.equal(notifs(REP).filter((tipo) => tipo === "turno_iniciado").length, 1);
   const ruta = `turnos_en_curso/${SOL}`;
   const turno = store.get(ruta);
   const inicioMs = Date.now() - 60 * 60000;
@@ -334,7 +319,7 @@ async function cerrarTurnoRegistrado({ atraso = 0, incluirFaltas = false, minuto
   const cerrar = { solicitudId: SOL, accion: "cerrar", horas: 15 };
   const cobro = await call(P.iniciarCobroTurno, CUI, cerrar);
   assert.equal((await call(P.iniciarCobroTurno, CUI, cerrar)).cobroId, cobro.cobroId);
-  assert.equal(notifs("hashRep").filter((tipo) => tipo === "turno_finalizado").length, 1);
+  assert.equal(notifs(REP).filter((tipo) => tipo === "turno_finalizado").length, 1);
   return cobro.cobroId;
 }
 
@@ -349,8 +334,8 @@ test("Turno registrado: cobra minutos reales y conserva el contrato al pagar", a
   await call(P.pagarCobro, REP, { cobroId, montoEsperado: 6000 });
   assert.equal(saldo(REP), saldoRep - 6000);
   assert.equal(saldo(CUI), saldoCui + 6000);
-  assert.ok(notifs("hashRep").includes("pago_enviado"));
-  assert.ok(notifs("hashCui").includes("pago_recibido"));
+  assert.ok(notifs(REP).includes("pago_enviado"));
+  assert.ok(notifs(CUI).includes("pago_recibido"));
   assert.equal(store.get(`turnos/${cobroId}`).estado, "pagado");
   assert.ok(store.has(`solicitudes/${SOL}`));
 });
@@ -371,12 +356,12 @@ test("Turno registrado: solo permite la rebaja proporcional tras aceptación del
   const proponer = { cobroId, accion: "proponer", rebaja: 3000, motivo: "Falta la foto de higiene" };
   await assert.rejects(call(P.pagarCobro, REP, { ...proponer, rebaja: 3001 }));
   await call(P.pagarCobro, REP, proponer);
-  assert.ok(notifs("hashCui").includes("disputa_abierta"));
+  assert.ok(notifs(CUI).includes("disputa_abierta"));
   const propuesta = store.get(`cobros/${cobroId}`).disputa;
   await assert.rejects(call(P.pagarCobro, REP, { cobroId, montoEsperado: 6000 }));
   await assert.rejects(call(P.pagarCobro, CUI, { cobroId, accion: "responder", acepta: true, disputaId: "otra" }));
   await call(P.pagarCobro, CUI, { cobroId, accion: "responder", acepta: false, disputaId: propuesta.id });
-  assert.ok(notifs("hashRep").includes("disputa_rechazada"));
+  assert.ok(notifs(REP).includes("disputa_rechazada"));
   assert.equal(store.get(`cobros/${cobroId}`).monto, 6000);
   await call(P.pagarCobro, REP, { cobroId, accion: "retirar", disputaId: propuesta.id });
   await call(P.pagarCobro, REP, proponer);
@@ -500,7 +485,7 @@ test("Cambios: notifica, conserva contrapropuestas y bloquea un hilo cerrado", a
   const cambios = () => store.get(`solicitudes/${SOL}/cambios_horario/historial`).modificaciones;
   await proponer(REP);
   const inicial = cambios()[0];
-  const aviso = [...store.entries()].find(([ruta]) => ruta.startsWith("usuarios/hashCui/notificaciones/"))[1];
+  const aviso = [...store.entries()].find(([ruta]) => ruta.startsWith(`usuarios/${CUI}/notificaciones/`))[1];
   assert.equal(aviso.data.modificacionId, inicial.id);
   const mensajeChat = store.get(`messages/${[REP, CUI].sort().join("_")}/${inicial.id}`);
   assert.equal(mensajeChat.type, "propuesta_cambio_horario");
@@ -554,7 +539,8 @@ test("Término inmediato: cierra hoy, conserva cobros y elimina solo la multimed
   store.set(`messages/${CHAT}/m1`, { id: "m1", senderId: REP, text: "Hola", type: "text" });
   store.set(`messages/${CHAT}/m2`, { id: "m2", senderId: CUI, text: "", imageUrl: "https://x/foto.jpg", type: "image" });
   store.set(`messages/${CHAT}/m3`, { id: "m3", senderId: CUI, text: "", type: "media_group", metadata: { mediaBatch: "[]", count: "2" } });
-  store.set(`archived_messages/${CHAT}/history/a1`, { id: "a1", senderId: REP, fileUrl: "https://x/doc.pdf", fileName: "doc.pdf" });
+  store.set(`usuarios/${REP}/archived_messages/${CHAT}/history/a1`, { id: "a1", senderId: REP, fileUrl: "https://x/doc.pdf", fileName: "doc.pdf" });
+  store.set(`usuarios/${CUI}/archived_messages/${CHAT}/history/a1`, { id: "a1", senderId: REP, fileUrl: "https://x/doc.pdf", fileName: "doc.pdf" });
   store.set("cobros/deuda", { solicitudId: SOL, estado: "pendiente", monto: 9000 });
 
   const r = await accion(REP, "terminar_inmediato", { motivo: "Cambio de ciudad" });
@@ -569,11 +555,12 @@ test("Término inmediato: cierra hoy, conserva cobros y elimina solo la multimed
   assert.equal(store.get(`messages/${CHAT}/m2`).imageUrl, undefined);
   assert.equal(store.get(`messages/${CHAT}/m2`).metadata.mediaEliminado, "true");
   assert.equal(store.get(`messages/${CHAT}/m3`).metadata.mediaBatch, undefined);
-  assert.equal(store.get(`archived_messages/${CHAT}/history/a1`).fileUrl, null);
+  assert.equal(store.get(`usuarios/${REP}/archived_messages/${CHAT}/history/a1`).fileUrl, null);
+  assert.equal(store.get(`usuarios/${CUI}/archived_messages/${CHAT}/history/a1`).fileUrl, null);
   assert.ok(store.has(`__storage_borrado/chat_media|${CHAT}|`));
   const registro = [...store.entries()].find(([k, v]) => k.startsWith(`messages/${CHAT}/push`) && v.senderId === "system");
   assert.ok(registro, "queda el registro de término en el chat");
-  assert.ok(notifs("hashCui").includes("horario_contrato"));
+  assert.ok(notifs(CUI).includes("horario_contrato"));
 });
 
 test("Término inmediato: exige motivo, rechaza a terceros y espera el cierre del turno en curso", async () => {
@@ -601,7 +588,7 @@ test("Extensión: la otra parte debe aceptar antes de cambiar la fecha de térmi
   await assert.rejects(accion(REP, "responder_extension", { propuestaId: p.extension.id, acepta: true }), { code: "failed-precondition" });
   await accion(CUI, "responder_extension", { propuestaId: p.extension.id, acepta: true });
   assert.equal(store.get(`solicitudes/${SOL}`).fechaFin, `${masDias(40)}T16:00:00.000Z`);
-  assert.ok(notifs("hashRep").includes("horario_contrato"));
+  assert.ok(notifs(REP).includes("horario_contrato"));
 
   const q = await accion(CUI, "proponer_extension", { tipo: "indefinido" });
   await accion(REP, "responder_extension", { propuestaId: q.extension.id, acepta: false });
@@ -646,7 +633,7 @@ test("Solo el representante edita su reseña y cada autor aporta un promedio", a
   assert.equal(store.get(ruta).rating_promedio, 4);
   assert.equal(store.get(ruta + "/resenas/rep_otro").calificacion, 3);
   assert.equal(store.get(ruta + "/resenas/rep_" + REP).notas.trato, 5);
-  assert.ok(notifs("hashCui").includes("nueva_calificacion"));
+  assert.ok(notifs(CUI).includes("nueva_calificacion"));
 });
 
 test("Reseña pendiente solo para el representante; el representante recupera la solicitud sin cuidador", async () => {
@@ -845,7 +832,7 @@ test("Prueba: confirmada, el contrato sigue aunque se completen los turnos", asy
   ["a", "b", "c"].forEach((id, i) => turnoRealizado(id, masDias(-3 + i)));
   await P.revisarTerminosContrato();
   assert.equal(store.get(`solicitudes/${SOL}`).estado, "cerrada");
-  assert.ok(notifs("hashCui").includes("horario_contrato"));
+  assert.ok(notifs(CUI).includes("horario_contrato"));
 });
 
 test("Prueba: cancelación inmediata por el representante cierra el contrato y reabre la solicitud", async () => {

@@ -129,9 +129,9 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
     private suspend fun loadNoDeseados() {
         val uid = auth.currentUser?.uid ?: return
         try {
-            val query = db.collection("usuarios").whereEqualTo("uid", uid).get().await()
-            if (!query.isEmpty) {
-                noDeseados = (query.documents[0].get("no_deseados") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+            val doc = db.collection("usuarios").document(uid).get().await()
+            if (doc.exists()) {
+                noDeseados = (doc.get("no_deseados") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
             }
         } catch (e: Exception) {
             noDeseados = emptyList()
@@ -310,7 +310,14 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                             valorHora = valorHora
                         )
                     }
-                }.awaitAll().distinctBy { it.id }.filter { it.id !in currentNoDeseados }
+                }.awaitAll()
+                 .filter { item ->
+                     item.nombre.isNotBlank() &&
+                     !item.nombre.equals("Cuidador", ignoreCase = true) &&
+                     !item.nombre.equals("Usuario", ignoreCase = true) &&
+                     !item.nombre.equals("Representante", ignoreCase = true)
+                 }
+                 .distinctBy { it.id }.filter { it.id !in currentNoDeseados }
 
                 if (newItems.isEmpty() && !isLastPage && result.documents.isNotEmpty()) {
                     lastDocument = result.documents.last()

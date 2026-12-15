@@ -125,44 +125,8 @@ class MapaCuidadoresViewModel(application: Application) : AndroidViewModel(appli
             try {
                 val listaCuidadores = mutableListOf<Cuidador>()
 
-                // 1. Intentar cargar desde colección "cuidadores"
-                try {
-                    val queryCuidadores = db.collection("cuidadores").get().await()
-                    for (doc in queryCuidadores.documents) {
-                        val uid = doc.getString("uid") ?: doc.id
-                        val nombre = doc.getString("nombre") ?: doc.getString("nombre_completo") ?: "Cuidador"
-                        val especialidad = doc.getString("especialidad") ?: doc.getString("especializacion") ?: "Cuidado General"
-                        val comuna = doc.getString("comuna") ?: "Santiago"
-                        val region = doc.getString("region") ?: "Metropolitana de Santiago"
-                        val disponible = doc.getBoolean("disponible") ?: true
-                        val fotoUrl = doc.getString("fotoUrl") ?: ""
-
-                        val geoPoint = doc.getGeoPoint("ubicacionReferencial")
-                        val lat = doc.getDouble("latitud") ?: geoPoint?.latitude
-                        val lng = doc.getDouble("longitud") ?: geoPoint?.longitude
-
-                        val (latFinal, lngFinal) = resolverCoordenadas(lat, lng, comuna)
-
-                        listaCuidadores.add(
-                            Cuidador(
-                                id = uid,
-                                nombre = nombre,
-                                especialidad = especialidad,
-                                comuna = comuna,
-                                region = region,
-                                disponible = disponible,
-                                latitud = latFinal,
-                                longitud = lngFinal,
-                                fotoUrl = fotoUrl
-                            )
-                        )
-                    }
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-
-                // 2. Complementar desde "usuarios" con rol == "cuidador"
-                if (listaCuidadores.size < 5) {
+                // Cargar desde "usuarios" con rol == "cuidador"
+                if (true) {
                     try {
                         val queryUsuarios = db.collection("usuarios")
                             .whereEqualTo("rol", "cuidador")
@@ -175,7 +139,9 @@ class MapaCuidadoresViewModel(application: Application) : AndroidViewModel(appli
                             val uid = doc.getString("uid") ?: doc.id
                             if (uid in idsExistentes) continue
 
-                            val nombre = doc.getString("nombre") ?: "Cuidador"
+                            val nombre = doc.getString("nombre") ?: ""
+                            if (nombre.isBlank() || nombre.equals("Cuidador", ignoreCase = true) || nombre.equals("Usuario", ignoreCase = true)) continue
+
                             val apellido = doc.getString("apellido_pa") ?: ""
                             val nombreCompleto = "$nombre $apellido".trim()
                             val comuna = doc.getString("comuna") ?: "Santiago"

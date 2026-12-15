@@ -368,12 +368,11 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        // Con sesión activa (flujo externo): lectura normal sobre Firestore.
-        val hashedRut = HashUtils.hashRut(formattedRut)
+        // Con sesión activa (flujo externo): consultar por campo rut en usuarios.
         return try {
-            val docCheck = db.collection("usuarios").document(hashedRut).get().await()
-            if (docCheck.exists()) {
-                val existing = docCheck.toObject(UserData::class.java)
+            val docCheck = db.collection("usuarios").whereEqualTo("rut", formattedRut).limit(1).get().await()
+            if (!docCheck.isEmpty) {
+                val existing = docCheck.documents.first().toObject(UserData::class.java)
                 if (isExternalFlow && existing?.uid == externalUid) {
                     true
                 } else {
@@ -400,11 +399,11 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                 val result = auth.createUserWithEmailAndPassword(_email.value, _password.value).await()
                 val uid = result.user?.uid ?: throw Exception("No se pudo obtener el ID de usuario")
 
-                // Verificación post-autenticación: el RUT no debe estar en uso.
-                // Se busca por el campo "rut" (sin calcular hash en el cliente).
-                val rutConflicts = db.collection("usuarios").whereEqualTo("rut", formattedRut).get().await()
-                if (!rutConflicts.isEmpty) {
-                    // El RUT ya pertenece a otra cuenta: se revierte la cuenta creada.
+                // Reserva atómica del RUT en rut_indice/{rutKey} (garantiza unicidad sin exponer hash en cliente).
+                val passwordEmail = _email.value.trim().lowercase()
+                val rutKey = try {
+                    com.example.cuidaleapp.utils.FirebaseFunctionsApi.reservarRut(formattedRut, passwordEmail)
+                } catch (e: Exception) {
                     runCatching { result.user?.delete()?.await() }
                     throw Exception("El RUT ya se encuentra registrado por otro usuario")
                 }
@@ -415,13 +414,12 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                     id = entryId,
                     action = "account_created",
                     title = "Cuenta Creada",
-                    description = "Creación e inicio de cuenta con Correo y Contraseña (${_email.value.trim().lowercase()})",
+                    description = "Creación e inicio de cuenta con Correo y Contraseña ($passwordEmail)",
                     timestamp = now
                 )
                 val initialHistory = listOf(initialEntry)
 
                 val nowTimestamp = com.google.firebase.Timestamp(now / 1000, 0)
-                val passwordEmail = _email.value.trim().lowercase()
                 val initialLinked = listOf(
                     com.example.cuidaleapp.models.LinkedAccountDetail(
                         providerId = "email",
@@ -438,8 +436,9 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                     "nombre_s" to _nombreS.value.trim(),
                     "apellido_pa" to _apellidoPa.value.trim(),
                     "apellido_ma" to _apellidoMa.value.trim(),
-                    "correo" to _email.value.trim().lowercase(),
+                    "correo" to passwordEmail,
                     "rut" to formattedRut,
+                    "rut_key" to rutKey,
                     "telefono" to PhoneUtils.formatChileanPhone(_telefono.value),
                     "region" to _region.value,
                     "id_region" to _idRegion.value,
@@ -452,9 +451,8 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                     "updatedAt" to nowTimestamp
                 )
 
-                // El documento canónico del usuario se guarda en usuarios/{hashedRut}
-                val hashedRut = HashUtils.hashRut(formattedRut)
-                val userDocRef = db.collection("usuarios").document(hashedRut)
+                // El documento canónico del usuario se guarda en usuarios/{uid}
+                val userDocRef = db.collection("usuarios").document(uid)
                 userDocRef.set(userData).await()
 
                 val userObj = UserData(
@@ -492,7 +490,6 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
             _uiState.value = RegisterUiState.Loading
             try {
                 val formattedRut = formatRutForSaving(_rut.value)
-                val hashedRut = HashUtils.hashRut(formattedRut)
                 val emailNorm = _email.value.trim().lowercase()
 
                 // Anti-duplicación: si ya existe una cuenta canónica con este correo,
@@ -512,13 +509,6 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                         verified = true,
                         newUid = externalUid
                     ) ?: existingUser
-                    com.example.cuidaleapp.utils.AccountUtils.cleanupDuplicateGhostDocs(
-                        db = db,
-                        canonicalRef = existingCanonical.reference,
-                        canonicalId = existingCanonical.id,
-                        email = emailNorm,
-                        uid = externalUid
-                    )
                     // Sincronizar foto de perfil externa si el canónico no tiene una.
                     if (_externalPhotoUrl.isNotBlank() && merged.fotoUrl.isBlank()) {
                         runCatching { existingCanonical.reference.update("fotoUrl", _externalPhotoUrl).await() }
@@ -530,18 +520,15 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                     return@launch
                 }
 
-                val docCheck = db.collection("usuarios").document(hashedRut).get().await()
-                if (docCheck.exists()) {
-                    val existing = docCheck.toObject(UserData::class.java)
-                    if (existing?.uid != externalUid) {
-                        throw Exception("El RUT ya se encuentra registrado por otro usuario")
-                    }
+                val rutKey = try {
+                    com.example.cuidaleapp.utils.FirebaseFunctionsApi.reservarRut(formattedRut, emailNorm)
+                } catch (e: Exception) {
+                    throw Exception("El RUT ya se encuentra registrado por otro usuario")
                 }
 
                 val now = System.currentTimeMillis()
                 val nowTimestamp = com.google.firebase.Timestamp(now / 1000, 0)
                 val entryId = java.util.UUID.randomUUID().toString()
-                val prefs = getApplication<Application>().getSharedPreferences("cuidale_prefs", Context.MODE_PRIVATE)
                 val providerId = providerIdFromPrefs()
                 val providerName = when (providerId) {
                     com.example.cuidaleapp.utils.AccountUtils.PROVIDER_MICROSOFT -> com.example.cuidaleapp.utils.AccountUtils.PROVIDER_DISPLAY_MICROSOFT
@@ -553,7 +540,7 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                     id = entryId,
                     action = "account_created",
                     title = "Cuenta Creada",
-                    description = "Creación e inicio de cuenta con $providerName (${_email.value.trim().lowercase()})",
+                    description = "Creación e inicio de cuenta con $providerName ($emailNorm)",
                     timestamp = now
                 )
                 val initialHistory = listOf(initialEntry)
@@ -563,7 +550,7 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                     com.example.cuidaleapp.models.LinkedAccountDetail(
                         providerId = providerIdCanonical,
                         providerName = providerName,
-                        accountName = _email.value.trim().lowercase(),
+                        accountName = emailNorm,
                         linkedAt = now,
                         verificado = true
                     )
@@ -576,8 +563,9 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                     "nombre_s" to _nombreS.value.trim(),
                     "apellido_pa" to _apellidoPa.value.trim(),
                     "apellido_ma" to _apellidoMa.value.trim(),
-                    "correo" to _email.value.trim().lowercase(),
+                    "correo" to emailNorm,
                     "rut" to formattedRut,
+                    "rut_key" to rutKey,
                     "telefono" to PhoneUtils.formatChileanPhone(_telefono.value),
                     "region" to _region.value,
                     "id_region" to _idRegion.value,
@@ -592,15 +580,8 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                     if (_externalPhotoUrl.isNotBlank()) put("fotoUrl", _externalPhotoUrl)
                 }
 
-                val userDocRef = db.collection("usuarios").document(hashedRut)
+                val userDocRef = db.collection("usuarios").document(externalUid)
                 userDocRef.set(userData, com.google.firebase.firestore.SetOptions.merge()).await()
-
-                try {
-                    val tempDoc = db.collection("usuarios").document(externalUid).get().await()
-                    if (tempDoc.exists() && externalUid != hashedRut) {
-                        db.collection("usuarios").document(externalUid).delete().await()
-                    }
-                } catch (e: Exception) {}
 
                 clearIncompleteCache()
 

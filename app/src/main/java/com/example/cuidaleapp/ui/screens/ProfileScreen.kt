@@ -603,42 +603,6 @@ fun ProfileScreen(
                                     }
                                 }
 
-                                Surface(
-                                    onClick = onNavigateToHistory,
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                    modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(16.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.History,
-                                            contentDescription = null,
-                                            tint = accentColor,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Historial de contrataciones completadas",
-                                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold)
-                                            )
-                                            Text(
-                                                text = "Ver solicitudes terminadas y calificaciones",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = secondaryTextColor
-                                            )
-                                        }
-                                        Icon(
-                                            imageVector = Icons.Default.ChevronRight,
-                                            contentDescription = null,
-                                            tint = secondaryTextColor
-                                        )
-                                    }
-                                }
-
                                 com.example.cuidaleapp.ui.components.ResenasPublicas(
                                     uid = userData.uid,
                                     modifier = Modifier
@@ -646,44 +610,6 @@ fun ProfileScreen(
                                         .onGloballyPositioned { califOffset = it.positionInRoot().y.toInt() },
                                     resaltada = resaltarCalificaciones
                                 )
-
-                            } else if (userData.rol == "representante") {
-                                Spacer(modifier = Modifier.height(24.dp))
-                                Surface(
-                                    onClick = onNavigateToHistory,
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                    modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(16.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.History,
-                                            contentDescription = null,
-                                            tint = accentColor,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Historial de solicitudes completadas",
-                                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold)
-                                            )
-                                            Text(
-                                                text = "Ver solicitudes terminadas y calificaciones",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = secondaryTextColor
-                                            )
-                                        }
-                                        Icon(
-                                            imageVector = Icons.Default.ChevronRight,
-                                            contentDescription = null,
-                                            tint = secondaryTextColor
-                                        )
-                                    }
-                                }
                             }
                         }
                         

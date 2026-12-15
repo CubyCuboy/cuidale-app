@@ -24,7 +24,9 @@ internal object SaludPrivada {
         "alergias", "enfermedades", "enfermedad_otro", "discapacidades", "discapacidad_otro", "condiciones", "medicamentos"
     )
 
-    private fun ref(uid: String) = FirebaseFirestore.getInstance().collection("fichas_salud_privada").document(uid)
+    private fun ref(uid: String) = FirebaseFirestore.getInstance()
+        .collection("fichas").document(uid)
+        .collection("salud_privada").document("actual")
 
     /** Devuelve los datos de salud, o null si el usuario no tiene permiso para verlos. */
     suspend fun cargar(uid: String): Map<String, Any>? {

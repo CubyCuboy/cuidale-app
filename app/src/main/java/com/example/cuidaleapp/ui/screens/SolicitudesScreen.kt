@@ -291,9 +291,8 @@ private fun RepresentanteRequestsLayout(
                         if (sol.cuidadorNombre.isBlank() || sol.cuidadorFoto.isBlank()) {
                             runCatching {
                                 val doc = com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                                    .collection("usuarios").whereEqualTo("uid", uid).limit(1).get().await()
-                                    .documents.firstOrNull()
-                                perfilCuidador = doc?.toObject(UserData::class.java)?.copy(uid = uid)
+                                    .collection("usuarios").document(uid).get().await()
+                                perfilCuidador = doc.toObject(UserData::class.java)?.copy(uid = uid)
                             }
                         }
                     }

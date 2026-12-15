@@ -203,27 +203,18 @@ object AccountUtils {
         email: String?,
         uid: String?
     ): com.google.firebase.firestore.DocumentSnapshot? {
+        if (uid != null && uid.isNotBlank()) {
+            val direct = db.collection("usuarios").document(uid).get().await()
+            if (direct.exists()) return direct
+        }
         val e = email?.let { normalizeEmail(it) }?.ifBlank { null }
         if (e != null) {
             val byEmail = db.collection("usuarios")
                 .whereEqualTo("correo", e)
-                .limit(30)
+                .limit(1)
                 .get()
                 .await()
-            val canonical = byEmail.documents.firstOrNull { snap ->
-                snap.getBoolean("completado") == true && !snap.getString("rut").isNullOrBlank()
-            } ?: byEmail.documents.firstOrNull()
-            if (canonical != null) return canonical
-        }
-        if (uid != null && uid.isNotBlank()) {
-            val byUid = db.collection("usuarios")
-                .whereEqualTo("uid", uid)
-                .limit(30)
-                .get()
-                .await()
-            return byUid.documents.firstOrNull { snap ->
-                snap.getBoolean("completado") == true && !snap.getString("rut").isNullOrBlank()
-            } ?: byUid.documents.firstOrNull()
+            if (!byEmail.isEmpty) return byEmail.documents.firstOrNull()
         }
         return null
     }
@@ -265,29 +256,6 @@ object AccountUtils {
         email: String?,
         uid: String?
     ) {
-        val e = email?.let { normalizeEmail(it) }?.ifBlank { null }
-        val targets = mutableListOf<String>()
-        if (uid != null && uid.isNotBlank()) targets.add(uid)
-        if (e != null) targets.add(e)
-        if (targets.isEmpty()) return
-
-        for (id in targets.distinct()) {
-            if (id == canonicalId) continue
-            runCatching {
-                val ref = db.collection("usuarios").document(id)
-                val snap = ref.get().await()
-                if (snap.exists()) {
-                    // Solo borrar si es un ghost (incompleto) o apunta al mismo uid/correo.
-                    val uidField = snap.getString("uid")
-                    val correoField = snap.getString("correo")
-                    val esGhost = snap.getBoolean("completado") != true ||
-                        (uid != null && uidField == uid && id != canonicalId) ||
-                        (e != null && correoField == e && id != canonicalId)
-                    if (esGhost) {
-                        ref.delete().await()
-                    }
-                }
-            }
-        }
+        // Sin efecto: usuarios/{uid} es único por Auth UID.
     }
 }

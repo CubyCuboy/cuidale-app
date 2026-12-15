@@ -14,7 +14,7 @@ const CUENTA = "c1";
 
 const call = (fn, uid, data) => fn({ auth: uid ? { uid } : null, data });
 const saldo = (uid) => (store.get(`billetera/${uid}`) || {}).saldo || 0;
-const movimientos = (uid) => (store.get(`billetera/${uid}`) || {}).movimientos || [];
+const movimientos = (uid) => [...store.entries()].filter(([k]) => k.startsWith(`billetera/${uid}/movimientos/`)).map(([, d]) => d);
 const notifs = (docId) => [...store.keys()].filter((k) => k.startsWith(`usuarios/${docId}/notificaciones/`)).map((k) => store.get(k).tipo);
 
 function seedCuentaMp(uid, id) {
@@ -29,7 +29,10 @@ function mockPayout(respond) {
 }
 
 function seedBilletera(saldoInicial = 50000, movs = []) {
-  store.set(`billetera/${UID}`, { uid: UID, saldo: saldoInicial, movimientos: movs });
+  store.set(`billetera/${UID}`, { uid: UID, saldo: saldoInicial });
+  for (const m of movs) {
+    store.set(`billetera/${UID}/movimientos/${m.id}`, m);
+  }
 }
 
 function fetchOk(payload) {
@@ -49,7 +52,7 @@ const resMock = () => {
 
 beforeEach(() => {
   store.clear();
-  store.set("usuarios/hashUser", { uid: UID, rol: "representante", nombre: "Ana" });
+  store.set(`usuarios/${UID}`, { uid: UID, rol: "representante", nombre: "Ana" });
   seedBilletera();
   mockPayout(fetchOk({ id: "POP123" }));
 });
@@ -108,7 +111,7 @@ test("registrarCuentaDestino acepta cuenta de Mercado Pago", async () => {
 });
 
 test("retirarSaldo descuenta monto + comisión y crea payout", async () => {
-  store.set("usuarios/hashUser", { uid: UID, rol: "cuidador", nombre: "Ana" });
+  store.set(`usuarios/${UID}`, { uid: UID, rol: "cuidador", nombre: "Ana" });
   seedCuentaMp(UID, CUENTA);
   const r = await call(P.retirarSaldo, UID, { monto: 10000, cuentaId: CUENTA });
     assert.equal(r.estado, "procesando");
@@ -131,7 +134,7 @@ test("retirarSaldo revierte saldo si el payout falla", async () => {
   );
   assert.equal(saldo(UID), 50000);
   assert.equal(movimientos(UID)[0].estado, "rechazada");
-  assert.ok(notifs("hashUser").includes("retiro_rechazado"));
+  assert.ok(notifs(UID).includes("retiro_rechazado"));
 });
 
 test("retirarSaldo rechaza sin cuenta registrada", async () => {
@@ -152,8 +155,8 @@ test("retirarSaldo valida tope por retiro $200.000", async () => {
 test("retirarSaldo limita a 5 retiros por día", async () => {
   seedCuentaMp(UID, CUENTA);
   const hoy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-  const movs = Array.from({ length: 5 }, () => ({
-    id: "x",
+  const movs = Array.from({ length: 5 }, (_, idx) => ({
+    id: `x_${idx}`,
     tipoMovimiento: "retiro",
     estado: "procesando",
     fechaLocal: hoy,
@@ -197,7 +200,7 @@ for (const [status, detail, estado, saldoFinal] of [
     assert.equal(saldo(UID), saldoFinal);
     const avisos = estado === "procesando" ? []
       : [estado === "aprobada" ? "retiro_aprobado" : "retiro_rechazado"];
-    assert.deepEqual(notifs("hashUser"), avisos);
+    assert.deepEqual(notifs(UID), avisos);
   });
 }
 

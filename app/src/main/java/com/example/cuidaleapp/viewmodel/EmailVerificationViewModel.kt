@@ -210,30 +210,7 @@ class EmailVerificationViewModel(application: Application) : AndroidViewModel(ap
                         "updatedAt" to com.google.firebase.Timestamp.now()
                     )
 
-                    val userDocRef = if (updatedUser.rut.isNotBlank()) {
-                        val hashedRut = HashUtils.hashRut(updatedUser.rut)
-                        db.collection("usuarios").document(hashedRut)
-                    } else {
-                        val query = db.collection("usuarios").whereEqualTo("uid", uid).get().await()
-                        if (!query.isEmpty) query.documents[0].reference else null
-                    }
-
-                    userDocRef?.set(updates, SetOptions.merge())?.await()
-
-                    try {
-                        val ghostRef = db.collection("usuarios").document(uid)
-                        if (ghostRef.id != userDocRef?.id) {
-                            val ghostSnapshot = ghostRef.get().await()
-                            if (ghostSnapshot.exists()) {
-                                val ghostOwner = ghostSnapshot.getString("uid")
-                                if (ghostOwner == uid || ghostOwner.isNullOrBlank()) {
-                                    ghostRef.delete().await()
-                                }
-                            }
-                        }
-                    } catch (e: Exception) {
-                        android.util.Log.e("EmailVerificationViewModel", "Error limpiando documento temporal: ${e.message}")
-                    }
+                    db.collection("usuarios").document(uid).set(updates, SetOptions.merge()).await()
 
                     // Ya no se crea notificación automática de "Verificación de Correo":
                     // es redundante y molesta al primer inicio de sesión interno.

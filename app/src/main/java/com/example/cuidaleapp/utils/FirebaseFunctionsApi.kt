@@ -462,6 +462,17 @@ object FirebaseFunctionsApi {
     }
 
     /**
+     * Reserva de forma atómica el RUT en `rut_indice/{rutKey}` para el usuario autenticado.
+     */
+    suspend fun reservarRut(rut: String, email: String): String {
+        val result = functions.getHttpsCallable("reservarRut")
+            .call(mapOf("rut" to rut, "email" to email))
+            .await()
+        val data = result.data as? Map<*, *> ?: return ""
+        return data["rutKey"] as? String ?: ""
+    }
+
+    /**
      * Inicia el cobro del turno de un contrato (Cloud Function `iniciarCobroTurno`).
      * La función crea el turno y el cobro borrador; la app solo lee.
      */

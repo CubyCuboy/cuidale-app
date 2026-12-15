@@ -47,16 +47,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     private val _otherUserData = MutableStateFlow<UserData?>(null)
 
     private suspend fun updateFirestoreUser(uid: String, updates: Map<String, Any>) {
-        val rut = userSession.getUser().rut
-        if (rut.isNotBlank()) {
-            val hashedRut = HashUtils.hashRut(rut)
-            db.collection("usuarios").document(hashedRut).set(updates, SetOptions.merge()).await()
-        } else {
-            val query = db.collection("usuarios").whereEqualTo("uid", uid).get().await()
-            if (!query.isEmpty) {
-                query.documents[0].reference.set(updates, SetOptions.merge()).await()
-            }
-        }
+        db.collection("usuarios").document(uid).set(updates, SetOptions.merge()).await()
     }
     val otherUserData: StateFlow<UserData?> = _otherUserData.asStateFlow()
 
@@ -127,13 +118,10 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
 
     private fun startMyProfileListener() {
         val uid = auth.currentUser?.uid ?: return
-        val rut = userSession.getUser().rut
         myProfileListener?.remove()
 
-        if (rut.isNotBlank()) {
-            val hashedRut = HashUtils.hashRut(rut)
-            val userDocRef = db.collection("usuarios").document(hashedRut)
-            myProfileListener = userDocRef.addSnapshotListener { snapshot, e ->
+        myProfileListener = db.collection("usuarios").document(uid)
+            .addSnapshotListener { snapshot, e ->
                 if (e != null || snapshot == null || !snapshot.exists()) return@addSnapshotListener
                 val user = snapshot.toObject(UserData::class.java)
                     ?.copy(uid = uid)
@@ -146,23 +134,6 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     _userData.value = updatedUser
                 }
             }
-        } else {
-            myProfileListener = db.collection("usuarios").whereEqualTo("uid", uid)
-                .addSnapshotListener { snapshot, e ->
-                    if (e != null || snapshot == null || snapshot.isEmpty) return@addSnapshotListener
-                    val doc = snapshot.documents[0]
-                    val user = doc.toObject(UserData::class.java)
-                        ?.copy(uid = uid)
-                        ?.let { applyLinkedAccountsMigration(it, doc) }
-                    if (user != null) {
-                        val sortedHistory = user.accountHistory.sortedByDescending { it.timestamp }
-                        _accountHistory.value = sortedHistory
-                        val updatedUser = user.copy(accountHistory = sortedHistory)
-                        userSession.saveUser(updatedUser)
-                        _userData.value = updatedUser
-                    }
-                }
-        }
     }
 
     fun toggleTheme() {
@@ -178,31 +149,21 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _isRefreshing.value = true
             try {
-                val rut = userSession.getUser().rut
-                val userDocRef = if (rut.isNotBlank()) {
-                    val hashedRut = HashUtils.hashRut(rut)
-                    db.collection("usuarios").document(hashedRut)
-                } else {
-                    val query = db.collection("usuarios").whereEqualTo("uid", uid).get().await()
-                    if (!query.isEmpty) query.documents[0].reference else null
-                }
+                val userDocRef = db.collection("usuarios").document(uid)
+                val document = kotlinx.coroutines.withTimeoutOrNull(8000L) { userDocRef.get().await() }
+                if (document != null) {
+                    val remoteUser = document.toObject(UserData::class.java)
+                        ?.copy(uid = uid)
+                        ?.let { applyLinkedAccountsMigration(it, document) }
+                    if (remoteUser != null) {
+                        val sortedHistory = remoteUser.accountHistory.sortedByDescending { it.timestamp }
+                        _accountHistory.value = sortedHistory
+                        val finalUser = remoteUser.copy(accountHistory = sortedHistory)
+                        userSession.saveUser(finalUser)
+                        _userData.value = finalUser
 
-                if (userDocRef != null) {
-                    val document = kotlinx.coroutines.withTimeoutOrNull(8000L) { userDocRef.get().await() }
-                    if (document != null) {
-                        val remoteUser = document.toObject(UserData::class.java)
-                            ?.copy(uid = uid)
-                            ?.let { applyLinkedAccountsMigration(it, document) }
-                        if (remoteUser != null) {
-                            val sortedHistory = remoteUser.accountHistory.sortedByDescending { it.timestamp }
-                            _accountHistory.value = sortedHistory
-                            val finalUser = remoteUser.copy(accountHistory = sortedHistory)
-                            userSession.saveUser(finalUser)
-                            _userData.value = finalUser
-
-                            if (document.get("linkedAccounts") == null && finalUser.linkedAccounts.isNotEmpty()) {
-                                userDocRef.set(mapOf("linkedAccounts" to finalUser.linkedAccounts), com.google.firebase.firestore.SetOptions.merge()).await()
-                            }
+                        if (document.get("linkedAccounts") == null && finalUser.linkedAccounts.isNotEmpty()) {
+                            userDocRef.set(mapOf("linkedAccounts" to finalUser.linkedAccounts), com.google.firebase.firestore.SetOptions.merge()).await()
                         }
                     }
                 }
@@ -490,19 +451,18 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                 _otherUserStatus.value = snap.child("estado").getValue(String::class.java) ?: "desconectado"
             }
 
-            otherProfileListener = db.collection("usuarios").whereEqualTo("uid", targetUid)
-                .addSnapshotListener { snapshot, e ->
+            otherProfileListener = db.collection("usuarios").document(targetUid)
+                .addSnapshotListener { doc, e ->
                     if (e != null) {
                         _otherProfileState.value = RemoteState.Error(e.localizedMessage ?: "Error al cargar perfil")
                         return@addSnapshotListener
                     }
 
-                    if (snapshot == null || snapshot.isEmpty) {
+                    if (doc == null || !doc.exists()) {
                         _otherProfileState.value = RemoteState.Error("El usuario no existe.")
                         return@addSnapshotListener
                     }
 
-                    val doc = snapshot.documents[0]
                     val user = doc.toObject(UserData::class.java)?.copy(uid = targetUid)
                     
                     val targetBlockedList = (doc.get("bloqueados") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
@@ -566,20 +526,8 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                 _userData.value = updatedUser
                 userSession.saveUser(updatedUser)
 
-                val query = db.collection("usuarios").whereEqualTo("uid", uid).get().await()
-                val userDocRef = if (!query.isEmpty) {
-                    query.documents[0].reference
-                } else {
-                    val rut = userSession.getUser().rut
-                    if (rut.isNotBlank()) {
-                        val hashedRut = HashUtils.hashRut(rut)
-                        db.collection("usuarios").document(hashedRut)
-                    } else null
-                }
-                
-                if (userDocRef != null) {
-                    userDocRef.set(mapOf("accountHistory" to updatedLocalList), SetOptions.merge()).await()
-                }
+                db.collection("usuarios").document(uid)
+                    .set(mapOf("accountHistory" to updatedLocalList), SetOptions.merge()).await()
             } catch (e: Exception) {
                 android.util.Log.e("ProfileViewModel", "Error logging history: ${e.message}")
             }
@@ -597,19 +545,8 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                 _userData.value = updatedUser
                 userSession.saveUser(updatedUser)
 
-                val db = FirebaseFirestore.getInstance()
-                val query = db.collection("usuarios").whereEqualTo("uid", uid).get().await()
-                val userDocRef = if (!query.isEmpty) query.documents[0].reference else {
-                    val rut = userSession.getUser().rut
-                    if (rut.isNotBlank()) {
-                        val hashedRut = HashUtils.hashRut(rut)
-                        db.collection("usuarios").document(hashedRut)
-                    } else null
-                }
-                
-                if (userDocRef != null) {
-                    userDocRef.update("accountHistory", updatedLocalList).await()
-                }
+                FirebaseFirestore.getInstance().collection("usuarios").document(uid)
+                    .update("accountHistory", updatedLocalList).await()
             } catch (e: Exception) {
                 android.util.Log.e("ProfileViewModel", "Error deleting history entry: ${e.message}")
             }
@@ -626,19 +563,8 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                 _userData.value = updatedUser
                 userSession.saveUser(updatedUser)
 
-                val db = FirebaseFirestore.getInstance()
-                val query = db.collection("usuarios").whereEqualTo("uid", uid).get().await()
-                val userDocRef = if (!query.isEmpty) query.documents[0].reference else {
-                    val rut = userSession.getUser().rut
-                    if (rut.isNotBlank()) {
-                        val hashedRut = HashUtils.hashRut(rut)
-                        db.collection("usuarios").document(hashedRut)
-                    } else null
-                }
-                
-                if (userDocRef != null) {
-                    userDocRef.update("accountHistory", emptyList<Any>()).await()
-                }
+                FirebaseFirestore.getInstance().collection("usuarios").document(uid)
+                    .update("accountHistory", emptyList<Any>()).await()
             } catch (e: Exception) {
                 android.util.Log.e("ProfileViewModel", "Error clearing history: ${e.message}")
             }

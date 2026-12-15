@@ -162,29 +162,21 @@ class PhoneVerificationViewModel(application: Application) : AndroidViewModel(ap
                     )
 
                     val currentUserData = userSession.getUser()
-                    val userDocRef = if (currentUserData.rut.isNotBlank()) {
-                        val hashedRut = com.example.cuidaleapp.utils.HashUtils.hashRut(currentUserData.rut)
-                        db.collection("usuarios").document(hashedRut)
-                    } else {
-                        val query = db.collection("usuarios").whereEqualTo("uid", user.uid).get().await()
-                        if (!query.isEmpty) query.documents[0].reference else null
-                    }
+                    val userDocRef = db.collection("usuarios").document(user.uid)
 
-                    userDocRef?.set(updates, com.google.firebase.firestore.SetOptions.merge())?.await()
+                    userDocRef.set(updates, com.google.firebase.firestore.SetOptions.merge()).await()
 
-                    val notifRef = userDocRef?.collection("notificaciones")?.document()
-                    if (notifRef != null) {
-                        val notif = mapOf(
-                            "id" to notifRef.id,
-                            "tipo" to "configuracion_cuenta",
-                            "emisor" to user.uid,
-                            "receptor" to user.uid,
-                            "timestamp" to System.currentTimeMillis(),
-                            "leida" to false,
-                            "data" to mapOf("title" to "Verificación de Teléfono", "text" to "Tu número de teléfono ha sido verificado con éxito vía SMS.")
-                        )
-                        notifRef.set(notif).await()
-                    }
+                    val notifRef = userDocRef.collection("notificaciones").document()
+                    val notif = mapOf(
+                        "id" to notifRef.id,
+                        "tipo" to "configuracion_cuenta",
+                        "emisor" to user.uid,
+                        "receptor" to user.uid,
+                        "timestamp" to System.currentTimeMillis(),
+                        "leida" to false,
+                        "data" to mapOf("title" to "Verificación de Teléfono", "text" to "Tu número de teléfono ha sido verificado con éxito vía SMS.")
+                    )
+                    notifRef.set(notif).await()
                     
                     userSession.saveUser(currentUserData.copy(telefono = formattedPhone, telefonoVerificado = true))
                     

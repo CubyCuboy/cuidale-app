@@ -32,19 +32,7 @@ class CuidaleMessagingService : FirebaseMessagingService() {
 
     private fun saveTokenToFirestore(token: String) {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
-        val db = FirebaseFirestore.getInstance()
-        val userSession = com.example.cuidaleapp.data.UserSession(applicationContext)
-        val rut = userSession.getUser().rut
-        if (rut.isNotBlank()) {
-            val hashedRut = com.example.cuidaleapp.utils.HashUtils.hashRut(rut)
-            db.collection("usuarios").document(hashedRut).update("fcmToken", token)
-        } else {
-            db.collection("usuarios").whereEqualTo("uid", uid).get().addOnSuccessListener { query ->
-                if (!query.isEmpty) {
-                    query.documents[0].reference.update("fcmToken", token)
-                }
-            }
-        }
+        FirebaseFirestore.getInstance().collection("usuarios").document(uid).update("fcmToken", token)
     }
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {

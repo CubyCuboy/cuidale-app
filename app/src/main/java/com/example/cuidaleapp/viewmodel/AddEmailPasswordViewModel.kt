@@ -117,18 +117,8 @@ class AddEmailPasswordViewModel(application: Application) : AndroidViewModel(app
                     "updatedAt" to com.google.firebase.Timestamp.now()
                 )
 
-                val rut = currentUserData.rut
-                val userDocRef = if (rut.isNotBlank()) {
-                    val hashedRut = HashUtils.hashRut(rut)
-                    db.collection("usuarios").document(hashedRut)
-                } else {
-                    val query = db.collection("usuarios").whereEqualTo("uid", uid).get().await()
-                    if (!query.isEmpty) query.documents[0].reference else null
-                }
-
-                if (userDocRef != null) {
-                    userDocRef.set(updates, SetOptions.merge()).await()
-                }
+                val userDocRef = db.collection("usuarios").document(uid)
+                userDocRef.set(updates, SetOptions.merge()).await()
 
                 val updatedSessionUser = currentUserData.copy(
                     verificado = remainsVerified,

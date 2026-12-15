@@ -253,10 +253,10 @@ class ChatViewModel : ViewModel() {
         val myUid = auth.currentUser?.uid ?: return
         blockingListener?.remove()
         
-        blockingListener = db.collection("usuarios").whereEqualTo("uid", otherUid)
-            .addSnapshotListener { snapshot, e ->
-                if (e != null || snapshot == null || snapshot.isEmpty) return@addSnapshotListener
-                val bloqueados = snapshot.documents[0].get("bloqueados") as? List<String> ?: emptyList()
+        blockingListener = db.collection("usuarios").document(otherUid)
+            .addSnapshotListener { doc, e ->
+                if (e != null || doc == null || !doc.exists()) return@addSnapshotListener
+                val bloqueados = doc.get("bloqueados") as? List<String> ?: emptyList()
                 _isBlocked.value = bloqueados.contains(myUid)
             }
     }
@@ -403,10 +403,9 @@ class ChatViewModel : ViewModel() {
             _chatIdsMap.value = _chatIdsMap.value + (otherUid to chatId)
 
             if (!userListeners.containsKey(otherUid)) {
-                val uListener = db.collection("usuarios").whereEqualTo("uid", otherUid)
-                    .addSnapshotListener { snapshot, e ->
-                        if (e != null || snapshot == null || snapshot.isEmpty) return@addSnapshotListener
-                        val doc = snapshot.documents[0]
+                val uListener = db.collection("usuarios").document(otherUid)
+                    .addSnapshotListener { doc, e ->
+                        if (e != null || doc == null || !doc.exists()) return@addSnapshotListener
                         val otherUser = doc.toObject(UserData::class.java)?.copy(uid = otherUid) ?: return@addSnapshotListener
                         
                         _usersMap.value = _usersMap.value + (otherUid to otherUser)
@@ -538,20 +537,16 @@ class ChatViewModel : ViewModel() {
                          chatId.split("_").lastOrNull { it != myUid } ?: ""
 
             if (otherUid.isNotEmpty()) {
-                db.collection("usuarios").whereEqualTo("uid", otherUid).get().addOnSuccessListener { query ->
-                    if (query.isEmpty) return@addOnSuccessListener
-                    val recipientDoc = query.documents.firstOrNull { it.getBoolean("completado") == true || !it.getString("rut").isNullOrBlank() }
-                        ?: query.documents.first()
-                    val notifRef = recipientDoc.reference.collection("notificaciones").document()
-                    val previewText = when {
-                        text.isNotBlank() -> text.take(50)
-                        imageUrl != null -> "📷 Imagen"
-                        videoUrl != null -> "🎬 Video"
-                        fileUrl != null -> "📄 ${fileName ?: "Documento"}"
-                        else -> "Nuevo mensaje"
-                    }
-                    db.collection("usuarios").whereEqualTo("uid", myUid).get().addOnSuccessListener { me ->
-                        val myProfile = if (!me.isEmpty) me.documents[0].toObject(UserData::class.java) else null
+                val notifRef = db.collection("usuarios").document(otherUid).collection("notificaciones").document()
+                val previewText = when {
+                    text.isNotBlank() -> text.take(50)
+                    imageUrl != null -> "📷 Imagen"
+                    videoUrl != null -> "🎬 Video"
+                    fileUrl != null -> "📄 ${fileName ?: "Documento"}"
+                    else -> "Nuevo mensaje"
+                }
+                db.collection("usuarios").document(myUid).get().addOnSuccessListener { me ->
+                    val myProfile = if (me.exists()) me.toObject(UserData::class.java) else null
                         val myName = myProfile?.nombre ?: myProfile?.correo?.substringBefore("@") ?: "Usuario"
                         val myPhoto = myProfile?.fotoUrl ?: ""
                         val chatName = _usersMap.value[otherUid]?.nombre ?: "Chat"
@@ -582,7 +577,6 @@ class ChatViewModel : ViewModel() {
                 }
             }
         }
-    }
 
     /**
      * Envía un lote de multimedia (imágenes/videos/documentos) como UN solo
@@ -626,28 +620,24 @@ class ChatViewModel : ViewModel() {
         val otherUid = chatId.split("_").firstOrNull { it != myUid } ?:
                      chatId.split("_").lastOrNull { it != myUid } ?: ""
         if (otherUid.isNotBlank()) {
-            db.collection("usuarios").whereEqualTo("uid", otherUid).get().addOnSuccessListener { query ->
-                if (query.isEmpty) return@addOnSuccessListener
-                val recipientDoc = query.documents.firstOrNull { it.getBoolean("completado") == true || !it.getString("rut").isNullOrBlank() }
-                    ?: query.documents.first()
-                val notifRef = recipientDoc.reference.collection("notificaciones").document()
-                val images = media.count { it.first == "image" }
-                val videos = media.count { it.first == "video" }
-                val files = media.count { it.first == "file" }
-                val previewText = buildString {
-                    if (images > 0) append("📷 $images ${if (images == 1) "imagen" else "imágenes"}")
-                    if (videos > 0) {
-                        if (isNotEmpty()) append(" · ")
-                        append("🎬 $videos ${if (videos == 1) "video" else "videos"}")
-                    }
-                    if (files > 0) {
-                        if (isNotEmpty()) append(" · ")
-                        append("📄 $files ${if (files == 1) "documento" else "documentos"}")
-                    }
-                    if (isEmpty()) append("Multimedia")
+            val notifRef = db.collection("usuarios").document(otherUid).collection("notificaciones").document()
+            val images = media.count { it.first == "image" }
+            val videos = media.count { it.first == "video" }
+            val files = media.count { it.first == "file" }
+            val previewText = buildString {
+                if (images > 0) append("📷 $images ${if (images == 1) "imagen" else "imágenes"}")
+                if (videos > 0) {
+                    if (isNotEmpty()) append(" · ")
+                    append("🎬 $videos ${if (videos == 1) "video" else "videos"}")
                 }
-                db.collection("usuarios").whereEqualTo("uid", myUid).get().addOnSuccessListener { me ->
-                    val myProfile = if (!me.isEmpty) me.documents[0].toObject(UserData::class.java) else null
+                if (files > 0) {
+                    if (isNotEmpty()) append(" · ")
+                    append("📄 $files ${if (files == 1) "documento" else "documentos"}")
+                }
+                if (isEmpty()) append("Multimedia")
+            }
+            db.collection("usuarios").document(myUid).get().addOnSuccessListener { me ->
+                val myProfile = if (me.exists()) me.toObject(UserData::class.java) else null
                     val myName = myProfile?.nombre ?: myProfile?.correo?.substringBefore("@") ?: "Usuario"
                     val myPhoto = myProfile?.fotoUrl ?: ""
                     val chatName = _usersMap.value[otherUid]?.nombre ?: "Chat"
@@ -673,7 +663,6 @@ class ChatViewModel : ViewModel() {
                 }
             }
         }
-    }
 
     private fun queueOfflineMessage(
         chatId: String,
@@ -771,13 +760,22 @@ class ChatViewModel : ViewModel() {
                 if (snapshot.exists()) {
                     val batch = db.batch()
                     val messagesToArchive = mutableListOf<DataSnapshot>()
+                    val parts = chatId.split("_")
+                    val uid1 = if (parts.size == 2) parts[0] else null
+                    val uid2 = if (parts.size == 2) parts[1] else null
                     
                     snapshot.children.forEach { child ->
                         val msg = child.getValue(ChatMessage::class.java) ?: return@forEach
                         if (!msg.pinned) {
-                            val docRef = db.collection("archived_messages").document(chatId)
-                                .collection("history").document(msg.id)
-                            batch.set(docRef, msg)
+                            if (uid1 != null && uid2 != null) {
+                                val ref1 = db.collection("usuarios").document(uid1).collection("archived_messages").document(chatId).collection("history").document(msg.id)
+                                val ref2 = db.collection("usuarios").document(uid2).collection("archived_messages").document(chatId).collection("history").document(msg.id)
+                                batch.set(ref1, msg)
+                                batch.set(ref2, msg)
+                            } else {
+                                val docRef = db.collection("archived_messages").document(chatId).collection("history").document(msg.id)
+                                batch.set(docRef, msg)
+                            }
                             messagesToArchive.add(child)
                         }
                     }
@@ -817,20 +815,15 @@ class ChatViewModel : ViewModel() {
 
     fun clearChatNotifications(chatId: String) {
         val myUid = auth.currentUser?.uid ?: return
-        db.collection("usuarios").whereEqualTo("uid", myUid).get().addOnSuccessListener { query ->
-            if (query.isEmpty) return@addOnSuccessListener
-            val myDoc = query.documents.firstOrNull { it.getBoolean("completado") == true || !it.getString("rut").isNullOrBlank() }
-                ?: query.documents.first()
-            myDoc.reference.collection("notificaciones")
-                .whereEqualTo("tipo", "nuevo_mensaje")
-                .whereEqualTo("data.chatId", chatId)
-                .get()
-                .addOnSuccessListener { snapshot ->
-                    val batch = db.batch()
-                    snapshot.documents.forEach { batch.delete(it.reference) }
-                    batch.commit()
-                }
-        }
+        db.collection("usuarios").document(myUid).collection("notificaciones")
+            .whereEqualTo("tipo", "nuevo_mensaje")
+            .whereEqualTo("data.chatId", chatId)
+            .get()
+            .addOnSuccessListener { snapshot ->
+                val batch = db.batch()
+                snapshot.documents.forEach { batch.delete(it.reference) }
+                batch.commit()
+            }
     }
 
     fun markChatAsRead(chatId: String) {

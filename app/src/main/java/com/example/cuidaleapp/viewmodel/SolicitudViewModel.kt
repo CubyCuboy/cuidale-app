@@ -81,8 +81,8 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         val uid = currentUid ?: return
         
         viewModelScope.launch {
-            val query = db.collection("usuarios").whereEqualTo("uid", uid).get().await()
-            val role = if (!query.isEmpty) query.documents[0].getString("rol") ?: "" else ""
+            val doc = db.collection("usuarios").document(uid).get().await()
+            val role = doc.getString("rol") ?: ""
 
             if (role == "representante") {
                 listenAsRepresentante(uid)
@@ -306,8 +306,8 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             _isLoading.value = true
             try {
-                val query = db.collection("usuarios").whereEqualTo("uid", uid).get().await()
-                val userDoc = if (!query.isEmpty) query.documents[0] else null
+                val doc = db.collection("usuarios").document(uid).get().await()
+                val userDoc = if (doc.exists()) doc else null
                 val repNombre = if (userDoc != null) "${userDoc.getString("nombre")} ${userDoc.getString("apellido_pa")}" else ""
                 val repRut = userDoc?.getString("rut") ?: ""
                 val repTel = userDoc?.getString("telefono") ?: ""
@@ -554,8 +554,8 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             _isLoading.value = true
             try {
-                val query = db.collection("usuarios").whereEqualTo("uid", uid).get().await()
-                val userData = if (!query.isEmpty) query.documents[0].toObject(UserData::class.java) else null
+                val doc = db.collection("usuarios").document(uid).get().await()
+                val userData = if (doc.exists()) doc.toObject(UserData::class.java) else null
                 
                 val id = UUID.randomUUID().toString()
                 val postulacion = PostulacionCuidado(
@@ -569,20 +569,16 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                 
                 db.collection("postulaciones").document(id).set(postulacion).await()
                 
-                db.collection("usuarios").whereEqualTo("uid", solicitud.representanteUid).get().addOnSuccessListener { targetQuery ->
-                    if (!targetQuery.isEmpty) {
-                        val notifRef = targetQuery.documents[0].reference.collection("notificaciones").document()
-                        val notif = Notification(
-                            id = notifRef.id,
-                            tipo = "postulacion_recibida",
-                            emisor = uid,
-                            receptor = solicitud.representanteUid,
-                            timestamp = System.currentTimeMillis(),
-                            data = mapOf("solicitudId" to solicitud.id, "postulacionId" to id)
-                        )
-                        notifRef.set(notif)
-                    }
-                }
+                val notifRef = db.collection("usuarios").document(solicitud.representanteUid).collection("notificaciones").document()
+                val notif = Notification(
+                    id = notifRef.id,
+                    tipo = "postulacion_recibida",
+                    emisor = uid,
+                    receptor = solicitud.representanteUid,
+                    timestamp = System.currentTimeMillis(),
+                    data = mapOf("solicitudId" to solicitud.id, "postulacionId" to id)
+                )
+                notifRef.set(notif)
 
                 try {
                     val chatId = if (uid < solicitud.representanteUid) "${uid}_${solicitud.representanteUid}" else "${solicitud.representanteUid}_$uid"
@@ -626,8 +622,8 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val myUid = solicitud.representanteUid
                 val targetUid = postulacion.cuidadorUid
-                val perfilCuidador = db.collection("usuarios").whereEqualTo("uid", targetUid).get().await()
-                    .documents.firstOrNull()?.toObject(UserData::class.java)
+                val perfilCuidador = db.collection("usuarios").document(targetUid).get().await()
+                    .toObject(UserData::class.java)
                 val nombreCuidador = postulacion.cuidadorNombre.ifBlank {
                     listOfNotNull(perfilCuidador?.nombre, perfilCuidador?.apellido_pa).joinToString(" ").trim()
                 }
@@ -668,9 +664,7 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                 }
 
                 suspend fun notificar(uid: String, tipo: String, emisor: String, data: Map<String, String>) {
-                    val usuario = db.collection("usuarios").whereEqualTo("uid", uid).get().await().documents.firstOrNull()
-                        ?: return
-                    val ref = usuario.reference.collection("notificaciones").document()
+                    val ref = db.collection("usuarios").document(uid).collection("notificaciones").document()
                     ref.set(Notification(
                         id = ref.id, tipo = tipo, emisor = emisor, receptor = uid,
                         timestamp = System.currentTimeMillis(), data = data
@@ -923,20 +917,16 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         emisorUid: String,
         data: Map<String, String>
     ) {
-        db.collection("usuarios").whereEqualTo("uid", targetUid).get().addOnSuccessListener { targetQuery ->
-            if (!targetQuery.isEmpty) {
-                val notifRef = targetQuery.documents[0].reference.collection("notificaciones").document()
-                val notif = Notification(
-                    id = notifRef.id,
-                    tipo = tipo,
-                    emisor = emisorUid,
-                    receptor = targetUid,
-                    timestamp = System.currentTimeMillis(),
-                    data = data
-                )
-                notifRef.set(notif)
-            }
-        }
+        val notifRef = db.collection("usuarios").document(targetUid).collection("notificaciones").document()
+        val notif = Notification(
+            id = notifRef.id,
+            tipo = tipo,
+            emisor = emisorUid,
+            receptor = targetUid,
+            timestamp = System.currentTimeMillis(),
+            data = data
+        )
+        notifRef.set(notif)
     }
 
     private suspend fun enviarMensajeChatTexto(

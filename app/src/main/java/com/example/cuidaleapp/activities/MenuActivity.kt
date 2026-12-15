@@ -128,19 +128,8 @@ class MenuActivity : ComponentActivity() {
 
         com.google.firebase.messaging.FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
             val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return@addOnSuccessListener
-            val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
-            val userSession = com.example.cuidaleapp.data.UserSession(applicationContext)
-            val rut = userSession.getUser().rut
-            if (rut.isNotBlank()) {
-                val hashedRut = com.example.cuidaleapp.utils.HashUtils.hashRut(rut)
-                db.collection("usuarios").document(hashedRut).update("fcmToken", token)
-            } else {
-                db.collection("usuarios").whereEqualTo("uid", uid).get().addOnSuccessListener { query ->
-                    if (!query.isEmpty) {
-                        query.documents[0].reference.update("fcmToken", token)
-                    }
-                }
-            }
+            com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                .collection("usuarios").document(uid).update("fcmToken", token)
         }
 
         setContent {
@@ -955,10 +944,10 @@ class MenuActivity : ComponentActivity() {
                                                             var otherUserData by remember { mutableStateOf(cs.otherUser) }
                                                             LaunchedEffect(cs.otherUid) {
                                                                 if (otherUserData == null) {
-                                                                    val query = com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                                                                        .collection("usuarios").whereEqualTo("uid", cs.otherUid).get().await()
-                                                                    if (!query.isEmpty) {
-                                                                        otherUserData = query.documents[0].toObject(UserData::class.java)
+                                                                    val doc = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                                                        .collection("usuarios").document(cs.otherUid).get().await()
+                                                                    if (doc.exists()) {
+                                                                        otherUserData = doc.toObject(UserData::class.java)
                                                                     }
                                                                 }
                                                             }
