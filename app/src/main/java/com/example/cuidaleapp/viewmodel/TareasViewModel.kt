@@ -235,6 +235,11 @@ class TareasViewModel : ViewModel() {
                     dosis = tarea.dosis,
                     unidades = tarea.unidades,
                     viaAdministracion = tarea.viaAdministracion,
+                    presentacion = tarea.presentacion,
+                    condicionAlimentos = tarea.condicionAlimentos,
+                    zonaAplicacion = tarea.zonaAplicacion,
+                    tipoSolucion = tarea.tipoSolucion,
+                    velocidadInfusion = tarea.velocidadInfusion,
                     exigirFoto = fotoExigida
                 )
                 db.collection("solicitudes").document(solicitudId)
@@ -562,7 +567,10 @@ class TareasViewModel : ViewModel() {
                                 tipo = tarea.tipo, descripcion = tarea.descripcion,
                                 frecuencia = tarea.frecuencia, exigirFoto = fotoRequerida,
                                 dosis = tarea.dosis, unidades = tarea.unidades,
-                                viaAdministracion = tarea.viaAdministracion
+                                viaAdministracion = tarea.viaAdministracion,
+                                presentacion = tarea.presentacion, condicionAlimentos = tarea.condicionAlimentos,
+                                zonaAplicacion = tarea.zonaAplicacion, tipoSolucion = tarea.tipoSolucion,
+                                velocidadInfusion = tarea.velocidadInfusion
                             )
                             batch.set(solRef.collection("registros_tareas").document(regId), registro)
                         } else if (!existing.completada && !existing.postergada) {
@@ -571,7 +579,10 @@ class TareasViewModel : ViewModel() {
                                 "descripcion" to tarea.descripcion, "tipo" to tarea.tipo.name,
                                 "exigirFoto" to fotoRequerida, "frecuencia" to tarea.frecuencia.name,
                                 "dosis" to tarea.dosis, "unidades" to tarea.unidades,
-                                "viaAdministracion" to tarea.viaAdministracion
+                                "viaAdministracion" to tarea.viaAdministracion,
+                                "presentacion" to tarea.presentacion, "condicionAlimentos" to tarea.condicionAlimentos,
+                                "zonaAplicacion" to tarea.zonaAplicacion, "tipoSolucion" to tarea.tipoSolucion,
+                                "velocidadInfusion" to tarea.velocidadInfusion
                             ))
                         }
                     }

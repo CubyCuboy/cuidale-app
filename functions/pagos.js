@@ -1,5 +1,6 @@
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
+const { onDocumentWritten } = require("firebase-functions/v2/firestore");
 const { defineSecret } = require("firebase-functions/params");
 const admin = require("firebase-admin");
 const crypto = require("crypto");
@@ -2056,7 +2057,95 @@ async function sincronizarPrueba(solicitudId, inicioTurno = false) {
 }
 
 // Solo para las pruebas automatizadas del backend.
-exports._pruebas = { sincronizarPrueba };
+// ---------------- Acceso a la ficha de salud ----------------
+// El cuidador puede leer la ficha de salud privada (y el plan de cuidados) del representante solo
+// mientras tenga un contrato activo con él. Las reglas de Firestore consultan accesos_salud/{rep}_{cuidador}.
+async function actualizarAccesoSalud(representanteUid, cuidadorUid) {
+  if (!representanteUid || !cuidadorUid || representanteUid === cuidadorUid) return;
+  const ref = db().collection("accesos_salud").doc(`${representanteUid}_${cuidadorUid}`);
+  const activos = await db().collection("solicitudes")
+    .where("representanteUid", "==", representanteUid)
+    .where("cuidadorUid", "==", cuidadorUid)
+    .where("estado", "==", "cerrada")
+    .limit(1).get();
+  if (activos.empty) {
+    await ref.delete();
+  } else {
+    await ref.set({ representanteUid, cuidadorUid, solicitudId: activos.docs[0].id, actualizadoMs: Date.now() });
+  }
+}
+
+async function sincronizarAccesoSaludSolicitud(antes, despues) {
+  const pares = new Map();
+  for (const sol of [antes, despues]) {
+    if (sol?.representanteUid && sol?.cuidadorUid) pares.set(`${sol.representanteUid}_${sol.cuidadorUid}`, sol);
+  }
+  for (const sol of pares.values()) await actualizarAccesoSalud(sol.representanteUid, sol.cuidadorUid);
+}
+
+const FRECUENCIAS_PAGO = { SEMANAL: "Semanal", QUINCENAL: "Quincenal", MENSUAL: "Mensual", POR_TURNO: "Por turno" };
+
+function fechaChile(valor) {
+  const ms = typeof valor?.toMillis === "function" ? valor.toMillis()
+    : valor?.seconds ? valor.seconds * 1000 : valor ? Date.parse(valor) : NaN;
+  if (!Number.isFinite(ms)) return "-";
+  return new Intl.DateTimeFormat("es-CL", {
+    timeZone: "America/Santiago", day: "2-digit", month: "2-digit", year: "numeric"
+  }).format(new Date(ms)).replace(/-/g, "/");
+}
+
+// Deja en el chat el registro del inicio del contrato, venga de una postulación o de una propuesta dirigida.
+async function registrarInicioEnChat(solicitudId, sol) {
+  if (!solicitudId || !sol?.representanteUid || !sol?.cuidadorUid) return;
+  const chatId = [sol.representanteUid, sol.cuidadorUid].sort().join("_");
+  // Clave fija por solicitud: si el trigger se reintenta, no se duplica el registro.
+  const ref = admin.database().ref(`messages/${chatId}/inicio_${solicitudId}`);
+  if ((await ref.get()).exists()) return;
+  const lineas = [
+    "REGISTRO DE INICIO DE CONTRATO",
+    `Paciente: ${sol.nombrePaciente || "-"}`,
+    `Inicio: ${fechaChile(sol.fechaInicio)}`,
+    `Término: ${sol.esIndefinido || sol.tipoDuracion === "INDEFINIDO" ? "Indefinido" : fechaChile(sol.fechaFin)}`,
+    `Horario: ${sol.horarioStr || "Según agenda"}`,
+    `Tarifa: ${formatoCLP(Number(sol.tarifaHora) || 0)}/hr`,
+    `Pago: ${FRECUENCIAS_PAGO[sol.frecuenciaPago] || sol.frecuenciaPago || "-"}`
+  ];
+  const prueba = sol.periodoPrueba;
+  if (prueba?.activo) {
+    const duracion = prueba.etiqueta && !String(prueba.etiqueta).endsWith("turnos")
+      ? `${prueba.etiqueta} (${prueba.cantidad} turnos)` : `${prueba.cantidad} turnos`;
+    lineas.push(`Período de prueba: ${duracion}; comienza cuando el cuidador acepta sus condiciones.`);
+  }
+  await ref.set({
+    id: `inicio_${solicitudId}`, senderId: "system", text: lineas.join("\n"), timestamp: Date.now(), type: "text",
+    metadata: { tipoRegistro: "inicio_contrato", solicitudId },
+    readBy: {}
+  });
+}
+
+async function procesarCambioSolicitud(solicitudId, antes, despues) {
+  await sincronizarAccesoSaludSolicitud(antes, despues);
+  const iniciaContrato = despues?.estado === "cerrada" && despues?.cuidadorUid &&
+    (antes?.estado !== "cerrada" || antes?.cuidadorUid !== despues.cuidadorUid);
+  if (iniciaContrato) {
+    try {
+      await registrarInicioEnChat(solicitudId, despues);
+    } catch (error) {
+      console.error("No se pudo registrar el inicio del contrato en el chat", solicitudId, error);
+    }
+  }
+}
+
+exports.sincronizarAccesoSalud = onDocumentWritten(
+  { ...RUN_OPTIONS, document: "solicitudes/{solicitudId}" },
+  async (event) => {
+    const antes = event.data?.before?.exists ? event.data.before.data() : null;
+    const despues = event.data?.after?.exists ? event.data.after.data() : null;
+    await procesarCambioSolicitud(event.params?.solicitudId || despues?.id || antes?.id, antes, despues);
+  }
+);
+
+exports._pruebas = { sincronizarPrueba, sincronizarAccesoSaludSolicitud };
 
 async function revisarTerminos() {
   const activos = await db().collection("solicitudes").where("estado", "==", "cerrada").get();
@@ -2064,6 +2153,9 @@ async function revisarTerminos() {
     try {
       await sincronizarPrueba(doc.id);
       await cerrarContratoSiCorresponde(doc.id);
+      // Respaldo del trigger: también cubre contratos activos anteriores a este cambio.
+      const sol = (await doc.ref.get()).data();
+      await actualizarAccesoSalud(sol?.representanteUid, sol?.cuidadorUid);
     } catch (error) {
       console.error("Error al revisar término del contrato", doc.id, error);
     }

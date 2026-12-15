@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import com.example.cuidaleapp.R
 import com.example.cuidaleapp.models.FrecuenciaTarea
+import com.example.cuidaleapp.models.OpcionesClinicas
 import com.example.cuidaleapp.models.Tarea
 import com.example.cuidaleapp.models.TipoTarea
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
@@ -228,9 +229,18 @@ fun TaskCreationScreen(
     var mesesSeleccionados by rememberSaveable { mutableStateOf<List<Int>>(initialTarea?.mesesSeleccionados ?: emptyList()) }
     var showTimePicker by remember { mutableStateOf(false) }
     var showDuplicateAlert by remember { mutableStateOf(false) }
-    var dosis by rememberSaveable { mutableStateOf(initialTarea?.dosis ?: "") }
-    var unidades by rememberSaveable { mutableStateOf(initialTarea?.unidades ?: "") }
+    // Detalle clínico: inyección (dosis en ml o frascos, vía y zona) y suero (solución, volumen, goteo y vía).
+    var dosisNumero by rememberSaveable { mutableStateOf(numeroDeMedida(initialTarea?.dosis.orEmpty())) }
+    var unidadInyeccion by rememberSaveable {
+        mutableStateOf(OpcionesClinicas.UNIDADES_INYECCION.firstOrNull { initialTarea?.dosis.orEmpty().endsWith(it) } ?: "ml")
+    }
     var viaAdministracion by rememberSaveable { mutableStateOf(initialTarea?.viaAdministracion ?: "") }
+    var zonaAplicacion by rememberSaveable { mutableStateOf(initialTarea?.zonaAplicacion ?: "") }
+    var tipoSolucion by rememberSaveable { mutableStateOf(initialTarea?.tipoSolucion ?: "") }
+    var otraSolucion by rememberSaveable {
+        mutableStateOf(initialTarea?.tipoSolucion?.takeIf { it.isNotBlank() && it !in OpcionesClinicas.SOLUCIONES_SUERO }.orEmpty())
+    }
+    var velocidadInfusion by rememberSaveable { mutableStateOf(initialTarea?.velocidadInfusion ?: "") }
 
     var fechaPuntual by rememberSaveable { mutableStateOf(initialTarea?.fechaEspecifica.orEmpty()) }
     var horarioStr by rememberSaveable { mutableStateOf(initialTarea?.horarioInicio ?: "08:00") }
@@ -260,6 +270,8 @@ fun TaskCreationScreen(
         TipoTarea.CAMBIO_POSTURA -> stringResource(R.string.task_ph_postura_desc)
         TipoTarea.OTRO -> stringResource(R.string.task_ph_other_desc)
     }
+
+    val etiquetasTipo = TipoTarea.entries.associateWith { getTipoTareaLabel(it) }
 
     val frecuenciaOptions = mutableListOf<String>()
     for (frecuenciaOpcion in FrecuenciaTarea.entries) {
@@ -307,73 +319,123 @@ fun TaskCreationScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp)
         ) {
-            EncabezadoFormularioCuidado(
-                titulo = if (categorias.size == 1) getTipoTareaLabel(tipo) else "Qué hay que hacer",
-                icono = if (categorias.size == 1) getIconForTaskType(tipo) else Icons.Default.Checklist,
-                detalle = if (categorias.size == 1) null else "Elige una categoría y describe el cuidado que quieres programar."
+            val esCuidado = categorias.size == 1
+            CabeceraFormulario(
+                titulo = when {
+                    initialTarea != null && esCuidado -> "Editar ${getTipoTareaLabel(tipo).lowercase()}"
+                    initialTarea != null -> "Editar tarea"
+                    esCuidado -> getTipoTareaLabel(tipo)
+                    else -> "Nueva tarea"
+                },
+                subtitulo = when (tipo) {
+                    TipoTarea.INYECCION -> "Indica la dosis, la vía y la zona de aplicación."
+                    TipoTarea.CAMBIO_SUERO -> "Indica la solución, el volumen, el goteo y la vía."
+                    TipoTarea.CAMBIO_POSTURA -> "Programa los cambios de posición del paciente."
+                    else -> "Describe el cuidado y cuándo debe realizarse."
+                },
+                icono = if (esCuidado) getIconForTaskType(tipo) else Icons.Default.Checklist
             )
             Spacer(Modifier.height(16.dp))
-            if (categorias.size > 1) {
-                InputFieldLabel(text = stringResource(R.string.task_category))
-                Spacer(Modifier.height(4.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    categorias.forEach { categoria ->
-                        FilterChip(
-                            selected = tipo == categoria,
-                            onClick = { tipo = categoria },
-                            label = { Text(getTipoTareaLabel(categoria)) },
-                            leadingIcon = { Icon(getIconForTaskType(categoria), null, Modifier.size(18.dp)) }
+            SeccionFormulario(
+                titulo = "Qué hay que hacer",
+                icono = getIconForTaskType(tipo),
+                detalle = if (esCuidado) null else "Elige una categoría y ponle un nombre claro."
+            ) {
+                if (!esCuidado) {
+                    EtiquetaCampo(stringResource(R.string.task_category))
+                    ChipsSeleccion(
+                        opciones = categorias.map { getTipoTareaLabel(it) },
+                        seleccionada = getTipoTareaLabel(tipo),
+                        onSeleccion = { etiqueta ->
+                            categorias.firstOrNull { categoria -> categoria != tipo && etiquetasTipo[categoria] == etiqueta }
+                                ?.let { tipo = it }
+                        },
+                        iconos = categorias.associate { etiquetasTipo.getValue(it) to getIconForTaskType(it) }
+                    )
+                }
+                EtiquetaCampo(stringResource(R.string.task_title), obligatorio = true)
+                CuidaleTextField(
+                    value = titulo,
+                    onValueChange = { titulo = it },
+                    placeholder = titlePlaceholder,
+                    containerColor = fieldBg
+                )
+            }
+
+            if (tipo == TipoTarea.INYECCION) {
+                Spacer(Modifier.height(16.dp))
+                SeccionFormulario("Administración", Icons.Default.Science, detalle = "Dosis por aplicación.") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                        CampoNumerico(
+                            valor = dosisNumero, onCambio = { dosisNumero = it },
+                            etiqueta = "Dosis *", sufijo = unidadInyeccion,
+                            modifier = Modifier.weight(1f),
+                            ayuda = "Puedes usar coma o punto."
                         )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            EtiquetaCampo("Medida")
+                            ChipsSeleccion(OpcionesClinicas.UNIDADES_INYECCION, unidadInyeccion, { unidadInyeccion = it })
+                        }
                     }
+                    EtiquetaCampo("Vía de administración", obligatorio = true)
+                    ChipsSeleccion(
+                        OpcionesClinicas.VIAS_INYECCION,
+                        viaAdministracion.takeIf { it in OpcionesClinicas.VIAS_INYECCION }.orEmpty(),
+                        { viaAdministracion = it }
+                    )
+                    EtiquetaCampo("Zona de aplicación")
+                    ChipsSeleccion(
+                        OpcionesClinicas.ZONAS_INYECCION,
+                        zonaAplicacion,
+                        { zonaAplicacion = if (zonaAplicacion == it) "" else it }
+                    )
                 }
             }
 
-            // Título
-            Spacer(Modifier.height(16.dp))
-            InputFieldLabel(text = stringResource(R.string.task_title))
-            Spacer(Modifier.height(8.dp))
-            CuidaleTextField(
-                value = titulo,
-                onValueChange = { titulo = it },
-                placeholder = titlePlaceholder,
-                containerColor = fieldBg
-            )
-
-            if (tipo == TipoTarea.MEDICACION || tipo == TipoTarea.INYECCION || tipo == TipoTarea.CAMBIO_SUERO) {
-                TaskSectionDivider()
+            if (tipo == TipoTarea.CAMBIO_SUERO) {
                 Spacer(Modifier.height(16.dp))
-                InputFieldLabel(text = stringResource(R.string.task_detail_section_title))
-                Spacer(Modifier.height(8.dp))
-                InputFieldLabel(text = stringResource(R.string.task_detail_dosis))
-                Spacer(Modifier.height(8.dp))
-                CuidaleTextField(
-                    value = dosis,
-                    onValueChange = { dosis = it },
-                    placeholder = "Ej: 500 mg",
-                    containerColor = fieldBg
-                )
-                Spacer(Modifier.height(16.dp))
-                InputFieldLabel(text = stringResource(R.string.task_detail_unidades))
-                Spacer(Modifier.height(8.dp))
-                CuidaleTextField(
-                    value = unidades,
-                    onValueChange = { unidades = it },
-                    placeholder = "Ej: 2 cápsulas",
-                    containerColor = fieldBg
-                )
-                Spacer(Modifier.height(16.dp))
-                InputFieldLabel(text = stringResource(R.string.task_detail_via))
-                Spacer(Modifier.height(8.dp))
-                val viaOptions = listOf("Oral", "Con alimentos", "Antes de comer", "Después de comer", "Subcutánea", "Intramuscular", "Intravenosa", "Tópica", "Inhalada")
-                CuidaleExposedDropdown(
-                    label = "",
-                    options = viaOptions,
-                    selectedOption = if (viaAdministracion in viaOptions) viaAdministracion else viaOptions.first(),
-                    onOptionSelected = { viaAdministracion = it }
-                )
+                SeccionFormulario("Suero", Icons.Default.LocalHospital, detalle = "Datos de la solución que se instala.") {
+                    EtiquetaCampo("Tipo de solución", obligatorio = true)
+                    ChipsSeleccion(
+                        opciones = OpcionesClinicas.SOLUCIONES_SUERO + "Otra",
+                        seleccionada = when {
+                            tipoSolucion in OpcionesClinicas.SOLUCIONES_SUERO -> tipoSolucion
+                            tipoSolucion.isNotBlank() -> "Otra"
+                            else -> ""
+                        },
+                        onSeleccion = { tipoSolucion = if (it == "Otra") otraSolucion.ifBlank { "Otra" } else it }
+                    )
+                    if (tipoSolucion.isNotBlank() && tipoSolucion !in OpcionesClinicas.SOLUCIONES_SUERO) {
+                        OutlinedTextField(
+                            value = otraSolucion,
+                            onValueChange = { otraSolucion = it; tipoSolucion = it.ifBlank { "Otra" } },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("¿Cuál solución?") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CampoNumerico(
+                            valor = dosisNumero, onCambio = { dosisNumero = it },
+                            etiqueta = "Volumen *", sufijo = "ml", modifier = Modifier.weight(1f)
+                        )
+                        CampoNumerico(
+                            valor = velocidadInfusion, onCambio = { velocidadInfusion = it },
+                            etiqueta = "Goteo", sufijo = "ml/h", modifier = Modifier.weight(1f),
+                            ayuda = "Opcional"
+                        )
+                    }
+                    EtiquetaCampo("Vía de administración", obligatorio = true)
+                    ChipsSeleccion(
+                        OpcionesClinicas.VIAS_SUERO,
+                        viaAdministracion.takeIf { it in OpcionesClinicas.VIAS_SUERO }.orEmpty(),
+                        { viaAdministracion = it }
+                    )
+                }
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(16.dp))
             PanelHorarioCuidado {
                 EncabezadoFormularioCuidado("Cuándo se realiza", Icons.Default.Schedule)
                 OutlinedButton(
@@ -530,73 +592,84 @@ fun TaskCreationScreen(
 
             }
 
-            Spacer(Modifier.height(24.dp))
-            EncabezadoFormularioCuidado("Notas para el cuidador", Icons.Default.Notes, detalle = "Opcional")
-            Spacer(Modifier.height(10.dp))
-            CuidaleTextField(
-                value = descripcion,
-                onValueChange = { descripcion = it },
-                placeholder = dynamicPlaceholder,
-                singleLine = false,
-                modifier = Modifier.height(84.dp),
-                containerColor = fieldBg
-            )
-
-            // Action row
-            TaskSectionDivider()
             Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TextButton(
-                    onClick = onCancel,
-                    enabled = !guardando,
-                    modifier = Modifier.weight(1f).height(52.dp)
-                ) { Text(stringResource(R.string.action_cancel), color = mutedText, fontWeight = FontWeight.Bold) }
-
-                HardShadowButton(
-                    text = when {
-                        guardando -> "Guardando…"
-                        categorias.size == 1 -> "Guardar cuidado"
-                        else -> "Guardar tarea"
-                    },
-                    onClick = {
-                        val isDuplicate = existingTasks.any {
-                            it.titulo.equals(titulo.trim(), ignoreCase = true) && it.id != initialTarea?.id
-                        }
-
-                        if (isDuplicate) {
-                            showDuplicateAlert = true
-                        } else {
-                            val tarea = (initialTarea ?: Tarea(id = idTarea)).copy(
-                                titulo = titulo.trim(),
-                                descripcion = descripcion.trim(),
-                                tipo = tipo,
-                                frecuencia = frecuencia,
-                                fechaEspecifica = fechaPuntual.takeIf { frecuencia == FrecuenciaTarea.UNA_VEZ },
-                                exigirFoto = initialTarea?.exigirFoto ?: false,
-                                horarioInicio = horarioStr,
-                                horariosAdicionales = horariosAdicionalesStr.split(",")
-                                    .map { it.trim() }.filter { it.matches(Regex("(?:[01]\\d|2[0-3]):[0-5]\\d")) }.distinct(),
-                                diasSeleccionados = diasSeleccionados,
-                                mesesSeleccionados = mesesSeleccionados,
-                                dosis = dosis,
-                                unidades = unidades,
-                                viaAdministracion = viaAdministracion
-                            )
-                            onConfirm(tarea)
-                        }
-                    },
-                    enabled = puedeGuardar && !guardando && titulo.isNotBlank() && when (frecuencia) {
-                        FrecuenciaTarea.DIARIA -> true
-                        FrecuenciaTarea.SEMANAL, FrecuenciaTarea.MENSUAL -> diasSeleccionados.isNotEmpty()
-                        FrecuenciaTarea.UNA_VEZ -> runCatching { java.time.LocalDate.parse(fechaPuntual) }.isSuccess
-                    },
-                    modifier = Modifier.weight(1.5f).height(52.dp),
-                    containerColor = accentColor,
-                    contentColor = Color.White,
-                    shadowColor = accentColor.copy(alpha = 0.25f),
-                    isDark = isDark
+            SeccionFormulario("Notas para el cuidador", Icons.Default.Notes, detalle = "Opcional") {
+                CuidaleTextField(
+                    value = descripcion,
+                    onValueChange = { descripcion = it },
+                    placeholder = dynamicPlaceholder,
+                    singleLine = false,
+                    modifier = Modifier.height(96.dp),
+                    containerColor = fieldBg
                 )
             }
+
+            Spacer(Modifier.height(20.dp))
+            val calendarioValido = when (frecuencia) {
+                FrecuenciaTarea.DIARIA -> true
+                FrecuenciaTarea.SEMANAL, FrecuenciaTarea.MENSUAL -> diasSeleccionados.isNotEmpty()
+                FrecuenciaTarea.UNA_VEZ -> runCatching { java.time.LocalDate.parse(fechaPuntual) }.isSuccess
+            }
+            val aviso = when {
+                !puedeGuardar -> "Conéctate a internet para guardar."
+                titulo.isBlank() -> "Escribe el nombre de la tarea."
+                tipo == TipoTarea.INYECCION && numeroPositivo(dosisNumero) == null -> "Indica la dosis de la inyección."
+                tipo == TipoTarea.INYECCION && viaAdministracion !in OpcionesClinicas.VIAS_INYECCION -> "Elige la vía de administración."
+                tipo == TipoTarea.CAMBIO_SUERO && (tipoSolucion.isBlank() || tipoSolucion == "Otra") -> "Indica el tipo de solución."
+                tipo == TipoTarea.CAMBIO_SUERO && numeroPositivo(dosisNumero) == null -> "Indica el volumen del suero en ml."
+                tipo == TipoTarea.CAMBIO_SUERO && velocidadInfusion.isNotBlank() && numeroPositivo(velocidadInfusion) == null ->
+                    "Revisa la velocidad de goteo."
+                tipo == TipoTarea.CAMBIO_SUERO && viaAdministracion !in OpcionesClinicas.VIAS_SUERO -> "Elige la vía de administración."
+                !calendarioValido && frecuencia == FrecuenciaTarea.UNA_VEZ -> "Elige la fecha de la tarea."
+                !calendarioValido -> "Selecciona al menos un día."
+                else -> null
+            }
+            AccionesFormulario(
+                aviso = aviso,
+                textoGuardar = when {
+                    initialTarea != null -> "Guardar cambios"
+                    categorias.size == 1 -> "Guardar cuidado"
+                    else -> "Guardar tarea"
+                },
+                guardando = guardando,
+                onCancelar = onCancel,
+                onGuardar = {
+                    val isDuplicate = existingTasks.any {
+                        it.titulo.equals(titulo.trim(), ignoreCase = true) && it.id != initialTarea?.id
+                    }
+                    if (isDuplicate) {
+                        showDuplicateAlert = true
+                    } else {
+                        val esInyeccion = tipo == TipoTarea.INYECCION
+                        val esSuero = tipo == TipoTarea.CAMBIO_SUERO
+                        val tarea = (initialTarea ?: Tarea(id = idTarea)).copy(
+                            titulo = titulo.trim(),
+                            descripcion = descripcion.trim(),
+                            tipo = tipo,
+                            frecuencia = frecuencia,
+                            fechaEspecifica = fechaPuntual.takeIf { frecuencia == FrecuenciaTarea.UNA_VEZ },
+                            exigirFoto = initialTarea?.exigirFoto ?: false,
+                            horarioInicio = horarioStr,
+                            horariosAdicionales = horariosAdicionalesStr.split(",")
+                                .map { it.trim() }.filter { it.matches(Regex("(?:[01]\\d|2[0-3]):[0-5]\\d")) }.distinct(),
+                            diasSeleccionados = diasSeleccionados,
+                            mesesSeleccionados = mesesSeleccionados,
+                            dosis = when {
+                                esInyeccion -> "${formatearNumero(dosisNumero)} $unidadInyeccion"
+                                esSuero -> "${formatearNumero(dosisNumero)} ml"
+                                else -> initialTarea?.dosis.orEmpty()
+                            },
+                            unidades = if (esInyeccion || esSuero) "" else initialTarea?.unidades.orEmpty(),
+                            viaAdministracion = if (esInyeccion || esSuero) viaAdministracion else initialTarea?.viaAdministracion.orEmpty(),
+                            zonaAplicacion = if (esInyeccion) zonaAplicacion else "",
+                            tipoSolucion = if (esSuero) tipoSolucion.trim() else "",
+                            velocidadInfusion = if (esSuero) formatearNumero(velocidadInfusion) else ""
+                        )
+                        onConfirm(tarea)
+                    }
+                }
+            )
+            Spacer(Modifier.height(8.dp))
         }
     }
 }

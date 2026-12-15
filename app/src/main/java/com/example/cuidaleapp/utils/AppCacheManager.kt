@@ -61,6 +61,11 @@ object AppCacheManager {
 
         context.getSharedPreferences("verification_prefs", Context.MODE_PRIVATE).edit().clear().apply()
         context.getSharedPreferences("rut_resolution_prefs", Context.MODE_PRIVATE).edit().clear().apply()
+
+        // Caché en disco con historial, horarios y tareas (datos del paciente) del usuario que sale.
+        runCatching { File(context.filesDir, "app_data_cache").deleteRecursively() }
+        // El recordatorio de deuda es de la cuenta que cerró sesión.
+        com.example.cuidaleapp.services.DeudaReminderManager.updateDeudaStatus(context, false, 0L)
     }
 
     fun cacheSizeBytes(context: Context): Long {

@@ -68,6 +68,7 @@ fun ReviewSolicitudScreen(
     solicitud: SolicitudCuidado,
     viewModel: SolicitudViewModel,
     isAccepted: Boolean = false,
+    rolUsuario: String = "",
     onNavigateBack: () -> Unit,
     onViewFullFicha: (String) -> Unit,
     onRedirectToRequests: () -> Unit,
@@ -93,19 +94,12 @@ fun ReviewSolicitudScreen(
     val isRepresentative = currentUid != null && currentUid == solicitud.representanteUid
     val isAssignedCaregiver = currentUid != null && currentUid == solicitud.cuidadorUid
     val puedeVerSalud = isRepresentative || (isAccepted && isAssignedCaregiver)
-    var alergiasPrivadas by remember(solicitud.pacienteFichaId, currentUid) { mutableStateOf<List<String>?>(null) }
+    var saludPrivada by remember(solicitud.pacienteFichaId, currentUid) { mutableStateOf<Map<String, Any>?>(null) }
     var cuidadosEspecialesDelPlan by remember(solicitud.id, puedeVerSalud) { mutableStateOf<List<Tarea>>(emptyList()) }
 
-    LaunchedEffect(solicitud.pacienteFichaId, currentUid, isRepresentative) {
-        if (isRepresentative && currentUid == solicitud.pacienteFichaId) {
-            try {
-                val salud = FirebaseFirestore.getInstance().collection("fichas_salud_privada")
-                    .document(solicitud.pacienteFichaId).get().await()
-                if (salud.exists()) alergiasPrivadas = normalizarAlergias(salud.get("alergias"))
-            } catch (e: com.google.firebase.firestore.FirebaseFirestoreException) {
-                android.util.Log.w("ReviewSolicitud", "No se pudo cargar el registro privado de alergias", e)
-            }
-        }
+    // Los datos de salud solo los ven el representante y el cuidador con el contrato activo.
+    LaunchedEffect(solicitud.pacienteFichaId, currentUid, puedeVerSalud) {
+        saludPrivada = if (puedeVerSalud) com.example.cuidaleapp.utils.SaludPrivada.cargar(solicitud.pacienteFichaId) else null
     }
     DisposableEffect(solicitud.id, puedeVerSalud, isRepresentative) {
         val listener = if (puedeVerSalud) {
@@ -118,6 +112,24 @@ fun ReviewSolicitudScreen(
         onDispose { listener?.remove() }
     }
     var aceptando by remember(solicitud.id) { mutableStateOf(false) }
+    // Una solicitud abierta sin cuidador asignado se postula; el representante elige entre los postulantes.
+    val puedePostular = !isRepresentative && rolUsuario == "cuidador" &&
+        solicitud.estado == "abierta" && solicitud.cuidadorUid.isNullOrBlank()
+    var yaPostulado by remember(solicitud.id) { mutableStateOf<Boolean?>(null) }
+    var postulando by remember(solicitud.id) { mutableStateOf(false) }
+    LaunchedEffect(solicitud.id, currentUid, puedePostular) {
+        if (puedePostular && currentUid != null) {
+            yaPostulado = try {
+                !FirebaseFirestore.getInstance().collection("postulaciones")
+                    .whereEqualTo("solicitudId", solicitud.id)
+                    .whereEqualTo("cuidadorUid", currentUid)
+                    .get().await().isEmpty
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                false
+            }
+        }
+    }
 
     LaunchedEffect(solicitud.pacienteFichaId) {
         try {
@@ -222,6 +234,39 @@ fun ReviewSolicitudScreen(
                                                 scope.launch { snackbarHostState.showSnackbar(mensaje) }
                                             }
                                         )
+                                    }
+                                )
+                            }
+                            if (!isAccepted && isRepresentative && !solicitud.cuidadorUid.isNullOrBlank() &&
+                                solicitud.estadoAcuerdo == "negociando" && solicitud.acuerdoAceptadoRepresentante
+                            ) {
+                                Text(
+                                    "Esperando que ${solicitud.cuidadorNombre.ifBlank { "el cuidador" }} acepte la propuesta.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = secondaryTextColor,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (puedePostular) {
+                                HardShadowButton(
+                                    text = when {
+                                        postulando -> "Enviando…"
+                                        yaPostulado == true -> "Postulación enviada"
+                                        else -> "Postular a esta solicitud"
+                                    },
+                                    containerColor = primaryColor,
+                                    contentColor = Color.White,
+                                    enabled = !postulando && yaPostulado == false,
+                                    icon = Icons.Default.CheckCircle,
+                                    onClick = {
+                                        postulando = true
+                                        viewModel.postularASolicitud(solicitud) {
+                                            postulando = false
+                                            yaPostulado = true
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("Postulación enviada. El representante debe aceptarte para iniciar el servicio.")
+                                            }
+                                        }
                                     }
                                 )
                             }
@@ -492,7 +537,9 @@ fun ReviewSolicitudScreen(
             }
 
             // 6. INFORMACIÓN DEL PACIENTE
-            val ficha = patientFicha
+            val ficha = patientFicha?.let { publica ->
+                publica.filterKeys { it !in com.example.cuidaleapp.utils.SaludPrivada.CAMPOS } + (saludPrivada ?: emptyMap())
+            }
             if (ficha != null) HardShadowPanel(
                 backgroundColor = CuidaleThemeExtras.requestSurface,
                 shadowColor = Color.Transparent
@@ -503,10 +550,13 @@ fun ReviewSolicitudScreen(
                 val edad = ficha["edad"]?.toString() ?: ficha["fecha_nacimiento"]?.toString() ?: "No especificada"
                 val genero = ficha["genero"]?.toString() ?: "No especificado"
                 val direccion = ficha["direccion"]?.toString() ?: ficha["comuna"]?.toString() ?: "No especificada"
-                val enfermedades = (ficha["enfermedades"] as? List<*>)?.joinToString(", ")?.ifBlank { null } ?: "Ninguna"
+                val privado = "Privado (Confidencial hasta confirmar servicio)"
+                val enfermedades = if (!puedeVerSalud) privado
+                    else (ficha["enfermedades"] as? List<*>)?.joinToString(", ")?.ifBlank { null } ?: "Ninguna"
                 val movilidad = ficha["movilidad"]?.toString() ?: "No especificada"
-                val observaciones = ficha["condiciones"]?.toString()?.ifBlank { null } ?: "Sin observaciones"
-                val alergias = alergiasPrivadas ?: normalizarAlergias(ficha["alergias"])
+                val observaciones = if (!puedeVerSalud) privado
+                    else ficha["condiciones"]?.toString()?.ifBlank { null } ?: "Sin observaciones"
+                val alergias = normalizarAlergias(ficha["alergias"])
 
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

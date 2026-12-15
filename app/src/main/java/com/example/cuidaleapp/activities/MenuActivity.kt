@@ -930,6 +930,7 @@ class MenuActivity : ComponentActivity() {
                                                                 viewModel = solicitudViewModel,
                                                                 isAccepted = solicitudActual.estado == "cerrada" &&
                                                                     (userData.uid == solicitudActual.cuidadorUid || userData.uid == solicitudActual.representanteUid),
+                                                                rolUsuario = userData.rol,
                                                                 onNavigateBack = { currentScreen = cs.returnTo },
                                                                 onViewFullFicha = { uid -> currentScreen = OtherFicha(uid, returnTo = cs) },
                                                                 onRedirectToRequests = { currentScreen = Requests },

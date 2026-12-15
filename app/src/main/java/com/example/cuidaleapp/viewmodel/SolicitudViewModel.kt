@@ -388,8 +388,10 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         cuidadorFoto: String,
         monto: Long,
         representanteUid: String,
-        representanteNombre: String,
-        representanteFoto: String
+        emisorNombre: String,
+        emisorFoto: String,
+        // Quien envía la oferta: el representante al proponer, o el cuidador al contraofertar.
+        emisorUid: String = representanteUid
     ) {
         try {
             val chatId = if (representanteUid < cuidadorUid) "${representanteUid}_$cuidadorUid" else "${cuidadorUid}_$representanteUid"
@@ -397,17 +399,17 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                 .child("messages").child(chatId).push()
             val chatMsg = mapOf(
                 "id" to (chatMsgRef.key ?: UUID.randomUUID().toString()),
-                "senderId" to representanteUid,
+                "senderId" to emisorUid,
                 "text" to "Propuesta de valor por hora: $monto",
                 "type" to "negociacion_precio",
                 "metadata" to mapOf(
                     "solicitudId" to solicitudId,
                     "monto" to monto.toString(),
-                    "emisorNombre" to representanteNombre,
-                    "emisorFoto" to representanteFoto
+                    "emisorNombre" to emisorNombre,
+                    "emisorFoto" to emisorFoto
                 ),
                 "timestamp" to System.currentTimeMillis(),
-                "readBy" to mapOf(representanteUid to true)
+                "readBy" to mapOf(emisorUid to true)
             )
             chatMsgRef.setValue(chatMsg).await()
         } catch (e: Exception) { }
@@ -468,8 +470,9 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                         cuidadorFoto = sol.cuidadorFoto,
                         monto = nuevoMonto,
                         representanteUid = if (esRepresentante) emisorUid else otroUid,
-                        representanteNombre = emisorNombre,
-                        representanteFoto = emisorFoto
+                        emisorNombre = emisorNombre,
+                        emisorFoto = emisorFoto,
+                        emisorUid = emisorUid
                     )
                 }
                 onReady()
@@ -513,7 +516,18 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                 )
                 if (fechaInicio != null) updates["fechaInicio"] = fechaInicio
                 updates["fechaFin"] = if (esIndefinido) null else fechaFin
-                db.collection("solicitudes").document(requestId).update(updates).await()
+                val docRef = db.collection("solicitudes").document(requestId)
+                val actual = docRef.get().await()
+                // En una propuesta dirigida, cambiar la tarifa es una nueva oferta: el cuidador debe volver a aceptarla.
+                if (actual.getString("estado") == "abierta" && !actual.getString("cuidadorUid").isNullOrBlank() &&
+                    (actual.getLong("tarifaHora") ?: 0L) != tarifaHora
+                ) {
+                    updates["propuestaPrecio"] = tarifaHora
+                    updates["estadoAcuerdo"] = "negociando"
+                    updates["acuerdoAceptadoRepresentante"] = true
+                    updates["acuerdoAceptadoCuidador"] = false
+                }
+                docRef.update(updates).await()
                 onSuccess()
             } catch (e: Exception) {
                 onError(e.localizedMessage ?: "Error al actualizar solicitud")

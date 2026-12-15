@@ -117,7 +117,11 @@ const admin = {
       get: async () => {
         const depth = path.split("/").length + 1;
         const hijos = [...store.entries()].filter(([p]) => p.startsWith(path + "/") && p.split("/").length === depth);
-        return { forEach: (fn) => hijos.forEach(([p, v]) => { fn({ key: p.split("/").pop(), val: () => clone(v) }); }) };
+        return {
+          exists: () => store.has(path) || hijos.length > 0,
+          val: () => clone(store.get(path)),
+          forEach: (fn) => hijos.forEach(([p, v]) => { fn({ key: p.split("/").pop(), val: () => clone(v) }); })
+        };
       },
       update: async (cambios) => {
         for (const [clave, valor] of Object.entries(cambios)) {
@@ -149,6 +153,7 @@ const admin = {
 const fakes = {
   "firebase-functions/v2/https": { onCall: (_o, h) => h, onRequest: (_o, h) => h, HttpsError },
   "firebase-functions/v2/scheduler": { onSchedule: (_o, h) => h },
+  "firebase-functions/v2/firestore": { onDocumentWritten: (_o, h) => h, onDocumentCreated: (_o, h) => h },
   "firebase-functions/params": { defineSecret: (n) => ({ value: () => process.env[n] }) },
   "firebase-admin": admin
 };

@@ -32,6 +32,12 @@ data class Tarea(
     val dosis: String = "",
     val unidades: String = "",
     val viaAdministracion: String = "",
+    // Detalle clínico según el tipo de cuidado (medicamento, inyección o suero).
+    val presentacion: String = "",
+    val condicionAlimentos: String = "",
+    val zonaAplicacion: String = "",
+    val tipoSolucion: String = "",
+    val velocidadInfusion: String = "",
     val fechaEspecifica: String? = null,
     val exigirFoto: Boolean = false,
     val activa: Boolean = true,
@@ -64,6 +70,12 @@ data class RegistroTarea(
     val dosis: String = "",
     val unidades: String = "",
     val viaAdministracion: String = "",
+    // Detalle clínico según el tipo de cuidado (medicamento, inyección o suero).
+    val presentacion: String = "",
+    val condicionAlimentos: String = "",
+    val zonaAplicacion: String = "",
+    val tipoSolucion: String = "",
+    val velocidadInfusion: String = "",
     val observacionCuidador: String = "",
     val observacionRepresentante: String = ""
 )
@@ -77,3 +89,36 @@ data class InformeTurno(
     val observacionesGenerales: String = "",
     val generadoAt: Timestamp = Timestamp.now()
 )
+
+/** Opciones clínicas de los formularios de cuidados especiales. Se guardan como texto legible. */
+object OpcionesClinicas {
+    const val JARABE = "Jarabe"
+    val PRESENTACIONES = listOf(JARABE, "Pastilla", "Cápsula")
+    val CONDICIONES_ALIMENTOS = listOf("En ayunas", "Sin ayunas", "Con alimentos")
+    val VIAS_INYECCION = listOf("Intramuscular", "Subcutánea", "Intravenosa", "Intradérmica")
+    val ZONAS_INYECCION = listOf("Brazo (deltoides)", "Glúteo", "Muslo", "Abdomen")
+    val UNIDADES_INYECCION = listOf("ml", "frasco(s)")
+    val SOLUCIONES_SUERO = listOf("Fisiológico 0,9 %", "Glucosado 5 %", "Ringer lactato", "Glucosalino")
+    val VIAS_SUERO = listOf("Intravenosa periférica", "Intravenosa central", "Subcutánea (hipodermoclisis)")
+}
+
+/** Resumen de una línea con la dosis y la forma de administración, para tarjetas y registros del turno. */
+fun resumenClinico(
+    tipo: TipoTarea, dosis: String, unidades: String, via: String, presentacion: String,
+    condicionAlimentos: String, zonaAplicacion: String, tipoSolucion: String, velocidadInfusion: String
+): String = when (tipo) {
+    TipoTarea.MEDICACION -> listOf(presentacion, dosis, unidades, condicionAlimentos)
+    TipoTarea.INYECCION -> listOf(dosis, via, zonaAplicacion)
+    TipoTarea.CAMBIO_SUERO -> listOf(
+        tipoSolucion, dosis, velocidadInfusion.takeIf(String::isNotBlank)?.let { "$it ml/h" }.orEmpty(), via
+    )
+    else -> listOf(dosis, unidades)
+}.filter(String::isNotBlank).joinToString(" · ")
+
+val Tarea.resumenClinico: String
+    get() = resumenClinico(tipo, dosis, unidades, viaAdministracion, presentacion, condicionAlimentos,
+        zonaAplicacion, tipoSolucion, velocidadInfusion)
+
+val RegistroTarea.resumenClinico: String
+    get() = resumenClinico(tipo, dosis, unidades, viaAdministracion, presentacion, condicionAlimentos,
+        zonaAplicacion, tipoSolucion, velocidadInfusion)

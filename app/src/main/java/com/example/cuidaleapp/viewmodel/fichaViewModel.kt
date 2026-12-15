@@ -114,10 +114,15 @@ class FichaViewModel(application: Application) : AndroidViewModel(application) {
                     val data = profileDoc.data?.toMutableMap() ?: mutableMapOf()
                     if (currentRole == "representante") {
                         try {
-                            val salud = db.collection("fichas_salud_privada").document(user.uid).get().await()
-                            if (salud.exists()) data["alergias"] = normalizarAlergias(salud.get("alergias"))
-                        } catch (e: com.google.firebase.firestore.FirebaseFirestoreException) {
-                            android.util.Log.w("FichaViewModel", "No se pudo cargar el registro privado de alergias", e)
+                            com.example.cuidaleapp.utils.SaludPrivada.migrar(user.uid, data)
+                        } catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) throw e
+                            android.util.Log.w("FichaViewModel", "No se pudieron mover los datos de salud a la ficha privada", e)
+                        }
+                        val privados = com.example.cuidaleapp.utils.SaludPrivada.cargar(user.uid)
+                        if (privados != null) {
+                            data.putAll(privados)
+                            data["alergias"] = normalizarAlergias(data["alergias"])
                         }
                     }
                     _state.value = FichaState.View(data)
@@ -296,24 +301,27 @@ class FichaViewModel(application: Application) : AndroidViewModel(application) {
                     "nivel_dependencia" to nivelDependencia,
                     "movilidad" to movilidad,
                     "comunicacion" to comunicacion,
-                    "discapacidades" to discapacidades,
-                    "discapacidad_otro" to discapacidadOtro.trim(),
-                    "enfermedades" to enfermedades,
-                    "enfermedad_otro" to enfermedadOtro.trim(),
-                    "condiciones" to condicionesExtra.trim(),
                     "comunas_preferencia" to comunasPreferencia,
                     "horarios_preferencia" to horariosPreferencia,
                     "activa" to true,
                     "ultima_actualizacion" to Timestamp.now()
                 )
+                // Los datos de salud van solo a la ficha privada; de la ficha pública se borran.
+                val salud = hashMapOf<String, Any>(
+                    "discapacidades" to discapacidades,
+                    "discapacidad_otro" to discapacidadOtro.trim(),
+                    "enfermedades" to enfermedades,
+                    "enfermedad_otro" to enfermedadOtro.trim(),
+                    "condiciones" to condicionesExtra.trim()
+                )
+                alergiasActualizadas?.let { salud["alergias"] = normalizarAlergias(it) }
+                com.example.cuidaleapp.utils.SaludPrivada.CAMPOS.forEach {
+                    data[it] = com.google.firebase.firestore.FieldValue.delete()
+                }
                 val fichaRef = db.collection("fichas").document(user.uid)
                 val batch = db.batch()
+                batch.set(db.collection("fichas_salud_privada").document(user.uid), salud, com.google.firebase.firestore.SetOptions.merge())
                 batch.set(fichaRef, data, com.google.firebase.firestore.SetOptions.merge())
-                alergiasActualizadas?.let {
-                    batch.set(db.collection("fichas_salud_privada").document(user.uid), mapOf("alergias" to normalizarAlergias(it)))
-                    // Elimina el valor legado del documento compartido cuando se guarda la lista privada.
-                    batch.update(fichaRef, "alergias", com.google.firebase.firestore.FieldValue.delete())
-                }
                 val tareasRef = fichaRef.collection("tareas_plantilla")
                 
                 val oldTareas = db.collection("fichas").document(user.uid).collection("tareas_plantilla").get().await()
