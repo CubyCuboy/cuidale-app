@@ -3181,6 +3181,20 @@ exports.desvincularMp = onCall(RUN_OPTIONS, async (req) => {
   return { ok: true };
 });
 
+exports.cancelarOauthMp = onCall(RUN_OPTIONS, async (req) => {
+  const uid = requireAuth(req);
+  try {
+    const states = await db().collection("mp_oauth_estados").where("uid", "==", uid).get();
+    const batch = db().batch();
+    states.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+    return { ok: true };
+  } catch (e) {
+    console.error("cancelarOauthMp error:", e);
+    return { ok: false };
+  }
+});
+
 exports.cancelarRecarga = onCall(RUN_OPTIONS, async (req) => {
   const uid = requireAuth(req);
   const recargaId = String((req.data && req.data.recargaId) || "");

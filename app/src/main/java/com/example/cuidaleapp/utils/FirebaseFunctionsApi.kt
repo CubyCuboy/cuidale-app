@@ -655,6 +655,18 @@ object FirebaseFunctionsApi {
         }
     }
 
+    suspend fun mpOauthCancelar(): Result<Boolean> {
+        return try {
+            val result = functions.getHttpsCallable("cancelarOauthMp")
+                .call(emptyMap<String, Any>())
+                .await()
+            val ok = (result.data as? Map<*, *>)?.get("ok") as? Boolean ?: false
+            Result.success(ok)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     /**
      * Cancela una recarga pendiente (Cloud Function `cancelarRecarga`).
      * Marca el movimiento como rechazada en Firestore.

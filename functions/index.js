@@ -674,6 +674,7 @@ const {
   retornoOauthMp,
   desvincularMp,
   cancelarRecarga,
+  cancelarOauthMp,
   sincronizarMisRecargas,
   sincronizarRecargasPendientes,
   sincronizarAccesoSalud
@@ -697,5 +698,6 @@ exports.canjearOauthMp = canjearOauthMp;
 exports.retornoOauthMp = retornoOauthMp;
 exports.desvincularMp = desvincularMp;
 exports.cancelarRecarga = cancelarRecarga;
+exports.cancelarOauthMp = cancelarOauthMp;
 exports.sincronizarMisRecargas = sincronizarMisRecargas;
 exports.sincronizarRecargasPendientes = sincronizarRecargasPendientes;

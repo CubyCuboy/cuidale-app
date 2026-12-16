@@ -527,6 +527,7 @@ fun FichaSectionCard(
     icon: ImageVector,
     title: String,
     accentColor: Color,
+    action: (@Composable () -> Unit)? = null,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
 ) {
     val bg = CuidaleThemeExtras.customColors.panelBackground
@@ -556,8 +557,10 @@ fun FichaSectionCard(
             Text(
                 title,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
             )
+            action?.invoke()
         }
         content()
     }

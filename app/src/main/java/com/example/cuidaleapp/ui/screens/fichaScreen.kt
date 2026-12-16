@@ -63,6 +63,7 @@ fun FichaScreen(
     profileViewModel: ProfileViewModel,
     onNavigateBack: () -> Unit,
     onNavigateToTasks: (() -> Unit)? = null,
+    onEditCareTasks: ((SolicitudCuidado) -> Unit)? = null,
     startInEditMode: Boolean = false
 ) {
     val isOnline by ConnectivityObserver.isOnline.collectAsState()
@@ -200,8 +201,15 @@ fun FichaScreen(
                                         if (role == "representante" && userData.uid.isNotBlank()) {
                                             CuidadosEspecialesFicha(
                                                 uid = userData.uid,
-                                                cuidadosFicha = tareasPlantilla.filter { it.tipo in tiposCuidadosEspeciales },
-                                                accentColor = accentColor
+                                                accentColor = accentColor,
+                                                canEdit = isOnline,
+                                                onEditPlan = { plan ->
+                                                    if (onEditCareTasks != null) {
+                                                        onEditCareTasks(plan)
+                                                    } else {
+                                                        onNavigateToTasks?.invoke()
+                                                    }
+                                                }
                                             )
                                         }
                                         ProfileDetailView(
@@ -1856,8 +1864,9 @@ fun TimePickerDialog(
 @Composable
 private fun CuidadosEspecialesFicha(
     uid: String,
-    cuidadosFicha: List<Tarea>,
-    accentColor: Color
+    accentColor: Color,
+    canEdit: Boolean = false,
+    onEditPlan: (SolicitudCuidado) -> Unit = {}
 ) {
     var planes by remember(uid) { mutableStateOf<List<SolicitudCuidado>?>(null) }
     var errorPlanes by remember(uid) { mutableStateOf(false) }
@@ -1898,7 +1907,25 @@ private fun CuidadosEspecialesFicha(
         }
     }
 
-    FichaSectionCard(Icons.Default.Medication, "Cuidados especiales", accentColor) {
+    FichaSectionCard(
+        icon = Icons.Default.Medication,
+        title = "Cuidados especiales",
+        accentColor = accentColor,
+        action = if (canEdit && planesVigentes.isNotEmpty()) {
+            {
+                TextButton(
+                    onClick = {
+                        planesVigentes.firstOrNull()?.let { onEditPlan(it) }
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Icon(Icons.Default.Edit, null, modifier = Modifier.size(16.dp), tint = accentColor)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Editar", style = MaterialTheme.typography.labelMedium, color = accentColor)
+                }
+            }
+        } else null
+    ) {
         val hoy = com.example.cuidaleapp.utils.HorarioUtils.hoyChile().toString()
         val planesVisibles = planesVigentes.mapNotNull { plan ->
             val medicamentos = cuidadosPorPlan[plan.id].orEmpty().filter { tarea ->
@@ -1906,44 +1933,63 @@ private fun CuidadosEspecialesFicha(
             }.sortedBy { it.horarioInicio }
             if (medicamentos.isEmpty()) null else plan to medicamentos
         }
-        val idsDelPlan = cuidadosPorPlan.values.flatten().mapTo(mutableSetOf()) { it.id }
-        val cuidadosSoloFicha = cuidadosFicha.filterNot { it.id in idsDelPlan }
+        val sinSolicitud = planes != null && planesVigentes.isEmpty()
         val colores = MaterialTheme.colorScheme
-        planesVisibles.forEach { (plan, medicamentos) ->
-            if (planesVigentes.size > 1) {
-                    val fecha = plan.fechaInicio?.let { com.example.cuidaleapp.utils.HorarioUtils.timestampToLocalDate(it) }
-                    Text(
-                        if (fecha != null) "Plan desde el ${PeriodoPrueba.fecha(fecha.toString())}"
-                        else plan.horarioStr.ifBlank { "Plan de cuidados" },
-                        style = MaterialTheme.typography.labelLarge
-                    )
+
+        when {
+            errorPlanes || planesConError.values.any { it } -> {
+                Text(
+                    "No se pudieron cargar todos los cuidados del plan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colores.onSurfaceVariant
+                )
             }
-            medicamentos.forEach { medicamento ->
-                    TaskItemCardInView(medicamento, accentColor, colores.onSurface, colores.onSurfaceVariant)
-                    if (medicamento.vigenteDesde > hoy) {
-                        val fecha = PeriodoPrueba.fecha(medicamento.vigenteDesde)
+            planes == null || planesVigentes.any { it.id !in cuidadosPorPlan } -> {
+                Text(
+                    "Cargando cuidados…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colores.onSurfaceVariant
+                )
+            }
+            sinSolicitud -> {
+                Text(
+                    "No hay ninguna solicitud de cuidado creada.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colores.onSurfaceVariant
+                )
+            }
+            planesVisibles.isEmpty() -> {
+                Text(
+                    "Sin cuidados especiales programados.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colores.onSurfaceVariant
+                )
+            }
+            else -> {
+                planesVisibles.forEach { (plan, medicamentos) ->
+                    if (planesVigentes.size > 1) {
+                        val fecha = plan.fechaInicio?.let {
+                            com.example.cuidaleapp.utils.HorarioUtils.timestampToLocalDate(it)
+                        }
                         Text(
-                            if (medicamento.activa) "Programación vigente desde el $fecha" else "Se pausa el $fecha",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colores.onSurfaceVariant
+                            if (fecha != null) "Plan desde el ${PeriodoPrueba.fecha(fecha.toString())}"
+                            else plan.horarioStr.ifBlank { "Plan de cuidados" },
+                            style = MaterialTheme.typography.labelLarge
                         )
                     }
+                    medicamentos.forEach { medicamento ->
+                        TaskItemCardInView(medicamento, accentColor, colores.onSurface, colores.onSurfaceVariant)
+                        if (medicamento.vigenteDesde > hoy) {
+                            val fecha = PeriodoPrueba.fecha(medicamento.vigenteDesde)
+                            Text(
+                                if (medicamento.activa) "Programación vigente desde el $fecha" else "Se pausa el $fecha",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colores.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
         }
-        if (cuidadosSoloFicha.isNotEmpty()) {
-            if (planesVisibles.isNotEmpty()) {
-                Text("Cuidados de la ficha", style = MaterialTheme.typography.labelLarge)
-            }
-            cuidadosSoloFicha.forEach {
-                TaskItemCardInView(it, accentColor, colores.onSurface, colores.onSurfaceVariant)
-            }
-        }
-        val estado = when {
-            errorPlanes || planesConError.values.any { it } -> "No se pudieron cargar todos los cuidados del plan."
-            planes == null || planesVigentes.any { it.id !in cuidadosPorPlan } -> "Cargando cuidados…"
-            planesVisibles.isEmpty() && cuidadosSoloFicha.isEmpty() -> "Sin cuidados especiales programados."
-            else -> null
-        }
-        estado?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }

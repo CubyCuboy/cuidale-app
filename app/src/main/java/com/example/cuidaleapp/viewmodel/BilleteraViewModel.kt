@@ -314,7 +314,9 @@ class BilleteraViewModel : ViewModel() {
                 rut = rut,
                 mpIdentificador = mpIdentificador
             )
-                .onSuccess { _cuentasFeedback.value = "Cuenta guardada correctamente"
+                .onSuccess { 
+                    _cuentasFeedback.value = "Cuenta guardada correctamente"
+                    recargarCuentasDestino()
                     if (tipoDestino == CuentaDestino.TIPO_MP) {
                         _oauthMpUi.value = OauthMpUi.Final("ok")
                     }
@@ -460,6 +462,9 @@ class BilleteraViewModel : ViewModel() {
             "cancelado" -> {
                 _oauthMpUi.value = OauthMpUi.Final("cancelado")
                 _oauthMpFeedback.value = "Vinculación cancelada"
+                viewModelScope.launch {
+                    try { FirebaseFunctionsApi.mpOauthCancelar() } catch (_: Exception) {}
+                }
             }
             else -> {
                 _oauthMpUi.value = OauthMpUi.Final(
@@ -467,6 +472,9 @@ class BilleteraViewModel : ViewModel() {
                     "No se pudo vincular tu cuenta de Mercado Pago. Inténtalo de nuevo."
                 )
                 _oauthMpFeedback.value = "No se pudo vincular tu cuenta de Mercado Pago. Inténtalo de nuevo."
+                viewModelScope.launch {
+                    try { FirebaseFunctionsApi.mpOauthCancelar() } catch (_: Exception) {}
+                }
             }
         }
     }

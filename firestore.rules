@@ -102,7 +102,9 @@ service cloud.firestore {
 
     // --- CUENTAS DESTINO DE RETIRO (varias por usuario; solo su dueño) ---
     match /cuentas_bancarias/{cuentaId} {
-      allow read, write: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow read: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow create: if isAuthenticated() && request.resource.data.uid == request.auth.uid;
+      allow update, delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
     }
 
     match /accesos_salud/{accesoId} {

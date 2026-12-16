@@ -747,7 +747,14 @@ class MenuActivity : ComponentActivity() {
                                                                 profileViewModel = profileViewModel,
                                                                 startInEditMode = cs.startInEditMode,
                                                                 onNavigateBack = { currentScreen = cs.returnTo },
-                                                                onNavigateToTasks = { currentScreen = Requests }
+                                                                onNavigateToTasks = { currentScreen = Requests },
+                                                                onEditCareTasks = { plan ->
+                                                                    currentScreen = ActiveTasks(
+                                                                        solicitud = plan.copy(
+                                                                            representanteUid = if (plan.representanteUid.isBlank()) userData.uid else plan.representanteUid
+                                                                        )
+                                                                    )
+                                                                }
                                                             )
                                                         }
                                                         Search -> {
