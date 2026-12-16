@@ -541,6 +541,7 @@ test("Término inmediato: cierra hoy, conserva cobros y elimina solo la multimed
   store.set(`messages/${CHAT}/m3`, { id: "m3", senderId: CUI, text: "", type: "media_group", metadata: { mediaBatch: "[]", count: "2" } });
   store.set(`usuarios/${REP}/archived_messages/${CHAT}/history/a1`, { id: "a1", senderId: REP, fileUrl: "https://x/doc.pdf", fileName: "doc.pdf" });
   store.set(`usuarios/${CUI}/archived_messages/${CHAT}/history/a1`, { id: "a1", senderId: REP, fileUrl: "https://x/doc.pdf", fileName: "doc.pdf" });
+  store.set(`usuarios/otro/archived_messages/${CHAT}/history/a1`, { id: "a1", senderId: REP, fileUrl: "https://x/doc.pdf", fileName: "doc.pdf" });
   store.set("cobros/deuda", { solicitudId: SOL, estado: "pendiente", monto: 9000 });
 
   const r = await accion(REP, "terminar_inmediato", { motivo: "Cambio de ciudad" });
@@ -557,6 +558,8 @@ test("Término inmediato: cierra hoy, conserva cobros y elimina solo la multimed
   assert.equal(store.get(`messages/${CHAT}/m3`).metadata.mediaBatch, undefined);
   assert.equal(store.get(`usuarios/${REP}/archived_messages/${CHAT}/history/a1`).fileUrl, null);
   assert.equal(store.get(`usuarios/${CUI}/archived_messages/${CHAT}/history/a1`).fileUrl, null);
+  // Solo se limpian las copias de los dos participantes del chat.
+  assert.equal(store.get(`usuarios/otro/archived_messages/${CHAT}/history/a1`).fileUrl, "https://x/doc.pdf");
   assert.ok(store.has(`__storage_borrado/chat_media|${CHAT}|`));
   const registro = [...store.entries()].find(([k, v]) => k.startsWith(`messages/${CHAT}/push`) && v.senderId === "system");
   assert.ok(registro, "queda el registro de término en el chat");
@@ -978,4 +981,48 @@ test("Chat: al activarse el contrato queda el registro de inicio una sola vez", 
   store.delete(clave);
   await P.sincronizarAccesoSalud({ params: { solicitudId: SOL }, data: { before: { exists: true, data: () => despues }, after: { exists: true, data: () => ({ ...despues, horarioStr: "otro" }) } } });
   assert.equal(store.has(clave), false);
+});
+
+test("Recargas: la sincronización automática acredita el saldo una sola vez y avisa", async () => {
+  const mov = (id, extra) => store.set(`billetera/${REP}/movimientos/${id}`, {
+    id, tipoMovimiento: "recarga", estado: "pendiente", monto: 10000, timestamp: Date.now(), ...extra
+  });
+  mov("r_ok"); mov("r_monto"); mov("r_rechazo"); mov("r_vieja", { timestamp: Date.now() - 2 * 24 * 60 * 60 * 1000 });
+  const pagos = {
+    r_ok: [{ id: 1, status: "rejected", currency_id: "CLP", transaction_amount: 10000 },
+      { id: 2, status: "approved", currency_id: "CLP", transaction_amount: 10000 }],
+    r_monto: [{ id: 3, status: "approved", currency_id: "CLP", transaction_amount: 9000 }],
+    r_rechazo: [{ id: 4, status: "rejected", currency_id: "CLP", transaction_amount: 10000 }],
+    r_vieja: []
+  };
+  global.fetch = async (url) => {
+    const ext = decodeURIComponent(/external_reference=([^&]+)/.exec(url)[1]);
+    return { ok: true, json: async () => ({ results: pagos[ext.split("#")[1]] || [] }) };
+  };
+  const antes = saldo(REP);
+  await P.sincronizarRecargasPendientes();
+  const estado = (id) => store.get(`billetera/${REP}/movimientos/${id}`);
+  assert.equal(saldo(REP), antes + 10000);
+  assert.equal(estado("r_ok").estado, "aprobada");
+  assert.equal(estado("r_ok").paymentId, "2");
+  assert.equal(estado("r_ok").saldoResultante, antes + 10000);
+  assert.equal(estado("r_monto").estado, "revision");
+  assert.equal(estado("r_rechazo").estado, "rechazada");
+  assert.equal(estado("r_vieja").estado, "rechazada");
+  assert.ok(notifs("hashRep").includes("recarga_aprobada") || notifs(REP).includes("recarga_aprobada"));
+
+  // Si luego llega el webhook o se vuelve a sincronizar, no se acredita dos veces.
+  await P.sincronizarRecargasPendientes();
+  await call(P.sincronizarMisRecargas, REP, {});
+  assert.equal(saldo(REP), antes + 10000);
+});
+
+test("Recargas: el usuario puede sincronizar las suyas y se aplica la misma validación", async () => {
+  store.set(`billetera/${REP}/movimientos/r1`, { id: "r1", tipoMovimiento: "recarga", estado: "pendiente", monto: 5000, timestamp: Date.now() });
+  global.fetch = async () => ({ ok: true, json: async () => ({ results: [{ id: 9, status: "approved", currency_id: "USD", transaction_amount: 5000 }] }) });
+  const antes = saldo(REP);
+  const r = await call(P.sincronizarMisRecargas, REP, {});
+  assert.equal(r.acreditadas, 0);
+  assert.equal(saldo(REP), antes);
+  assert.equal(store.get(`billetera/${REP}/movimientos/r1`).estado, "revision");
 });

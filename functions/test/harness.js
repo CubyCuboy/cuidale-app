@@ -21,6 +21,13 @@ class DocSnap {
 }
 class DocRef {
   constructor(path) { this.path = path; this.id = path.split("/").pop(); }
+  get parent() {
+    const col = this.path.split("/").slice(0, -1).join("/");
+    const ref = new ColRef(col);
+    const dueno = col.split("/").slice(0, -1).join("/");
+    ref.parent = dueno ? new DocRef(dueno) : null;
+    return ref;
+  }
   collection(n) { return new ColRef(`${this.path}/${n}`); }
   async get() { return new DocSnap(this, store.get(this.path)); }
   async set(d, opts) { writeSet(this.path, d, opts); }
@@ -34,6 +41,22 @@ class Query {
   async get() {
     const depth = this.path.split("/").length + 1;
     let docs = [...store.entries()].filter(([p]) => p.startsWith(this.path + "/") && p.split("/").length === depth)
+      .filter(([, d]) => this.filters.every(([f, , v]) => d[f] === v))
+      .map(([p, d]) => new DocSnap(new DocRef(p), d));
+    if (this.lim) docs = docs.slice(0, this.lim);
+    return { docs, empty: docs.length === 0, size: docs.length };
+  }
+}
+// Consulta sobre todas las subcolecciones con ese nombre (collectionGroup).
+class GroupQuery {
+  constructor(name, filters, lim) { this.name = name; this.filters = filters || []; this.lim = lim; }
+  where(f, op, v) { return new GroupQuery(this.name, [...this.filters, [f, op, v]], this.lim); }
+  limit(n) { return new GroupQuery(this.name, this.filters, n); }
+  async get() {
+    let docs = [...store.entries()].filter(([p]) => {
+      const s = p.split("/");
+      return s.length % 2 === 0 && s[s.length - 2] === this.name;
+    })
       .filter(([, d]) => this.filters.every(([f, , v]) => d[f] === v))
       .map(([p, d]) => new DocSnap(new DocRef(p), d));
     if (this.lim) docs = docs.slice(0, this.lim);
@@ -73,6 +96,7 @@ function writeUpdate(path, d) {
 let txLock = Promise.resolve();
 const firestore = {
   collection: (n) => new ColRef(n),
+  collectionGroup: (n) => new GroupQuery(n),
   batch: () => {
     const ops = [];
     return {
@@ -147,15 +171,24 @@ const admin = {
     },
     Timestamp: { now: () => Date.now(), fromDate: (d) => d.toISOString() }
   }),
-  app: () => ({ options: { projectId: "cuidale-app" } })
+  app: () => ({ options: { projectId: "cuidale-app" } }),
+  initializeApp: () => {},
+  auth: () => ({
+    getUserByEmail: async (correo) => ({ uid: `auth_${correo}` }),
+    updateUser: async (uid, cambios) => { store.set(`__auth/${uid}`, cambios); }
+  })
 };
+// Correos que index.js "envía" (para leer el código en las pruebas).
+const correos = [];
 
 const fakes = {
   "firebase-functions/v2/https": { onCall: (_o, h) => h, onRequest: (_o, h) => h, HttpsError },
   "firebase-functions/v2/scheduler": { onSchedule: (_o, h) => h },
   "firebase-functions/v2/firestore": { onDocumentWritten: (_o, h) => h, onDocumentCreated: (_o, h) => h },
   "firebase-functions/params": { defineSecret: (n) => ({ value: () => process.env[n] }) },
-  "firebase-admin": admin
+  "firebase-admin": admin,
+  "firebase-functions/v2": { setGlobalOptions: () => {} },
+  "nodemailer": { createTransport: () => ({ sendMail: async (m) => { correos.push(m); } }) }
 };
 const origLoad = Module._load;
 Module._load = (req, ...rest) => fakes[req] || origLoad.call(Module, req, ...rest);
@@ -165,4 +198,4 @@ function firmar(secret, dataId, requestId, ts) {
   return `ts=${ts},v1=` + crypto.createHmac("sha256", secret).update(m).digest("hex");
 }
 
-module.exports = { store, HttpsError, firmar };
+module.exports = { store, HttpsError, firmar, correos };

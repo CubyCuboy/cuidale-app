@@ -42,7 +42,6 @@ async function enforceRateLimit(key, label, allowRenewal = false) {
   await ref.set({ timestamps });
 }
 
-const hash = (value) => crypto.createHash("sha256").update(String(value)).digest("hex");
 const rutKey = (rut) => {
   const clean = String(rut || "").replace(/\./g, "").replace(/-/g, "").trim().toUpperCase();
   return crypto.createHmac("sha256", RUT_HMAC_SECRET.value()).update(clean).digest("hex");
@@ -105,19 +104,35 @@ async function findUserDocByEmailOrUid(email, uid) {
   return null;
 }
 
-function buildCodeEntry(prefix, code, now, ttl) {
+// Los códigos de verificación y recuperación viven en codigos_verificacion/{usuario}_{tipo}, que solo
+// lee el backend (sin regla en firestore.rules = acceso denegado). usuarios/{uid} lo puede leer cualquier
+// usuario con sesión, así que ahí no se guarda nada del código.
+const RESET_WINDOW_MS = 10 * 60 * 1000;
+const codigoRef = (userId, prefix) => db.collection("codigos_verificacion").doc(`${userId}_${prefix}`);
+
+// HMAC con un secreto del backend: aunque alguien viera el valor, no puede probar los 900.000 códigos posibles.
+function hashCodigo(userId, prefix, code) {
+  return crypto.createHmac("sha256", RUT_HMAC_SECRET.value()).update(`${prefix}:${userId}:${code}`).digest("hex");
+}
+
+function buildCodeEntry(userId, prefix, code, now, ttl) {
   return {
     tipo: prefix,
-    code_hash: hash(code),
+    code_hash: hashCodigo(userId, prefix, code),
     emission_time: now,
     expires_at: now + ttl,
-    attempts: 0
+    attempts: 0,
+    verificado: false
   };
 }
 
-function getCode(data, prefix) {
-  const list = Array.isArray(data && data.codigos) ? data.codigos : [];
-  return list.find((it) => it && it.tipo === prefix) || null;
+// Quita del documento público los datos de códigos que guardaban versiones anteriores.
+function limpiarCodigosLegados(data, prefix) {
+  const currentCodigos = Array.isArray(data && data.codigos) ? data.codigos : [];
+  return {
+    codigos: currentCodigos.filter((it) => it && it.tipo !== prefix),
+    ...cleanupCodeFields(prefix)
+  };
 }
 
 function cleanupCodeFields(prefix) {
@@ -144,19 +159,10 @@ async function sendEmailCode(email, type, uid) {
 
   await enforceRateLimit("code_" + normalizedEmail, "solicitud", false);
 
-  const code = Math.floor(100000 + Math.random() * 900000).toString();
+  const code = crypto.randomInt(100000, 1000000).toString();
   const now = Date.now();
-  const entry = buildCodeEntry(prefix, code, now, ttl);
-
-  const currentCodigos = Array.isArray(user.data.codigos) ? user.data.codigos : [];
-  const filteredCodigos = currentCodigos.filter((it) => it && it.tipo !== prefix);
-  filteredCodigos.push(entry);
-
-  const updateData = {
-    codigos: filteredCodigos,
-    ...cleanupCodeFields(prefix)
-  };
-  await user.ref.update(updateData);
+  await codigoRef(user.id, prefix).set(buildCodeEntry(user.id, prefix, code, now, ttl));
+  await user.ref.update(limpiarCodigosLegados(user.data, prefix));
 
   try {
     await transporter(GMAIL_EMAIL.value(), GMAIL_PASS.value()).sendMail({
@@ -182,28 +188,38 @@ async function verifyEmailCode(email, code, type, uid) {
   if (!user) throw new HttpsError("not-found", "Usuario no encontrado");
   const data = user.data;
 
-  const entry = getCode(data, prefix);
-  if (!entry) throw new HttpsError("failed-precondition", "No solicitado");
-  if (Date.now() > entry.expires_at) throw new HttpsError("failed-precondition", "Expirado");
-
-  const attempts = (entry.attempts || 0) + 1;
-  if (hash(code) !== entry.code_hash) {
-    const updatedEntry = { ...entry, attempts };
-    const currentCodigos = Array.isArray(data.codigos) ? data.codigos : [];
-    const filteredCodigos = currentCodigos.filter((it) => it && it.tipo !== prefix);
-    filteredCodigos.push(updatedEntry);
-    await user.ref.update({ codigos: filteredCodigos });
-    if (attempts >= MAX_ATTEMPTS) throw new HttpsError("resource-exhausted", "Máximo de intentos");
-    throw new HttpsError("permission-denied", "Código incorrecto");
-  }
+  // Transacción: varios intentos en paralelo no pueden saltarse el límite de intentos.
+  const ref = codigoRef(user.id, prefix);
+  const resultado = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return "no_solicitado";
+    const entry = snap.data();
+    if (Date.now() > entry.expires_at) return "expirado";
+    if ((entry.attempts || 0) >= MAX_ATTEMPTS) return "agotado";
+    const attempts = (entry.attempts || 0) + 1;
+    const esperado = Buffer.from(String(entry.code_hash || ""), "hex");
+    const recibido = Buffer.from(hashCodigo(user.id, prefix, code), "hex");
+    const correcto = esperado.length === recibido.length && crypto.timingSafeEqual(esperado, recibido);
+    if (!correcto) {
+      tx.update(ref, { attempts });
+      return attempts >= MAX_ATTEMPTS ? "agotado" : "incorrecto";
+    }
+    if (prefix === "recovery") {
+      // Queda una ventana corta para cambiar la contraseña con este mismo código.
+      tx.update(ref, { verificado: true, attempts, expires_at: Date.now() + RESET_WINDOW_MS });
+    } else {
+      tx.delete(ref);
+    }
+    return "ok";
+  });
+  if (resultado === "no_solicitado") throw new HttpsError("failed-precondition", "No solicitado");
+  if (resultado === "expirado") throw new HttpsError("failed-precondition", "Expirado");
+  if (resultado === "agotado") throw new HttpsError("resource-exhausted", "Máximo de intentos");
+  if (resultado === "incorrecto") throw new HttpsError("permission-denied", "Código incorrecto");
 
   const now = Date.now();
-  const currentCodigos = Array.isArray(data.codigos) ? data.codigos : [];
-  const remainingCodigos = currentCodigos.filter((it) => it && it.tipo !== prefix);
-
   const updateSuccess = {
-    codigos: remainingCodigos,
-    ...cleanupCodeFields(prefix),
+    ...limpiarCodigosLegados(data, prefix),
     updatedAt: admin.firestore.FieldValue.serverTimestamp()
   };
 
@@ -216,7 +232,6 @@ async function verifyEmailCode(email, code, type, uid) {
     updateSuccess["linkedAccounts"] = mergedLinked;
     await user.ref.update(updateSuccess);
   } else {
-    updateSuccess["recovery_verified"] = true;
     await user.ref.update(updateSuccess);
   }
 
@@ -227,16 +242,16 @@ async function verifyEmailCode(email, code, type, uid) {
   return { success: true };
 }
 
-exports.sendRecoveryCode = onCall({ ...RUN_OPTIONS, secrets: [GMAIL_EMAIL, GMAIL_PASS] }, async (req) => {
+exports.sendRecoveryCode = onCall({ ...RUN_OPTIONS, secrets: [GMAIL_EMAIL, GMAIL_PASS, RUT_HMAC_SECRET] }, async (req) => {
   return await sendEmailCode(String((req.data && req.data.email) || ""), "recovery", String((req.data && req.data.uid) || ""));
 });
-exports.verifyRecoveryCode = onCall(RUN_OPTIONS, async (req) => {
+exports.verifyRecoveryCode = onCall({ ...RUN_OPTIONS, secrets: [RUT_HMAC_SECRET] }, async (req) => {
   return await verifyEmailCode(req.data.email, req.data.code, "recovery", String(req.data.uid || ""));
 });
-exports.sendVerificationCode = onCall({ ...RUN_OPTIONS, secrets: [GMAIL_EMAIL, GMAIL_PASS] }, async (req) => {
+exports.sendVerificationCode = onCall({ ...RUN_OPTIONS, secrets: [GMAIL_EMAIL, GMAIL_PASS, RUT_HMAC_SECRET] }, async (req) => {
   return await sendEmailCode(String((req.data && req.data.email) || ""), "verification", String((req.data && req.data.uid) || ""));
 });
-exports.verifyVerificationCode = onCall(RUN_OPTIONS, async (req) => {
+exports.verifyVerificationCode = onCall({ ...RUN_OPTIONS, secrets: [RUT_HMAC_SECRET] }, async (req) => {
   return await verifyEmailCode(req.data.email, req.data.code, "verification", String(req.data.uid || ""));
 });
 
@@ -256,17 +271,22 @@ exports.confirmPasswordReset = onCall(RUN_OPTIONS, async (req) => {
   if (!targetEmail) {
     throw new HttpsError("failed-precondition", "La cuenta no tiene un correo asociado.");
   }
-  if (!user.data.recovery_verified) throw new HttpsError("permission-denied", "No verificado");
+  // El permiso para cambiar la contraseña lo da el código verificado, guardado solo en el backend.
+  const ref = codigoRef(user.id, "recovery");
+  const permitido = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists || snap.data().verificado !== true || Date.now() > snap.data().expires_at) return false;
+    tx.delete(ref); // se usa una sola vez
+    return true;
+  });
+  if (!permitido) throw new HttpsError("permission-denied", "No verificado");
 
   const userAuth = await auth.getUserByEmail(targetEmail);
   await auth.updateUser(userAuth.uid, { password: newPassword });
 
-  const currentCodigos = Array.isArray(user.data.codigos) ? user.data.codigos : [];
-  const remainingCodigos = currentCodigos.filter((it) => it && it.tipo !== "recovery");
-
   const updateData = {
-    codigos: remainingCodigos,
-    ...cleanupCodeFields("recovery"),
+    ...limpiarCodigosLegados(user.data, "recovery"),
+    recovery_verified: admin.firestore.FieldValue.delete(),
     updatedAt: admin.firestore.FieldValue.serverTimestamp()
   };
   await user.ref.update(updateData);
