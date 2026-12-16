@@ -124,6 +124,20 @@ class MapaCuidadoresViewModel(application: Application) : AndroidViewModel(appli
             _uiState.value = MapaUiState.Loading
             try {
                 val listaCuidadores = mutableListOf<Cuidador>()
+                val myUid = auth.currentUser?.uid ?: ""
+
+                val linkedUids = try {
+                    val vDocs = if (myUid.isNotBlank()) db.collection("vinculos").whereArrayContains("uids", myUid).get().await() else null
+                    val sDocs = if (myUid.isNotBlank()) db.collection("solicitudes").whereEqualTo("representanteUid", myUid).get().await() else null
+                    val uids1 = vDocs?.documents?.flatMap { d ->
+                        val uids = @Suppress("UNCHECKED_CAST") (d.get("uids") as? List<String> ?: emptyList())
+                        uids + listOfNotNull(d.getString("uid1"), d.getString("uid2"))
+                    } ?: emptyList()
+                    val uids2 = sDocs?.documents?.mapNotNull { it.getString("cuidadorUid") } ?: emptyList()
+                    (uids1 + uids2).filter { it.isNotBlank() && it != myUid }.toSet()
+                } catch (_: Exception) {
+                    emptySet()
+                }
 
                 // Cargar desde "usuarios" con rol == "cuidador"
                 if (true) {
@@ -142,20 +156,26 @@ class MapaCuidadoresViewModel(application: Application) : AndroidViewModel(appli
                             val nombre = doc.getString("nombre") ?: ""
                             if (nombre.isBlank() || nombre.equals("Cuidador", ignoreCase = true) || nombre.equals("Usuario", ignoreCase = true)) continue
 
-                            val apellido = doc.getString("apellido_pa") ?: ""
-                            val nombreCompleto = "$nombre $apellido".trim()
-                            val comuna = doc.getString("comuna") ?: "Santiago"
-                            val region = doc.getString("region") ?: "Metropolitana de Santiago"
-                            val fotoUrl = doc.getString("fotoUrl") ?: ""
+                            val fotoUrl = doc.getString("fotoUrl") ?: doc.getString("foto") ?: ""
+                            val isLinked = uid in linkedUids
 
+                            var hasFicha = false
                             var especialidad = "Cuidador Certificado"
                             try {
                                 val fichaDoc = db.collection("fichas").document(uid).get().await()
                                 if (fichaDoc.exists()) {
+                                    hasFicha = true
                                     especialidad = fichaDoc.getString("especializacion")
                                         ?.takeIf { it.isNotBlank() } ?: "Cuidador Certificado"
                                 }
                             } catch (_: Exception) {}
+
+                            if (!isLinked && (fotoUrl.isBlank() || !hasFicha)) continue
+
+                            val apellido = doc.getString("apellido_pa") ?: ""
+                            val nombreCompleto = "$nombre $apellido".trim()
+                            val comuna = doc.getString("comuna") ?: "Santiago"
+                            val region = doc.getString("region") ?: "Metropolitana de Santiago"
 
                             val geoPoint = doc.getGeoPoint("ubicacionReferencial")
                             val lat = doc.getDouble("latitud") ?: geoPoint?.latitude

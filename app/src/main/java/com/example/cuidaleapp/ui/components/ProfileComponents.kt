@@ -59,7 +59,8 @@ fun ProfileDetailView(
     onEdit: () -> Unit,
     onEditTasks: (() -> Unit)? = null,
     onExpand: (() -> Unit)? = null,
-    isBlurry: Boolean = false
+    isBlurry: Boolean = false,
+    contenidoCuidados: (@Composable () -> Unit)? = null
 ) {
     if (isSummary && onExpand != null) {
         FichaSummaryCard(
@@ -69,7 +70,7 @@ fun ProfileDetailView(
             onEdit = onEdit
         )
     } else {
-        FullProfileDetailView(role, data, isEditMode, isExternal, showEditButton, tareasPlantilla, onEdit, onEditTasks, onExpand, isBlurry)
+        FullProfileDetailView(role, data, isEditMode, isExternal, showEditButton, tareasPlantilla, onEdit, onEditTasks, onExpand, isBlurry, contenidoCuidados)
     }
 }
 
@@ -259,7 +260,8 @@ fun FullProfileDetailView(
     onEdit: () -> Unit,
     onEditTasks: (() -> Unit)? = null,
     onExpand: (() -> Unit)? = null,
-    isBlurry: Boolean = false
+    isBlurry: Boolean = false,
+    contenidoCuidados: (@Composable () -> Unit)? = null
 ) {
     val customColors = CuidaleThemeExtras.customColors
     val shadowPalette = CuidaleThemeExtras.shadows
@@ -409,19 +411,17 @@ fun FullProfileDetailView(
                         }
                     }
 
+                    val clavesSaludPrivada = setOf(
+                        "enfermedades", "enfermedad_otro", "discapacidades", "discapacidad_otro",
+                        "medicamentos", "alergias", "condiciones"
+                    )
+
                     val sections = listOf(
-                        R.string.profile_salud_dependencia to listOf("nivel_dependencia", "movilidad", "comunicacion", "enfermedades", "discapacidades", "medicamentos", "alergias"),
-                        R.string.ficha_location to listOf("region", "comuna", "calle", "numero", "depto"),
-                        R.string.ficha_extra_observations to listOf("condiciones")
+                        R.string.profile_salud_dependencia to listOf("nivel_dependencia", "movilidad", "comunicacion"),
+                        R.string.ficha_location to listOf("region", "comuna", "calle", "numero", "depto")
                     )
                     sections.forEach { (title, keys) ->
-                        val fields = keys.mapNotNull { key ->
-                            if (key in setOf("medicamentos", "alergias") && isBlurry) {
-                                key to "Privado (Confidencial hasta confirmar servicio)"
-                            } else {
-                                dataToShow[key]?.let { key to it }
-                            }
-                        }
+                        val fields = keys.mapNotNull { key -> dataToShow[key]?.let { key to it } }
                         if (fields.isNotEmpty()) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(vertical = 16.dp),
@@ -433,48 +433,246 @@ fun FullProfileDetailView(
                             }
                         }
                     }
-                }
 
-                if (tareasPlantilla.isNotEmpty() || !isExternal) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp)
-                            .background(textColor.copy(alpha = if (customColors.isDark) 0.08f else 0.03f), RoundedCornerShape(12.dp))
-                            .border(1.dp, textColor.copy(alpha = if (customColors.isDark) 0.15f else 0.06f), RoundedCornerShape(12.dp))
-                            .padding(12.dp)
+                    // --- Información privada: salud + cuidados especiales en un mismo contenedor ---
+                    val camposPrivados = dataToShow.filterKeys { it in clavesSaludPrivada }
+                    Spacer(modifier = Modifier.height(16.dp))
+                    PrivacidadPanel(
+                        accentColor = accentColor,
+                        secondaryTextColor = secondaryTextColor,
+                        isDark = customColors.isDark,
+                        bloqueado = isBlurry,
+                        titulo = "Información privada de salud y cuidados"
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.AutoMirrored.Filled.ListAlt, null, tint = accentColor, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.caregiver_view_regimen_tareas),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = secondaryTextColor,
-                                modifier = Modifier.weight(1f)
+                        if (!isBlurry) {
+                            camposPrivados.forEach { (key, value) ->
+                                ProfileDataItem(key, value, accentColor, textColor, secondaryTextColor, isDark = customColors.isDark)
+                            }
+
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                color = accentColor.copy(alpha = 0.18f)
                             )
-                            if (!isEditMode && showEditButton) {
-                                IconButton(onClick = { if (onEditTasks != null) onEditTasks() else onEdit() }, modifier = Modifier.size(24.dp)) {
-                                    Icon(Icons.Default.Edit, stringResource(R.string.profile_editar_tareas_cd), tint = accentColor, modifier = Modifier.size(16.dp))
+
+                            // Cuidados especiales: reflejo del plan de tareas del servicio.
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Medication, null, tint = accentColor, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Cuidados especiales",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = accentColor,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (!isEditMode && showEditButton && onEditTasks != null) {
+                                    IconButton(onClick = onEditTasks, modifier = Modifier.size(24.dp)) {
+                                        Icon(Icons.Default.Edit, stringResource(R.string.profile_editar_tareas_cd), tint = accentColor, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(8.dp))
+
+                            when {
+                                contenidoCuidados != null -> contenidoCuidados()
+                                tareasPlantilla.isEmpty() -> Text(
+                                    stringResource(R.string.profile_no_tareas),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = secondaryTextColor.copy(alpha = 0.6f)
+                                )
+                                else -> tareasPlantilla.forEach { tarea ->
+                                    TaskItemCardInView(tarea, accentColor, textColor, secondaryTextColor)
                                 }
                             }
                         }
-                        
-                        Spacer(modifier = Modifier.height(12.dp))
-                        
-                        if (tareasPlantilla.isEmpty()) {
-                            Text(
-                                stringResource(R.string.profile_no_tareas),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = secondaryTextColor.copy(alpha = 0.6f),
-                                modifier = Modifier.padding(bottom = 8.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Texto basura determinista (misma entrada → mismo relleno) que simula contenido
+ * real detrás de la censura. Se usa cuando el usuario no tiene permiso para ver
+ * el dato: el valor real nunca se envía ni se pinta.
+ *
+ * @param semilla Cadena usada para derivar el relleno (normalmente la etiqueta del campo).
+ * @param longitud Cantidad de caracteres de relleno a generar.
+ * @return Cadena de relleno sin significado.
+ */
+fun textoBasura(semilla: String, longitud: Int = 18): String {
+    val alfabeto = "abcdefghijklmnopqrstuvwxyz0123456789"
+    var estado = semilla.hashCode()
+    return buildString {
+        repeat(longitud.coerceIn(6, 64)) {
+            estado = estado * 31 + it
+            append(alfabeto[Math.floorMod(estado, alfabeto.length)])
+        }
+    }
+}
+
+/**
+ * Fila de dato censurado: muestra texto basura desenfocado para simular que hay
+ * información. El valor real nunca se pasa al composable cuando está censurado.
+ *
+ * @param label Etiqueta visible del campo.
+ * @param semilla Usada para generar el relleno estable.
+ * @param bloqueado `true` para aplicar el efecto de censura.
+ * @param valorReal Valor real; solo se pinta si `bloqueado` es false.
+ */
+@Composable
+fun FilaCensurada(
+    label: String,
+    semilla: String,
+    bloqueado: Boolean,
+    accentColor: Color,
+    secondaryTextColor: Color,
+    valorReal: String? = null
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = secondaryTextColor.copy(alpha = 0.85f)
+        )
+        Spacer(Modifier.height(2.dp))
+        if (bloqueado) {
+            Text(
+                text = textoBasura(semilla),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = secondaryTextColor,
+                modifier = Modifier.blur(4.dp)
+            )
+        } else {
+            Text(
+                text = valorReal.orEmpty(),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+/**
+ * Contenedor de información privada (salud + cuidados especiales).
+ *
+ * Si `bloqueado` es true, todo el contenido se difumina y encima se muestra,
+ * centrado, un candado con un mensaje grande. Así, aunque se manipule el filtro
+ * de desenfoque, solo se encontraría texto de relleno sin significado.
+ */
+@Composable
+fun PrivacidadPanel(
+    accentColor: Color,
+    secondaryTextColor: Color,
+    isDark: Boolean,
+    bloqueado: Boolean = false,
+    titulo: String = "Información privada",
+    mensaje: String = "Se habilita cuando tengas una solicitud de cuidado activa.",
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val fondo = if (isDark) {
+        accentColor.copy(alpha = 0.10f)
+    } else {
+        accentColor.copy(alpha = 0.06f)
+    }
+    val borde = accentColor.copy(alpha = if (bloqueado) 0.45f else 0.30f)
+    val radius = RoundedCornerShape(16.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(radius)
+            .background(fondo)
+            .border(width = 1.dp, color = borde, shape = radius)
+            .then(if (bloqueado) Modifier.heightIn(min = 180.dp) else Modifier)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+                .then(if (bloqueado) Modifier.blur(6.dp) else Modifier)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    color = accentColor.copy(alpha = 0.16f),
+                    shape = CircleShape,
+                    modifier = Modifier.size(26.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (bloqueado) Icons.Default.Lock else Icons.Default.Shield,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = titulo,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                    color = accentColor,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            if (bloqueado) {
+                // Relleno sin significado: simula que hay datos debajo del velo.
+                repeat(5) { indice ->
+                    Text(
+                        text = textoBasura("privado_$indice", 26 + (indice % 3) * 6),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = secondaryTextColor
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+            } else {
+                content()
+            }
+        }
+
+        if (bloqueado) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(fondo.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Surface(
+                        color = accentColor.copy(alpha = 0.18f),
+                        shape = CircleShape,
+                        modifier = Modifier.size(52.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(28.dp)
                             )
-                        } else {
-                            tareasPlantilla.forEach { tarea ->
-                                TaskItemCardInView(tarea, accentColor, textColor, secondaryTextColor)
-                            }
                         }
                     }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "Información privada",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = accentColor,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = mensaje,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = secondaryTextColor,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
         }

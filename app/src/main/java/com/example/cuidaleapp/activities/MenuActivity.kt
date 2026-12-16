@@ -1025,15 +1025,11 @@ class MenuActivity : ComponentActivity() {
                                                                 profileViewModel = profileViewModel,
                                                                 vinculosViewModel = vinculosViewModel,
                                                                 favoritosViewModel = favoritosViewModel,
-                                                                myRole = userData.rol,
                                                                 onNavigateBack = { currentScreen = cs.returnTo },
                                                                 onChatNavigate = { chatId, otherUid, otherUser ->
                                                                     currentScreen = Chat(chatId, otherUid, otherUser, returnTo = cs)
                                                                 },
-                                                                onReviewRequest = { sol -> currentScreen = ReviewRequest(sol, returnTo = cs) },
-                                                                onCrearSolicitud = { uid, nombre, foto, valor ->
-                                                                    currentScreen = CreateRequest(null, uid, nombre, foto, valor, returnTo = cs)
-                                                                }
+                                                                onReviewRequest = { sol -> currentScreen = ReviewRequest(sol, returnTo = cs) }
                                                             )
                                                         }
                                                         is SocialManagement -> {

@@ -451,6 +451,31 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                 _otherUserStatus.value = snap.child("estado").getValue(String::class.java) ?: "desconectado"
             }
 
+            // El cuidador con perfil incompleto (sin foto o sin ficha) solo es visible
+            // para quien ya tiene un vínculo o contrato con él.
+            val estaVinculado = try {
+                if (myUid.isBlank() || myUid == targetUid) {
+                    false
+                } else {
+                    val vSnap = db.collection("vinculos").whereArrayContains("uids", myUid).get().await()
+                    val vinculado = vSnap.documents.any { d ->
+                        val uids = @Suppress("UNCHECKED_CAST") (d.get("uids") as? List<String> ?: emptyList())
+                        targetUid in uids || d.getString("uid1") == targetUid || d.getString("uid2") == targetUid
+                    }
+                    if (vinculado) {
+                        true
+                    } else {
+                        val sSnap = db.collection("solicitudes")
+                            .whereEqualTo("representanteUid", myUid)
+                            .whereEqualTo("cuidadorUid", targetUid)
+                            .get().await()
+                        sSnap.documents.isNotEmpty()
+                    }
+                }
+            } catch (_: Exception) {
+                false
+            }
+
             otherProfileListener = db.collection("usuarios").document(targetUid)
                 .addSnapshotListener { doc, e ->
                     if (e != null) {
@@ -469,6 +494,13 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     if (targetBlockedList.contains(myUid)) {
                         _otherProfileState.value = RemoteState.Error("Este perfil es privado.")
                         _otherFichaState.value = FichaState.Error("Perfil Privado")
+                        return@addSnapshotListener
+                    }
+
+                    val fotoCuidadorVacia = user?.rol == "cuidador" && user.fotoUrl.isBlank()
+                    if (fotoCuidadorVacia && myUid != targetUid && !estaVinculado) {
+                        _otherProfileState.value = RemoteState.Error("Este perfil no se encuentra disponible.")
+                        _otherFichaState.value = FichaState.Error("Perfil Incompleto")
                         return@addSnapshotListener
                     }
 

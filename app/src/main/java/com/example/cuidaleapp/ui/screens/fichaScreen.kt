@@ -3,6 +3,7 @@ package com.example.cuidaleapp.ui.screens
 import com.example.cuidaleapp.utils.normalizarAlergias
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -76,6 +77,27 @@ fun FichaScreen(
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val isPartialLoading by viewModel.isPartialLoading.collectAsState()
     val scrollState = rememberScrollState()
+
+    // Planes de cuidado del representante: son la fuente del bloque "Cuidados especiales".
+    var planesParaCuidados by remember(userData.uid) { mutableStateOf<List<SolicitudCuidado>>(emptyList()) }
+    DisposableEffect(userData.uid, role) {
+        if (role != "representante" || userData.uid.isBlank()) {
+            onDispose { }
+        } else {
+            val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+            val listener = db.collection("solicitudes")
+                .whereEqualTo("representanteUid", userData.uid)
+                .addSnapshotListener { documentos, _ ->
+                    if (documentos != null) {
+                        planesParaCuidados = documentos.documents.mapNotNull { doc ->
+                            doc.toObject(SolicitudCuidado::class.java)?.copy(id = doc.id)
+                        }.filter { it.estado in setOf("abierta", "cerrada") }
+                            .sortedByDescending { it.createdAt }
+                    }
+                }
+            onDispose { listener.remove() }
+        }
+    }
 
     val customColors = CuidaleThemeExtras.customColors
     val accentColor = if (role == "cuidador") MaterialTheme.colorScheme.primary else customColors.successStrong
@@ -198,32 +220,35 @@ fun FichaScreen(
                                             onEdit = { viewModel.startEditing() }
                                         )
                                     } else {
-                                        if (role == "representante" && userData.uid.isNotBlank()) {
-                                            CuidadosEspecialesFicha(
-                                                uid = userData.uid,
-                                                accentColor = accentColor,
-                                                canEdit = isOnline,
-                                                onEditPlan = { plan ->
+                                        ProfileDetailView(
+                                            role = role,
+                                            data = targetState.data,
+                                            // Los cuidados especiales viven dentro del plan de tareas
+                                            // del servicio, no como dato propio de la ficha.
+                                            tareasPlantilla = emptyList(),
+                                            showEditButton = isOnline,
+                                            onEdit = { viewModel.startEditing() },
+                                            onEditTasks = if (role == "representante" && isOnline) {
+                                                {
                                                     if (onEditCareTasks != null) {
-                                                        onEditCareTasks(plan)
+                                                        planesParaCuidados.firstOrNull()?.let { onEditCareTasks(it) }
                                                     } else {
                                                         onNavigateToTasks?.invoke()
                                                     }
                                                 }
-                                            )
-                                        }
-                                        ProfileDetailView(
-                                            role = role,
-                                            data = targetState.data,
-                                            tareasPlantilla = if (role == "representante") {
-                                                tareasPlantilla.filter { it.tipo !in tiposCuidadosEspeciales }
-                                            } else tareasPlantilla,
-                                            showEditButton = isOnline,
-                                            onEdit = { viewModel.startEditing() },
-                                            onEditTasks = if (role == "representante" && isOnline) {
-                                                { onNavigateToTasks?.invoke() }
                                             } else null,
-                                            isEditMode = false
+                                            isEditMode = false,
+                                            contenidoCuidados = if (role == "representante") {
+                                                {
+                                                    if (userData.uid.isNotBlank()) {
+                                                        ContenidoCuidadosEspeciales(
+                                                            uid = userData.uid,
+                                                            accentColor = accentColor,
+                                                            planesVigentes = planesParaCuidados
+                                                        )
+                                                    }
+                                                }
+                                            } else null
                                         )
                                     }
                                     if (role == "cuidador") {
@@ -617,6 +642,7 @@ private fun formatoDesdeNombre(nombre: String): String {
     }
 }
 
+@SuppressLint("LocalContextGetResourceValueCall")
 @Composable
 fun CaregiverEditFlow(
     viewModel: FichaViewModel,
@@ -1841,6 +1867,106 @@ fun FamilyEditFlow(
     }
 }
 
+/**
+ * Contenido de "Cuidados especiales": refleja el plan de tareas del servicio
+ * (`solicitudes/{id}/tareas_servicio`) en lugar de datos de la ficha.
+ */
+@Composable
+fun ContenidoCuidadosEspeciales(
+    uid: String,
+    accentColor: Color,
+    planesVigentes: List<SolicitudCuidado>
+) {
+    val cuidadosPorPlan = remember(uid) { mutableStateMapOf<String, List<Tarea>>() }
+    val planesConError = remember(uid) { mutableStateMapOf<String, Boolean>() }
+    val db = remember { com.google.firebase.firestore.FirebaseFirestore.getInstance() }
+
+    planesVigentes.forEach { plan ->
+        key(plan.id) {
+            DisposableEffect(plan.id) {
+                val listener = db.collection("solicitudes").document(plan.id)
+                    .collection("tareas_servicio").whereIn("tipo", tiposCuidadosEspeciales.map { it.name })
+                    .addSnapshotListener { documentos, error ->
+                        planesConError[plan.id] = error != null
+                        if (documentos != null) {
+                            cuidadosPorPlan[plan.id] = documentos.toObjects(Tarea::class.java)
+                        }
+                    }
+                onDispose {
+                    listener.remove()
+                    cuidadosPorPlan.remove(plan.id)
+                    planesConError.remove(plan.id)
+                }
+            }
+        }
+    }
+
+    val hoy = com.example.cuidaleapp.utils.HorarioUtils.hoyChile().toString()
+    val colores = MaterialTheme.colorScheme
+    val planesVisibles = planesVigentes.mapNotNull { plan ->
+        val cuidados = cuidadosPorPlan[plan.id].orEmpty().filter { tarea ->
+            tarea.activa || (tarea.vigenteDesde > hoy && tarea.versionAnterior?.activa == true)
+        }.sortedBy { it.horarioInicio }
+        if (cuidados.isEmpty()) null else plan to cuidados
+    }
+
+    when {
+        planesConError.values.any { it } -> {
+            Text(
+                "No se pudieron cargar todos los cuidados del plan.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colores.onSurfaceVariant
+            )
+        }
+        planesVigentes.any { it.id !in cuidadosPorPlan } -> {
+            Text(
+                "Cargando cuidados…",
+                style = MaterialTheme.typography.bodySmall,
+                color = colores.onSurfaceVariant
+            )
+        }
+        planesVigentes.isEmpty() -> {
+            Text(
+                "No hay ninguna solicitud de cuidado creada.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colores.onSurfaceVariant
+            )
+        }
+        planesVisibles.isEmpty() -> {
+            Text(
+                "Sin cuidados especiales programados.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colores.onSurfaceVariant
+            )
+        }
+        else -> {
+            planesVisibles.forEach { (plan, cuidados) ->
+                if (planesVigentes.size > 1) {
+                    val fecha = plan.fechaInicio?.let {
+                        com.example.cuidaleapp.utils.HorarioUtils.timestampToLocalDate(it)
+                    }
+                    Text(
+                        if (fecha != null) "Plan desde el ${PeriodoPrueba.fecha(fecha.toString())}"
+                        else plan.horarioStr.ifBlank { "Plan de cuidados" },
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                cuidados.forEach { cuidado ->
+                    TaskItemCardInView(cuidado, accentColor, colores.onSurface, colores.onSurfaceVariant)
+                    if (cuidado.vigenteDesde > hoy) {
+                        val fecha = PeriodoPrueba.fecha(cuidado.vigenteDesde)
+                        Text(
+                            if (cuidado.activa) "Programación vigente desde el $fecha" else "Se pausa el $fecha",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colores.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimePickerDialog(
@@ -1861,135 +1987,3 @@ fun TimePickerDialog(
     )
 }
 
-@Composable
-private fun CuidadosEspecialesFicha(
-    uid: String,
-    accentColor: Color,
-    canEdit: Boolean = false,
-    onEditPlan: (SolicitudCuidado) -> Unit = {}
-) {
-    var planes by remember(uid) { mutableStateOf<List<SolicitudCuidado>?>(null) }
-    var errorPlanes by remember(uid) { mutableStateOf(false) }
-    val cuidadosPorPlan = remember(uid) { mutableStateMapOf<String, List<Tarea>>() }
-    val planesConError = remember(uid) { mutableStateMapOf<String, Boolean>() }
-    val db = remember { com.google.firebase.firestore.FirebaseFirestore.getInstance() }
-
-    DisposableEffect(uid) {
-        val listener = db.collection("solicitudes").whereEqualTo("representanteUid", uid)
-            .addSnapshotListener { documentos, error ->
-                errorPlanes = error != null
-                if (documentos != null) {
-                    planes = documentos.documents.mapNotNull { doc ->
-                        doc.toObject(SolicitudCuidado::class.java)?.copy(id = doc.id)
-                    }.filter { it.pacienteFichaId == uid && it.estado in setOf("abierta", "cerrada") }
-                        .sortedByDescending { it.createdAt }
-                }
-            }
-        onDispose { listener.remove() }
-    }
-
-    val planesVigentes = planes.orEmpty()
-    planesVigentes.forEach { plan ->
-        key(plan.id) {
-            DisposableEffect(plan.id) {
-                val listener = db.collection("solicitudes").document(plan.id)
-                    .collection("tareas_servicio").whereIn("tipo", tiposCuidadosEspeciales.map { it.name })
-                    .addSnapshotListener { documentos, error ->
-                        planesConError[plan.id] = error != null
-                        if (documentos != null) cuidadosPorPlan[plan.id] = documentos.toObjects(Tarea::class.java)
-                    }
-                onDispose {
-                    listener.remove()
-                    cuidadosPorPlan.remove(plan.id)
-                    planesConError.remove(plan.id)
-                }
-            }
-        }
-    }
-
-    FichaSectionCard(
-        icon = Icons.Default.Medication,
-        title = "Cuidados especiales",
-        accentColor = accentColor,
-        action = if (canEdit && planesVigentes.isNotEmpty()) {
-            {
-                TextButton(
-                    onClick = {
-                        planesVigentes.firstOrNull()?.let { onEditPlan(it) }
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Icon(Icons.Default.Edit, null, modifier = Modifier.size(16.dp), tint = accentColor)
-                    Spacer(Modifier.width(4.dp))
-                    Text("Editar", style = MaterialTheme.typography.labelMedium, color = accentColor)
-                }
-            }
-        } else null
-    ) {
-        val hoy = com.example.cuidaleapp.utils.HorarioUtils.hoyChile().toString()
-        val planesVisibles = planesVigentes.mapNotNull { plan ->
-            val medicamentos = cuidadosPorPlan[plan.id].orEmpty().filter { tarea ->
-                tarea.activa || (tarea.vigenteDesde > hoy && tarea.versionAnterior?.activa == true)
-            }.sortedBy { it.horarioInicio }
-            if (medicamentos.isEmpty()) null else plan to medicamentos
-        }
-        val sinSolicitud = planes != null && planesVigentes.isEmpty()
-        val colores = MaterialTheme.colorScheme
-
-        when {
-            errorPlanes || planesConError.values.any { it } -> {
-                Text(
-                    "No se pudieron cargar todos los cuidados del plan.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colores.onSurfaceVariant
-                )
-            }
-            planes == null || planesVigentes.any { it.id !in cuidadosPorPlan } -> {
-                Text(
-                    "Cargando cuidados…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colores.onSurfaceVariant
-                )
-            }
-            sinSolicitud -> {
-                Text(
-                    "No hay ninguna solicitud de cuidado creada.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colores.onSurfaceVariant
-                )
-            }
-            planesVisibles.isEmpty() -> {
-                Text(
-                    "Sin cuidados especiales programados.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colores.onSurfaceVariant
-                )
-            }
-            else -> {
-                planesVisibles.forEach { (plan, medicamentos) ->
-                    if (planesVigentes.size > 1) {
-                        val fecha = plan.fechaInicio?.let {
-                            com.example.cuidaleapp.utils.HorarioUtils.timestampToLocalDate(it)
-                        }
-                        Text(
-                            if (fecha != null) "Plan desde el ${PeriodoPrueba.fecha(fecha.toString())}"
-                            else plan.horarioStr.ifBlank { "Plan de cuidados" },
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                    medicamentos.forEach { medicamento ->
-                        TaskItemCardInView(medicamento, accentColor, colores.onSurface, colores.onSurfaceVariant)
-                        if (medicamento.vigenteDesde > hoy) {
-                            val fecha = PeriodoPrueba.fecha(medicamento.vigenteDesde)
-                            Text(
-                                if (medicamento.activa) "Programación vigente desde el $fecha" else "Se pausa el $fecha",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colores.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}

@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -93,7 +94,12 @@ fun ReviewSolicitudScreen(
     val currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
     val isRepresentative = currentUid != null && currentUid == solicitud.representanteUid
     val isAssignedCaregiver = currentUid != null && currentUid == solicitud.cuidadorUid
-    val puedeVerSalud = isRepresentative || (isAccepted && isAssignedCaregiver)
+    // El contrato queda aceptado por ambas partes cuando la solicitud está cerrada.
+    val hayContratoAceptado = solicitud.estado == "cerrada" || solicitud.estado == "finalizada"
+    // El cuidador nunca ve los valores clínicos reales: solo el titular (representante)
+    // puede consultarlos. Para el cuidador se muestran censurados.
+    val puedeVerSalud = isRepresentative
+    val puedeVerDireccion = isRepresentative || hayContratoAceptado
     var saludPrivada by remember(solicitud.pacienteFichaId, currentUid) { mutableStateOf<Map<String, Any>?>(null) }
     var cuidadosEspecialesDelPlan by remember(solicitud.id, puedeVerSalud) { mutableStateOf<List<Tarea>>(emptyList()) }
 
@@ -549,13 +555,20 @@ fun ReviewSolicitudScreen(
 
                 val edad = ficha["edad"]?.toString() ?: ficha["fecha_nacimiento"]?.toString() ?: "No especificada"
                 val genero = ficha["genero"]?.toString() ?: "No especificado"
-                val direccion = ficha["direccion"]?.toString() ?: ficha["comuna"]?.toString() ?: "No especificada"
-                val privado = "Privado (Confidencial hasta confirmar servicio)"
-                val enfermedades = if (!puedeVerSalud) privado
-                    else (ficha["enfermedades"] as? List<*>)?.joinToString(", ")?.ifBlank { null } ?: "Ninguna"
+                val comuna = ficha["comuna"]?.toString().orEmpty()
+
+                // La dirección exacta solo se libera con el contrato aceptado por ambas partes.
+                val direccionReal = listOfNotNull(
+                    ficha["calle"]?.toString()?.takeIf { it.isNotBlank() },
+                    ficha["numero"]?.toString()?.takeIf { it.isNotBlank() },
+                    ficha["depto"]?.toString()?.takeIf { it.isNotBlank() },
+                    comuna.takeIf { it.isNotBlank() }
+                ).joinToString(", ")
+
+                val enfermedades = (ficha["enfermedades"] as? List<*>)?.joinToString(", ")
+                    ?.ifBlank { null } ?: "Ninguna"
                 val movilidad = ficha["movilidad"]?.toString() ?: "No especificada"
-                val observaciones = if (!puedeVerSalud) privado
-                    else ficha["condiciones"]?.toString()?.ifBlank { null } ?: "Sin observaciones"
+                val observaciones = ficha["condiciones"]?.toString()?.ifBlank { null } ?: "Sin observaciones"
                 val alergias = normalizarAlergias(ficha["alergias"])
 
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -563,28 +576,41 @@ fun ReviewSolicitudScreen(
                         InfoLinea(Icons.Default.Cake, "Edad / Fecha nac.", edad, Modifier.weight(1f))
                         InfoLinea(Icons.Default.Wc, "Género", genero, Modifier.weight(1f))
                     }
-                    InfoLinea(Icons.Default.Place, "Dirección", direccion)
-                    InfoLinea(Icons.Default.HealthAndSafety, "Enfermedades", enfermedades)
                     InfoLinea(Icons.Default.Accessibility, "Movilidad", movilidad)
-                    InfoLinea(
-                        Icons.Default.Warning, "Alergias",
-                        if (!puedeVerSalud) "Privado (Confidencial hasta confirmar servicio)"
-                        else if (alergias.isEmpty()) "Sin alergias registradas"
-                        else alergias.joinToString("\n") { "• $it" },
-                        alerta = puedeVerSalud && alergias.isNotEmpty()
-                    )
                 }
 
                 Spacer(Modifier.height(14.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = colors.background.copy(alpha = 0.6f),
-                    border = BorderStroke(1.dp, CuidaleThemeExtras.requestBorder.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
+
+                PrivacidadPanel(
+                    accentColor = primaryColor,
+                    secondaryTextColor = secondaryTextColor,
+                    isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+                    bloqueado = !puedeVerSalud
                 ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Observaciones y cuidados especiales", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = secondaryTextColor)
-                        Text(observaciones, style = MaterialTheme.typography.bodyMedium, color = textColor)
+                    if (!puedeVerSalud) {
+                        FilaCensurada("Enfermedades", "enfermedades", true, primaryColor, secondaryTextColor)
+                        FilaCensurada("Alergias", "alergias", true, primaryColor, secondaryTextColor)
+                        FilaCensurada("Observaciones", "condiciones", true, primaryColor, secondaryTextColor)
+                        FilaCensurada("Dirección", "direccion", true, primaryColor, secondaryTextColor)
+                    } else {
+                        FilaCensurada("Enfermedades", "enfermedades", false, primaryColor, secondaryTextColor, enfermedades)
+                        FilaCensurada(
+                            "Alergias", "alergias", false, primaryColor, secondaryTextColor,
+                            if (alergias.isEmpty()) "Sin alergias registradas"
+                            else alergias.joinToString("\n") { "• $it" }
+                        )
+                        FilaCensurada("Observaciones", "condiciones", false, primaryColor, secondaryTextColor, observaciones)
+
+                        // La dirección solo aparece con el contrato aceptado.
+                        if (puedeVerDireccion && direccionReal.isNotBlank()) {
+                            FilaCensurada("Dirección", "direccion", false, primaryColor, secondaryTextColor, direccionReal)
+                        } else {
+                            Text(
+                                "La dirección se comparte cuando el servicio queda aceptado por ambas partes.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = secondaryTextColor.copy(alpha = 0.85f)
+                            )
+                        }
                     }
                 }
             }
@@ -610,7 +636,7 @@ fun ReviewSolicitudScreen(
                     val hoy = HorarioUtils.hoyChile().toString()
                     val medicamentos = if (cuidadosEspecialesDelPlan.isNotEmpty()) {
                         cuidadosEspecialesDelPlan.mapNotNull { tarea ->
-                            if (!isRepresentative && tarea.vigenteDesde > hoy) tarea.versionAnterior else tarea
+                            if (tarea.vigenteDesde > hoy) tarea.versionAnterior else tarea
                         }.filter { it.activa }
                     } else {
                         patientTareas.filter { it.tipo in tiposCuidadosEspeciales }
@@ -632,7 +658,16 @@ fun ReviewSolicitudScreen(
                         }
                     }
                 } else {
-                    Text("Confidencial hasta confirmar el servicio.", style = MaterialTheme.typography.bodySmall)
+                    // Cuidado especial censurado: filas con relleno desenfocado.
+                    PrivacidadPanel(
+                        accentColor = primaryColor,
+                        secondaryTextColor = secondaryTextColor,
+                        isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+                        bloqueado = true
+                    ) {
+                        FilaCensurada("Medicamentos", "medicamentos", true, primaryColor, secondaryTextColor)
+                        FilaCensurada("Cuidados especiales", "cuidados", true, primaryColor, secondaryTextColor)
+                    }
                 }
             }
 
