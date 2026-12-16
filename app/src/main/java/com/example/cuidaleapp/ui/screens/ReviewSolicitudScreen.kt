@@ -120,6 +120,50 @@ fun ReviewSolicitudScreen(
         onDispose { listener?.remove() }
     }
     var aceptando by remember(solicitud.id) { mutableStateOf(false) }
+    var mostrarContraoferta by remember(solicitud.id) { mutableStateOf(false) }
+    var enviandoContraoferta by remember(solicitud.id) { mutableStateOf(false) }
+    var montoContraoferta by remember(solicitud.id) { mutableStateOf("") }
+    val negociando = !isAccepted && solicitud.estado == "abierta" && solicitud.estadoAcuerdo == "negociando"
+    val puedeContraofertar = negociando && isAssignedCaregiver
+    if (mostrarContraoferta && puedeContraofertar) {
+        val monto = montoContraoferta.toLongOrNull()
+        AlertDialog(
+            onDismissRequest = { if (!enviandoContraoferta) mostrarContraoferta = false },
+            title = { Text("Contraoferta de valor por hora") },
+            text = {
+                OutlinedTextField(
+                    value = montoContraoferta,
+                    onValueChange = { montoContraoferta = it.filter(Char::isDigit).take(7) },
+                    enabled = !enviandoContraoferta,
+                    label = { Text("Valor por hora en pesos") },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = monto != null && monto > 0 && !enviandoContraoferta, onClick = {
+                    val valor = monto ?: return@TextButton
+                    enviandoContraoferta = true
+                    viewModel.proponerPrecio(solicitud.id, valor, solicitud.cuidadorNombre, solicitud.cuidadorFoto,
+                        onReady = {
+                            enviandoContraoferta = false
+                            mostrarContraoferta = false
+                            scope.launch { snackbarHostState.showSnackbar("Contraoferta enviada al representante.") }
+                        },
+                        onError = { mensaje ->
+                            enviandoContraoferta = false
+                            scope.launch { snackbarHostState.showSnackbar(mensaje) }
+                        }
+                    )
+                }) { Text("Enviar contraoferta") }
+            },
+            dismissButton = {
+                TextButton(enabled = !enviandoContraoferta, onClick = { mostrarContraoferta = false }) { Text("Cancelar") }
+            }
+        )
+    }
     // Una solicitud abierta sin cuidador asignado se postula; el representante elige entre los postulantes.
     val puedePostular = !isRepresentative && rolUsuario == "cuidador" &&
         solicitud.estado == "abierta" && solicitud.cuidadorUid.isNullOrBlank()
@@ -211,14 +255,28 @@ fun ReviewSolicitudScreen(
                                     Text(textoTermino, fontWeight = FontWeight.Bold)
                                 }
                             }
-                            val puedeAceptar = if (isRepresentative) {
-                                solicitud.estadoAcuerdo == "negociando" && !solicitud.acuerdoAceptadoRepresentante
+                            val puedeAceptar = negociando && if (isRepresentative) {
+                                solicitud.acuerdoAceptadoCuidador && !solicitud.acuerdoAceptadoRepresentante
                             } else {
-                                isAssignedCaregiver && solicitud.estado == "abierta" && !solicitud.acuerdoAceptadoCuidador
+                                isAssignedCaregiver && !solicitud.acuerdoAceptadoCuidador
+                            }
+                            if (puedeContraofertar) {
+                                OutlinedButton(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = !aceptando && !enviandoContraoferta,
+                                    onClick = {
+                                        montoContraoferta = solicitud.tarifaHora.toString()
+                                        mostrarContraoferta = true
+                                    }
+                                ) { Text("Contraofertar valor por hora") }
                             }
                             if (!isAccepted && puedeAceptar) {
                                 HardShadowButton(
-                                    text = if (aceptando) "Aceptando…" else "Aceptar propuesta",
+                                    text = when {
+                                        aceptando -> "Aceptando…"
+                                        isAssignedCaregiver && solicitud.periodoPrueba?.activo == true -> "Aceptar propuesta y período de prueba"
+                                        else -> "Aceptar propuesta"
+                                    },
                                     containerColor = primaryColor,
                                     contentColor = Color.White,
                                     enabled = !aceptando,
@@ -227,15 +285,10 @@ fun ReviewSolicitudScreen(
                                         aceptando = true
                                         viewModel.aceptarPrecio(
                                             solicitud.id,
+                                            tarifaEsperada = solicitud.tarifaHora,
                                             onReady = {
                                                 aceptando = false
-                                                if (isAssignedCaregiver && solicitud.periodoPrueba?.activo == true) {
-                                                    scope.launch {
-                                                        snackbarHostState.showSnackbar("Propuesta aceptada. Revisa las condiciones del período de prueba.")
-                                                    }
-                                                } else {
-                                                    onRedirectToRequests()
-                                                }
+                                                onRedirectToRequests()
                                             },
                                             onError = { mensaje ->
                                                 aceptando = false
@@ -538,7 +591,8 @@ fun ReviewSolicitudScreen(
                     habilitado = { false },
                     diasModificados = diasModificados,
                     diasCancelados = diasCancelados,
-                    mostrarFeriadosChile = true
+                    mostrarFeriadosChile = true,
+                    vigencia = HorarioUtils.vigenciaContrato(solicitud)
                 )
                 Spacer(Modifier.height(8.dp))
                 CalendarioLeyenda()
@@ -589,7 +643,6 @@ fun ReviewSolicitudScreen(
 
                 PrivacidadPanel(
                     accentColor = primaryColor,
-                    secondaryTextColor = secondaryTextColor,
                     isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
                     bloqueado = !puedeVerSalud
                 ) {
@@ -665,7 +718,6 @@ fun ReviewSolicitudScreen(
                     // Cuidado especial censurado: filas con relleno desenfocado.
                     PrivacidadPanel(
                         accentColor = primaryColor,
-                        secondaryTextColor = secondaryTextColor,
                         isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
                         bloqueado = true
                     ) {

@@ -16,6 +16,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -31,6 +34,7 @@ import com.example.cuidaleapp.models.Tarea
 import com.example.cuidaleapp.models.tiposCuidadosEspeciales
 import com.example.cuidaleapp.models.resumenClinico
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
+import kotlin.random.Random
 
 @Composable
 fun ProfileInfoRow(icon: ImageVector, label: String, value: String, isPublic: Boolean = true, showVisibilityIcon: Boolean = true) {
@@ -439,7 +443,6 @@ fun FullProfileDetailView(
                     Spacer(modifier = Modifier.height(16.dp))
                     PrivacidadPanel(
                         accentColor = accentColor,
-                        secondaryTextColor = secondaryTextColor,
                         isDark = customColors.isDark,
                         bloqueado = isBlurry,
                         titulo = "Información privada de salud y cuidados"
@@ -554,128 +557,108 @@ fun FilaCensurada(
     }
 }
 
-/**
- * Contenedor de información privada (salud + cuidados especiales).
- *
- * Si `bloqueado` es true, todo el contenido se difumina y encima se muestra,
- * centrado, un candado con un mensaje grande. Así, aunque se manipule el filtro
- * de desenfoque, solo se encontraría texto de relleno sin significado.
- */
+/** El aviso bloqueado se dibuja sin componer el contenido privado. */
 @Composable
 fun PrivacidadPanel(
     accentColor: Color,
-    secondaryTextColor: Color,
     isDark: Boolean,
     bloqueado: Boolean = false,
-    titulo: String = "Información privada",
-    mensaje: String = "Se habilita cuando tengas una solicitud de cuidado activa.",
+    titulo: String = stringResource(R.string.health_privacy_title),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val fondo = if (isDark) {
-        accentColor.copy(alpha = 0.10f)
-    } else {
-        accentColor.copy(alpha = 0.06f)
+    if (bloqueado) {
+        AvisoSaludPrivada(accentColor)
+        return
     }
-    val borde = accentColor.copy(alpha = if (bloqueado) 0.45f else 0.30f)
-    val radius = RoundedCornerShape(16.dp)
 
-    Box(
+    val fondo = accentColor.copy(alpha = if (isDark) 0.10f else 0.06f)
+    val radius = RoundedCornerShape(16.dp)
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(radius)
             .background(fondo)
-            .border(width = 1.dp, color = borde, shape = radius)
-            .then(if (bloqueado) Modifier.heightIn(min = 180.dp) else Modifier)
+            .border(1.dp, accentColor.copy(alpha = 0.30f), radius)
+            .padding(14.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp)
-                .then(if (bloqueado) Modifier.blur(6.dp) else Modifier)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    color = accentColor.copy(alpha = 0.16f),
-                    shape = CircleShape,
-                    modifier = Modifier.size(26.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (bloqueado) Icons.Default.Lock else Icons.Default.Shield,
-                            contentDescription = null,
-                            tint = accentColor,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = titulo,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = accentColor,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            if (bloqueado) {
-                // Relleno sin significado: simula que hay datos debajo del velo.
-                repeat(5) { indice ->
-                    Text(
-                        text = textoBasura("privado_$indice", 26 + (indice % 3) * 6),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = secondaryTextColor
-                    )
-                    Spacer(Modifier.height(10.dp))
-                }
-            } else {
-                content()
-            }
-        }
-
-        if (bloqueado) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(fondo.copy(alpha = 0.55f)),
-                contentAlignment = Alignment.Center
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Surface(
+                color = accentColor.copy(alpha = 0.16f),
+                shape = CircleShape,
+                modifier = Modifier.size(26.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Surface(
-                        color = accentColor.copy(alpha = 0.18f),
-                        shape = CircleShape,
-                        modifier = Modifier.size(52.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Lock,
-                                contentDescription = null,
-                                tint = accentColor,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "Información privada",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                        color = accentColor,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = mensaje,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = secondaryTextColor,
-                        textAlign = TextAlign.Center
-                    )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Shield, null, Modifier.size(15.dp), tint = accentColor)
                 }
             }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = titulo,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                color = accentColor,
+                modifier = Modifier.weight(1f)
+            )
         }
+        Spacer(Modifier.height(10.dp))
+        content()
+    }
+}
+
+@Composable
+private fun AvisoSaludPrivada(accentColor: Color) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(16.dp)
+    val glass = Brush.linearGradient(
+        listOf(colors.surface.copy(alpha = 0.86f), accentColor.copy(alpha = 0.24f),
+            colors.surface.copy(alpha = 0.72f))
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(glass)
+            .border(1.dp, accentColor.copy(alpha = 0.36f), shape)
+            .drawWithCache {
+                val random = Random(74)
+                val grain = List(360) {
+                    Offset(random.nextFloat() * size.width, random.nextFloat() * size.height)
+                }
+                val lightGrain = colors.onSurface.copy(alpha = 0.08f)
+                val softGrain = colors.surface.copy(alpha = 0.22f)
+                val radius = 0.65.dp.toPx()
+                onDrawBehind {
+                    grain.forEachIndexed { index, point ->
+                        drawCircle(if (index % 2 == 0) lightGrain else softGrain, radius, point)
+                    }
+                }
+            }
+            .padding(12.dp)
+            .background(colors.surface.copy(alpha = 0.96f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 16.dp, vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier.size(36.dp).background(accentColor.copy(alpha = 0.14f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.Lock, null, Modifier.size(19.dp), tint = colors.onSurface)
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = stringResource(R.string.health_privacy_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = colors.onSurface,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.health_privacy_message),
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurface,
+            textAlign = TextAlign.Center
+        )
     }
 }
 

@@ -415,7 +415,7 @@ fun PeriodoPruebaPanel(
                     }
                     if (prueba.cancelacion == null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(
+                            if (esRep) OutlinedButton(
                                 enabled = !ocupado && ext == null,
                                 onClick = { dialogo = "extender" },
                                 modifier = Modifier.weight(1f)
@@ -498,7 +498,7 @@ fun PeriodoPruebaPanel(
             onDismiss = { dialogo = null },
             onConfirmar = { extra -> ejecutar("cancelar_prueba", extra, "Cancelación registrada.") }
         )
-        "extender" -> if (prueba != null) ExtenderPruebaDialog(
+        "extender" -> if (esRep && prueba != null) ExtenderPruebaDialog(
             solicitud = sol,
             finEstimado = prueba.finEstimado,
             ocupado = ocupado,

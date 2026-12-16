@@ -105,8 +105,11 @@ fun FichaScreen(
     val secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant
     val panelBg = MaterialTheme.colorScheme.surface
 
-    LaunchedEffect(startInEditMode, isOnline) {
-        if (startInEditMode && isOnline) {
+    var entradaEdicionPendiente by remember(startInEditMode) { mutableStateOf(startInEditMode) }
+    val fichaListaParaEditar = state is FichaState.View || state is FichaState.NotFound
+    LaunchedEffect(entradaEdicionPendiente, isOnline, fichaListaParaEditar) {
+        if (entradaEdicionPendiente && isOnline && fichaListaParaEditar) {
+            entradaEdicionPendiente = false
             viewModel.startEditing()
         }
     }

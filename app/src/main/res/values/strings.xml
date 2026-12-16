@@ -20,7 +20,7 @@
     <string name="login_no_account"> ¿No tienes cuenta?  </string>
     <string name="login_register_here"> Regístrate aquí </string>
     <string name="login_welcome_back">¡Bienvenido!</string>
-    <string name="app_version">1.5</string>
+    <string name="app_version">2.0</string>
     <string name="google_client_id">397845476517-4uhbn38sqf9lhu5b8r075r3ns3glfful.apps.googleusercontent.com</string>
     <string name="common_loading">Cargando…</string>
 
@@ -420,7 +420,22 @@
     <string name="profile_stat_certificados">Certificados</string>
     <string name="profile_verified_cd">Teléfono verificado</string>
     <string name="profile_ficha_tap_to_expand">Toca tu ficha más abajo para ver el detalle</string>
-    <string name="profile_completion_title">Completitud del perfil</string>
+    <string name="profile_completion_title">Completar perfil</string>
+    <string name="profile_completion_caregiver">Ficha del cuidador</string>
+    <string name="profile_completion_family">Ficha del familiar</string>
+    <string name="profile_completion_progress">%1$d de %2$d pasos · %3$d%%</string>
+    <string name="profile_completion_step">%1$d. %2$s</string>
+    <string name="profile_completion_pending">Pendiente</string>
+    <string name="profile_completion_done">Completo</string>
+    <string name="profile_completion_open_form">Ir a completar mi ficha</string>
+    <string name="profile_step_training">Formación y área</string>
+    <string name="profile_step_presentation">Presentación personal</string>
+    <string name="profile_step_availability">Comunas y disponibilidad</string>
+    <string name="profile_step_certificates">Certificados y documentos</string>
+    <string name="profile_step_family_identity">Datos del familiar</string>
+    <string name="profile_step_family_location">Ubicación y dirección</string>
+    <string name="profile_step_family_care">Necesidades de cuidado</string>
+    <string name="profile_completion_certificates_warning">Los certificados son necesarios para alcanzar el 100 %. Mientras este requisito esté en etapa de aviso, puedes guardar y usar tu ficha.</string>
     <string name="profile_section_about">Acerca de mí</string>
     <string name="edit_profile_subtitle">Mantén tus datos al día</string>
     <string name="edit_profile_hint_lines">Escribe un elemento por línea</string>
@@ -1416,6 +1431,8 @@ María González | Residencia Luz | +56912345678 | Encargada | Buena conducta</s
 
     <!-- Cobro de turno -->
     <string name="cobro_finalizar_y_cobrar">FINALIZAR Y COBRAR</string>
+    <string name="turno_perdido">Turno perdido</string>
+    <string name="turno_iniciar">Iniciar turno</string>
     <string name="cobro_resumen_turno">RESUMEN DEL TURNO</string>
     <string name="cobro_horas">Horas</string>
     <string name="cobro_horas_placeholder">Ej: 8</string>
@@ -1748,4 +1765,6 @@ María González | Residencia Luz | +56912345678 | Encargada | Buena conducta</s
     <string name="media_picker_empty_photos">No hay ninguna foto para enviar</string>
     <string name="media_picker_empty_videos">No hay ningún video para enviar</string>
     <string name="medication_not_administered_at">No administrado a las %1$s</string>
+    <string name="health_privacy_title">Información privada</string>
+    <string name="health_privacy_message">Podrás ver estos datos cuando el cuidador y el representante hayan aceptado la solicitud y el acuerdo esté activo.</string>
 </resources>

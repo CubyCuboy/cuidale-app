@@ -17,6 +17,11 @@ import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import kotlin.math.roundToLong
 
+data class VigenciaContrato(val inicio: LocalDate? = null, val fin: LocalDate? = null) {
+    operator fun contains(dia: LocalDate): Boolean =
+        (inicio == null || dia >= inicio) && (fin == null || dia <= fin)
+}
+
 data class FeriadoInfo(
     val fecha: LocalDate,
     val nombre: String,
@@ -309,6 +314,17 @@ object HorarioUtils {
      * 2. Modificaciones aceptadas (NUEVO_PATRON_PERMANENTE -> SEMANA_ESPECIAL -> DIA_PUNTUAL).
      * 3. Reglas de feriados en Chile (irrenunciables bloqueados por defecto, comunes configurables).
      */
+    fun vigenciaContrato(solicitud: SolicitudCuidado): VigenciaContrato {
+        val tipo = solicitud.resolvedTipoDuracion()
+        val dias = if (tipo == TipoDuracion.TEMPORAL_CORTO) {
+            solicitud.diasPlanificados.mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }
+        } else emptyList()
+        val inicio = timestampToLocalDate(solicitud.fechaInicio) ?: dias.minOrNull()
+        val fin = solicitud.fechaEfectivaTermino?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?: if (tipo == TipoDuracion.INDEFINIDO) null else timestampToLocalDate(solicitud.fechaFin) ?: dias.maxOrNull()
+        return VigenciaContrato(inicio, fin)
+    }
+
     fun proyectarTurnos(
         solicitud: SolicitudCuidado,
         desde: LocalDate,
@@ -316,9 +332,7 @@ object HorarioUtils {
     ): List<TurnoProyectado> {
         if (hasta.isBefore(desde)) return emptyList()
         val tipo = solicitud.resolvedTipoDuracion()
-        val inicioContrato = timestampToLocalDate(solicitud.fechaInicio)
-        val finContrato = solicitud.fechaEfectivaTermino?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            ?: if (tipo == TipoDuracion.INDEFINIDO) null else timestampToLocalDate(solicitud.fechaFin)
+        val (inicioContrato, finContrato) = vigenciaContrato(solicitud)
         val (defEntrada, defSalida) = extraerHorasDeHorarioStr(solicitud.horarioStr)
         val patronBase = solicitud.patronSemanal ?: PatronSemanal(emptyList(), defEntrada, defSalida)
         val modsAceptadas = solicitud.modificaciones.filter { it.estado == "ACEPTADO" }

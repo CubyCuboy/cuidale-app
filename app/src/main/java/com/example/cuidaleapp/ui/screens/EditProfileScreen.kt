@@ -65,6 +65,7 @@ fun EditProfileScreen(
     onNavigateBack: () -> Unit
 ) {
     val userData by viewModel.userData.collectAsState()
+    val esCuidador = userData.rol == "cuidador"
     val remoteState by viewModel.remoteState.collectAsState()
     val isOnline by ConnectivityObserver.isOnline.collectAsState()
     val scrollState = rememberScrollState()
@@ -78,12 +79,6 @@ fun EditProfileScreen(
     var region by remember { mutableStateOf("") }
     var comuna by remember { mutableStateOf("") }
     var descripcion by remember { mutableStateOf("") }
-
-    var fechaNacimiento by remember { mutableStateOf(userData.fechaNacimiento) }
-    var valorHoraReferencial by remember { mutableStateOf(userData.valorHoraReferencial) }
-    var formacionTexto by remember { mutableStateOf(formacionesATexto(userData.formacionAcademica)) }
-    var experienciaTexto by remember { mutableStateOf(experienciasATexto(userData.experienciasLaborales)) }
-    var referenciasTexto by remember { mutableStateOf(referenciasATexto(userData.referenciasLaborales)) }
 
     LaunchedEffect(userData) {
         if (userData.uid.isNotEmpty() && remoteState !is ProfileViewModel.RemoteState.Loading) {
@@ -144,7 +139,7 @@ fun EditProfileScreen(
     val customColors = CuidaleThemeExtras.customColors
     val shadowPalette = CuidaleThemeExtras.shadows
     val textColor = MaterialTheme.colorScheme.onSurface
-    val accentColor = if (userData.rol == "cuidador") MaterialTheme.colorScheme.primary else customColors.successStrong
+    val accentColor = if (esCuidador) MaterialTheme.colorScheme.primary else customColors.successStrong
 
     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
     val isImeVisible = imeBottom > 0
@@ -432,99 +427,20 @@ fun EditProfileScreen(
 
                     Column {
                         CuidaleTextField(
-                            value = descripcion, 
-                            onValueChange = { if(it.length <= 300) descripcion = it }, 
-                            placeholder = stringResource(R.string.edit_profile_placeholder_about), 
-                            modifier = Modifier.height(140.dp), 
-                            singleLine = false, 
+                            value = descripcion,
+                            onValueChange = { if(it.length <= 300) descripcion = it },
+                            placeholder = stringResource(R.string.edit_profile_placeholder_about),
+                            modifier = Modifier.height(140.dp),
+                            singleLine = false,
                             enabled = !isLoading && isOnline
                         )
                         Text(
                             stringResource(R.string.edit_profile_char_count, descripcion.length),
-                            style = MaterialTheme.typography.labelSmall, 
-                            color = textColor.copy(alpha = 0.4f), 
-                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp), 
+                            style = MaterialTheme.typography.labelSmall,
+                            color = textColor.copy(alpha = 0.4f),
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                             textAlign = TextAlign.End
                         )
-                    }
-
-                    if (userData.rol == "cuidador") {
-                        HorizontalDivider(color = textColor.copy(alpha = 0.08f))
-                        EditSectionHeader(icon = Icons.Default.Badge, title = stringResource(R.string.edit_profile_section_caregiver), subtitle = stringResource(R.string.edit_profile_subsection_caregiver), accentColor = accentColor)
-
-                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            EditFieldWrapper(label = stringResource(R.string.edit_profile_label_birthdate), optional = true) {
-                                CuidaleTextField(
-                                    value = fechaNacimiento,
-                                    onValueChange = { if (it.length <= 10) fechaNacimiento = it },
-                                    placeholder = stringResource(R.string.edit_profile_placeholder_birthdate_example),
-                                    enabled = !isLoading && isOnline
-                                )
-                            }
-                            Text(stringResource(R.string.edit_profile_age_visible, com.example.cuidaleapp.ui.components.calcularEdad(fechaNacimiento)), style = MaterialTheme.typography.labelSmall, color = textColor.copy(alpha = 0.6f))
-
-
-
-                            EditFieldWrapper(label = stringResource(R.string.edit_profile_label_hourly_rate), optional = true) {
-                                CuidaleTextField(
-                                    value = if (valorHoraReferencial > 0) valorHoraReferencial.toString() else "",
-                                    onValueChange = { valorHoraReferencial = it.filter(Char::isDigit).take(6).toIntOrNull() ?: 0 },
-                                    placeholder = stringResource(R.string.edit_profile_placeholder_hourly_rate_example),
-                                    enabled = !isLoading && isOnline
-                                )
-                            }
-
-                            EditFieldWrapper(label = stringResource(R.string.edit_profile_label_education), optional = true) {
-                                CuidaleTextField(
-                                    value = formacionTexto,
-                                    onValueChange = { formacionTexto = it },
-                                    placeholder = stringResource(R.string.edit_profile_placeholder_education_example),
-                                    singleLine = false,
-                                    modifier = Modifier.height(110.dp),
-                                    enabled = !isLoading && isOnline
-                                )
-                                Text(
-                                    stringResource(R.string.edit_profile_hint_lines),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 6.dp)
-                                )
-                            }
-
-                            EditFieldWrapper(label = stringResource(R.string.edit_profile_label_experience), optional = true) {
-                                CuidaleTextField(
-                                    value = experienciaTexto,
-                                    onValueChange = { experienciaTexto = it },
-                                    placeholder = stringResource(R.string.edit_profile_placeholder_experience_example),
-                                    singleLine = false,
-                                    modifier = Modifier.height(120.dp),
-                                    enabled = !isLoading && isOnline
-                                )
-                                Text(
-                                    stringResource(R.string.edit_profile_hint_lines),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 6.dp)
-                                )
-                            }
-
-                            EditFieldWrapper(label = stringResource(R.string.edit_profile_label_references), optional = true) {
-                                CuidaleTextField(
-                                    value = referenciasTexto,
-                                    onValueChange = { referenciasTexto = it },
-                                    placeholder = stringResource(R.string.edit_profile_placeholder_references_example),
-                                    singleLine = false,
-                                    modifier = Modifier.height(110.dp),
-                                    enabled = !isLoading && isOnline
-                                )
-                                Text(
-                                    stringResource(R.string.edit_profile_hint_lines),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 6.dp)
-                                )
-                            }
-                        }
                     }
 
                     Spacer(modifier = Modifier.height(24.dp))
@@ -582,12 +498,7 @@ fun EditProfileScreen(
                                     telefono = telefono,
                                     region = region,
                                     comuna = comuna,
-                                    descripcion = descripcion,
-                                    fechaNacimiento = fechaNacimiento.trim(),
-                                    valorHoraReferencial = valorHoraReferencial,
-                                    formacionAcademica = parseFormaciones(formacionTexto),
-                                    experienciasLaborales = parseExperiencias(experienciaTexto),
-                                    referenciasLaborales = parseReferencias(referenciasTexto)
+                                    descripcion = descripcion
                                 ),
                                 pendingPhotoUri,
                                 pendingDeletePhoto
@@ -679,21 +590,6 @@ fun EditFieldWrapper(
     }
 }
 
-private fun formacionesATexto(list: List<com.example.cuidaleapp.models.FormacionAcademica>): String =
-    list.joinToString("\n") { f ->
-        listOf(f.titulo, f.institucion, f.anioInicio, f.anioFin).joinToString(" | ")
-    }
-
-private fun experienciasATexto(list: List<com.example.cuidaleapp.models.ExperienciaLaboral>): String =
-    list.joinToString("\n") { e ->
-        listOf(e.cargo, e.empresa, e.desde, e.hasta, e.tiempoExperiencia, e.descripcion).joinToString(" | ")
-    }
-
-private fun referenciasATexto(list: List<com.example.cuidaleapp.models.ReferenciaLaboral>): String =
-    list.joinToString("\n") { r ->
-        listOf(r.nombre, r.empresa, r.telefono, r.cargo, r.detalle).joinToString(" | ")
-    }
-
 @Composable
 private fun Modifier.bringIntoViewOnFocus(): Modifier {
     val requester = remember { BringIntoViewRequester() }
@@ -702,39 +598,3 @@ private fun Modifier.bringIntoViewOnFocus(): Modifier {
         .bringIntoViewRequester(requester)
         .onFocusChanged { if (it.isFocused) scope.launch { requester.bringIntoView() } }
 }
-
-private fun parseFormaciones(text: String): List<com.example.cuidaleapp.models.FormacionAcademica> =
-    text.lines().filter { it.isNotBlank() }.map { line ->
-        val p = line.split("|").map { it.trim() }
-        com.example.cuidaleapp.models.FormacionAcademica(
-            titulo = p.getOrNull(0) ?: "",
-            institucion = p.getOrNull(1) ?: "",
-            anioInicio = p.getOrNull(2) ?: "",
-            anioFin = p.getOrNull(3) ?: ""
-        )
-    }
-
-private fun parseExperiencias(text: String): List<com.example.cuidaleapp.models.ExperienciaLaboral> =
-    text.lines().filter { it.isNotBlank() }.map { line ->
-        val p = line.split("|").map { it.trim() }
-        com.example.cuidaleapp.models.ExperienciaLaboral(
-            cargo = p.getOrNull(0) ?: "",
-            empresa = p.getOrNull(1) ?: "",
-            desde = p.getOrNull(2) ?: "",
-            hasta = p.getOrNull(3) ?: "",
-            tiempoExperiencia = p.getOrNull(4) ?: "",
-            descripcion = p.getOrNull(5) ?: ""
-        )
-    }
-
-private fun parseReferencias(text: String): List<com.example.cuidaleapp.models.ReferenciaLaboral> =
-    text.lines().filter { it.isNotBlank() }.map { line ->
-        val p = line.split("|").map { it.trim() }
-        com.example.cuidaleapp.models.ReferenciaLaboral(
-            nombre = p.getOrNull(0) ?: "",
-            empresa = p.getOrNull(1) ?: "",
-            telefono = p.getOrNull(2) ?: "",
-            cargo = p.getOrNull(3) ?: "",
-            detalle = p.getOrNull(4) ?: ""
-        )
-    }

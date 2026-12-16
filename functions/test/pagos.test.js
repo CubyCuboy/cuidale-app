@@ -293,7 +293,7 @@ async function cerrarTurnoRegistrado({ atraso = 0, incluirFaltas = false, minuto
   }).format(new Date());
   const programar = {
     solicitudId: SOL, accion: "proponer_horario", fecha: hoy, alcance: "semana", frecuencia: "turno",
-    turnos: [{ dia: hoy, entrada: "00:00", salida: "20:00" }]
+    turnos: [{ dia: hoy, entrada: "00:01", salida: "00:00" }]
   };
   await assert.rejects(call(P.iniciarCobroTurno, CUI, { solicitudId: SOL, accion: "iniciar" }), /turno aceptado/);
   await assert.rejects(call(P.iniciarCobroTurno, CUI, programar), { code: "permission-denied" });
@@ -317,11 +317,49 @@ async function cerrarTurnoRegistrado({ atraso = 0, incluirFaltas = false, minuto
     store.set(registros + "b", { tareaId: "obligatoria", fecha: turno.fecha, completada: true, completadaPor: CUI });
   }
   const cerrar = { solicitudId: SOL, accion: "cerrar", horas: 15 };
+  await assert.rejects(call(P.iniciarCobroTurno, REP, cerrar), { code: "permission-denied" });
+  await assert.rejects(call(P.iniciarCobroTurno, "tercero", cerrar), { code: "permission-denied" });
   const cobro = await call(P.iniciarCobroTurno, CUI, cerrar);
+  assert.equal(store.get("informes_servicios/" + cobro.cobroId).representanteUid, REP);
   assert.equal((await call(P.iniciarCobroTurno, CUI, cerrar)).cobroId, cobro.cobroId);
   assert.equal(notifs(REP).filter((tipo) => tipo === "turno_finalizado").length, 1);
   return cobro.cobroId;
 }
+
+test("Turno registrado: solo permite iniciar el turno agendado para hoy en Chile", async () => {
+  const horario = { representanteUid: REP, cuidadorUid: CUI };
+  const turno = { entrada: "00:01", salida: "00:00", tarifaHora: 6000, frecuencia: "turno" };
+  const ruta = "horarios_contrato/" + SOL;
+  store.set(ruta, { ...horario, turnos: { [masDias(-1)]: turno, [masDias(1)]: turno } });
+  assert.equal((await accion(CUI, "consultar")).estado, "sin_turno");
+  await assert.rejects(accion(CUI, "iniciar"), /Hoy no tienes un turno/);
+  assert.equal(store.has("turnos_en_curso/" + SOL), false);
+
+  store.set(ruta, { ...horario, turnos: { [hoyCL()]: turno } });
+  assert.equal((await accion(CUI, "consultar")).estado, "programado");
+  await assert.rejects(accion(CUI, "iniciar", { fechaEsperada: masDias(-1) }), /Cambió la fecha/);
+  assert.equal((await accion(CUI, "iniciar", { fechaEsperada: hoyCL() })).fecha, hoyCL());
+});
+
+test("Turno registrado: vence a la salida local y conserva un turno iniciado", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-16T19:14:00Z") });
+  const ruta = "horarios_contrato/" + SOL;
+  const fecha = hoyCL();
+  store.set(ruta, { representanteUid: REP, cuidadorUid: CUI, turnos: {
+    [fecha]: { entrada: "08:00", salida: "16:15", tarifaHora: 6000, frecuencia: "turno" }
+  } });
+  assert.equal((await accion(CUI, "consultar")).estado, "programado");
+  t.mock.timers.tick(60_000);
+  assert.equal((await accion(CUI, "consultar")).estado, "perdido");
+  await assert.rejects(accion(CUI, "iniciar"), /Turno perdido/);
+  t.mock.timers.tick(135 * 60_000); // 18:30 en Chile.
+  assert.equal((await accion(CUI, "consultar")).estado, "perdido");
+  await assert.rejects(accion(CUI, "iniciar"), /Turno perdido/);
+  assert.equal(store.has("turnos_en_curso/" + SOL), false);
+  store.set("turnos_en_curso/" + SOL, { cuidadorUid: CUI, representanteUid: REP, fecha });
+  assert.equal((await accion(CUI, "consultar")).estado, "en_curso");
+  assert.equal((await accion(CUI, "iniciar")).estado, "en_curso");
+});
 
 test("Turno registrado: cobra minutos reales y conserva el contrato al pagar", async () => {
   const cobroId = await cerrarTurnoRegistrado();
@@ -747,7 +785,7 @@ const moverInicioPrueba = (dias) => store.set(`solicitudes/${SOL}`, {
   ...store.get(`solicitudes/${SOL}`), prueba: { ...prueba(), inicio: masDias(dias) }
 });
 
-test("Propuesta dirigida: el cuidador asignado la acepta y luego inicia la prueba por separado", async () => {
+test("Propuesta dirigida: el cuidador acepta el contrato y la prueba de forma atómica", async () => {
   const ruta = `solicitudes/${SOL}`;
   conPrueba(3, {
     estado: "abierta", estadoAcuerdo: "negociando",
@@ -762,10 +800,11 @@ test("Propuesta dirigida: el cuidador asignado la acepta y luego inicia la prueb
   assert.equal(store.get(ruta).estadoAcuerdo, "acordado");
   assert.equal(store.get(ruta).propuestaPrecio, 9000);
   assert.equal(store.get(ruta).periodoPrueba.cantidad, 3);
-  assert.equal(prueba(), undefined);
-  assert.equal((await accion(CUI, "aceptar_propuesta")).estado, "cerrada");
-  await accion(CUI, "aceptar_prueba");
   assert.equal(prueba().estado, "en_curso");
+  const aceptada = prueba();
+  assert.equal((await accion(CUI, "aceptar_propuesta")).estado, "cerrada");
+  assert.deepEqual(prueba(), aceptada);
+  assert.equal([...store.keys()].filter((path) => path.startsWith(ruta + "/prueba_eventos/")).length, 1);
 });
 
 test("Propuesta: una contraoferta del cuidador espera al representante", async () => {
@@ -776,7 +815,10 @@ test("Propuesta: una contraoferta del cuidador espera al representante", async (
   });
   assert.equal((await accion(CUI, "aceptar_propuesta")).estado, "abierta");
   assert.equal(store.get(ruta).acuerdoAceptadoRepresentante, false);
-  assert.equal((await accion(REP, "aceptar_propuesta")).estado, "cerrada");
+  assert.equal(prueba(), undefined);
+  await assert.rejects(accion(REP, "aceptar_propuesta", { tarifaEsperada: 8000 }), { code: "failed-precondition" });
+  assert.equal((await accion(REP, "aceptar_propuesta", { tarifaEsperada: 9000 })).estado, "cerrada");
+  assert.equal(prueba().estado, "en_curso");
 });
 
 test("Prueba: el cuidador acepta las condiciones y recién ahí puede iniciar turnos", async () => {
@@ -907,8 +949,10 @@ test("Prueba: un contrato eventual se extiende con días adicionales que cuentan
     fechaFin: `${masDias(3)}T16:00:00.000Z` });
   await accion(CUI, "aceptar_prueba");
   const diasExtra = [masDias(8), masDias(9), masDias(10)];
-  await accion(CUI, "proponer_extension_prueba", { diasExtra, finEstimado: masDias(10) });
-  await accion(REP, "responder_extension_prueba", { propuestaId: prueba().extension.id, acepta: true });
+  await assert.rejects(accion(CUI, "proponer_extension_prueba", { diasExtra }), { code: "permission-denied" });
+  await assert.rejects(accion("tercero", "proponer_extension_prueba", { diasExtra }), { code: "permission-denied" });
+  await accion(REP, "proponer_extension_prueba", { diasExtra, finEstimado: masDias(10) });
+  await accion(CUI, "responder_extension_prueba", { propuestaId: prueba().extension.id, acepta: true });
   const sol = store.get(`solicitudes/${SOL}`);
   assert.equal(sol.prueba.cantidad, 6);
   assert.deepEqual(sol.diasPlanificados, [masDias(1), masDias(2), masDias(3), ...diasExtra]);

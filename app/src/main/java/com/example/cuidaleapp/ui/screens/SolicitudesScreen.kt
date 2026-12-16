@@ -42,6 +42,10 @@ import com.example.cuidaleapp.viewmodel.SolicitudViewModel
 import com.example.cuidaleapp.utils.ConnectivityObserver
 import com.example.cuidaleapp.utils.HorarioUtils
 import androidx.compose.ui.res.stringResource
+import com.example.cuidaleapp.utils.FirebaseFunctionsApi
+import com.example.cuidaleapp.utils.MarcacionTurno
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -213,7 +217,6 @@ fun SolicitudesScreen(
                         isOnline = isOnline,
                         onViewDetails = onViewActiveService,
                         onViewTasks = onViewTasks,
-                        onFinalizarYCobrar = onViewTasks,
                         onCancelPostulacion = { if (isOnline) viewModel.eliminarPostulacionPorId(it) },
                         onNavigateToHorarios = onNavigateToHorarios,
                         onDarResena = onDarResena
@@ -323,7 +326,15 @@ private fun RepresentanteRequestsLayout(
                     }
                     val applicants = postulacionesMap[sol.id]?.filter { it.estado == "pendiente" } ?: emptyList()
                     val horario by observarHorarioContrato(if (sol.estado == "cerrada") sol.id else "")
-                    val diaLibre = sol.estado == "cerrada" && horario.esDiaLibre(sol, HorarioUtils.hoyChile())
+                    val ahora = recordarHoraChile()
+                    val hoy = ahora.toLocalDate()
+                    val jornada = observarJornada(if (sol.estado == "cerrada") sol.id else "")
+                    val estadoHoy = when (jornada?.estadoDelDia(hoy)) {
+                        "en_curso" -> EstadoMarcacion.EN_TURNO
+                        "cerrado" -> EstadoMarcacion.TERMINADO
+                        else -> if (jornada == null) null else horario.turnos[hoy.toString()]?.estadoMarcacion(hoy, ahora)
+                    }
+                    val diaLibre = sol.estado == "cerrada" && horario.esDiaLibre(sol, hoy)
                     
                     BaseSolicitudCard(
                         title = HorarioUtils.labelTipoDuracion(sol.resolvedTipoDuracion().name),
@@ -332,17 +343,19 @@ private fun RepresentanteRequestsLayout(
                         status = when {
                             sol.estado == "abierta" -> stringResource(R.string.solicitudes_estado_pendiente)
                             sol.estado == "cerrada" && sol.periodoPrueba?.activo == true && sol.prueba == null -> "Prueba por aceptar"
-                            sol.estado == "cerrada" && sol.prueba?.estado == "en_curso" -> "En prueba"
                             sol.estado == "cerrada" && sol.estadoAcuerdo.isNotBlank() && sol.estadoAcuerdo != "acordado" -> "Acuerdo pendiente"
+                            estadoHoy == EstadoMarcacion.EN_TURNO -> estadoHoy.etiqueta
+                            sol.estado == "cerrada" && hoy !in HorarioUtils.vigenciaContrato(sol) -> "Fuera del contrato"
+                            estadoHoy != null -> estadoHoy.etiqueta
                             sol.estado == "cerrada" && diaLibre -> "Día libre"
                             sol.estado == "cerrada" -> stringResource(R.string.solicitudes_estado_activa)
                             else -> sol.estado.replaceFirstChar { it.uppercase() }
                         },
                         statusColor = when {
                             sol.estado == "cerrada" && sol.periodoPrueba?.activo == true && sol.prueba == null -> CuidaleThemeExtras.customColors.warning
-                            sol.estado == "cerrada" && sol.prueba?.estado == "en_curso" -> MaterialTheme.colorScheme.tertiary
                             sol.estado == "abierta" || (sol.estado == "cerrada" &&
                                 sol.estadoAcuerdo.isNotBlank() && sol.estadoAcuerdo != "acordado") -> CuidaleThemeExtras.customColors.warning
+                            estadoHoy != null -> estadoHoy.color()
                             sol.estado == "cerrada" && diaLibre -> MaterialTheme.colorScheme.onSurfaceVariant
                             sol.estado == "cerrada" -> MaterialTheme.colorScheme.primary
                             sol.estado in setOf("cancelada", "rechazada") -> MaterialTheme.colorScheme.error
@@ -446,7 +459,6 @@ fun CuidadorRequestsContent(
     isOnline: Boolean = true,
     onViewDetails: (SolicitudCuidado) -> Unit,
     onViewTasks: (SolicitudCuidado) -> Unit,
-    onFinalizarYCobrar: (SolicitudCuidado) -> Unit,
     onCancelPostulacion: (String) -> Unit,
     onNavigateToHorarios: (SolicitudCuidado) -> Unit,
     onDarResena: (SolicitudCuidado) -> Unit = {}
@@ -456,29 +468,62 @@ fun CuidadorRequestsContent(
             item { Text(stringResource(R.string.solicitudes_servicios_activos), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground) }
             items(solicitudesAceptadas, key = { it.id }) { sol ->
                 val horario by observarHorarioContrato(sol.id)
-                val diaLibre = horario.esDiaLibre(sol, HorarioUtils.hoyChile())
+                val ahoraTurno = recordarHoraChile()
+                val hoy = ahoraTurno.toLocalDate()
+                val diaLibre = horario.esDiaLibre(sol, hoy)
+                val context = LocalContext.current
+                val scope = rememberCoroutineScope()
+                var turno by remember(sol.id) { mutableStateOf<MarcacionTurno?>(null) }
+                var iniciando by remember(sol.id) { mutableStateOf(false) }
+                val acuerdoOk = sol.estadoAcuerdo.isBlank() || sol.estadoAcuerdo == "acordado"
+                LaunchedEffect(sol.id, isOnline, acuerdoOk, horario.turnos, ahoraTurno) {
+                    turno = if (isOnline && acuerdoOk) {
+                        try {
+                            FirebaseFunctionsApi.registrarTurno(sol.id, "consultar")
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                    } else null
+                }
+                val estadoMarcacion = when (turno?.estado) {
+                    "en_curso" -> EstadoMarcacion.EN_TURNO
+                    "cerrado" -> EstadoMarcacion.TERMINADO
+                    "perdido" -> EstadoMarcacion.PERDIDO
+                    else -> horario.turnos[hoy.toString()]?.estadoMarcacion(hoy, ahoraTurno)
+                }
+                val pruebaPendiente = sol.periodoPrueba?.activo == true && sol.prueba == null
                 BaseSolicitudCard(
                     title = sol.nombrePaciente,
                     subtitle = sol.horarioStr,
                     imageUrl = sol.fotoPaciente,
                     representanteFoto = representantesFotos[sol.representanteUid] ?: "",
                     status = when {
-                        sol.periodoPrueba?.activo == true && sol.prueba == null -> "Acepta la prueba"
-                        sol.estadoAcuerdo.isNotBlank() && sol.estadoAcuerdo != "acordado" -> "Acuerdo pendiente"
-                        sol.prueba?.estado == "en_curso" -> "En prueba"
+                        !acuerdoOk -> "Acuerdo pendiente"
+                        pruebaPendiente -> "Prueba por aceptar"
+                        estadoMarcacion == EstadoMarcacion.EN_TURNO -> estadoMarcacion.etiqueta
+                        hoy !in HorarioUtils.vigenciaContrato(sol) -> "Fuera del contrato"
+                        estadoMarcacion != null -> estadoMarcacion.etiqueta
                         diaLibre -> "Día libre"
-                        else -> stringResource(R.string.solicitudes_estado_en_curso)
+                        else -> "Pendiente de confirmar horario"
                     },
                     statusColor = when {
-                        sol.periodoPrueba?.activo == true && sol.prueba == null -> CuidaleThemeExtras.customColors.warning
-                        sol.prueba?.estado == "en_curso" -> MaterialTheme.colorScheme.tertiary
-                        sol.estadoAcuerdo.isNotBlank() && sol.estadoAcuerdo != "acordado" -> CuidaleThemeExtras.customColors.warning
-                        diaLibre -> MaterialTheme.colorScheme.onSurfaceVariant
-                        else -> MaterialTheme.colorScheme.primary
+                        !acuerdoOk || pruebaPendiente -> CuidaleThemeExtras.customColors.warning
+                        else -> estadoMarcacion?.color() ?: MaterialTheme.colorScheme.onSurfaceVariant
                     }
                 ) {
+                    if (estadoMarcacion == EstadoMarcacion.ATRASADO || estadoMarcacion == EstadoMarcacion.PERDIDO) {
+                        horario.turnos[hoy.toString()]?.let { previsto ->
+                            val atraso = formatoAtraso(previsto.minutosDeAtraso(hoy, ahoraTurno))
+                            Text(
+                                if (estadoMarcacion == EstadoMarcacion.PERDIDO) "Atraso al cierre: $atraso" else "Atraso: $atraso",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = estadoMarcacion.color()
+                            )
+                        }
+                    }
                     SolicitudHorarioResumenBadges(solicitud = sol)
-                    val acuerdoOk = sol.estadoAcuerdo.isBlank() || sol.estadoAcuerdo == "acordado"
                     if (sol.tarifaHora > 0L) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                             Icon(Icons.Default.AttachMoney, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
@@ -492,7 +537,7 @@ fun CuidadorRequestsContent(
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CompactRequestAction(text = stringResource(R.string.solicitudes_tareas), modifier = Modifier.weight(1f), icon = Icons.AutoMirrored.Filled.Assignment, primary = true, enabled = isOnline && acuerdoOk && !diaLibre) { onViewTasks(sol) }
+                        CompactRequestAction(text = stringResource(R.string.solicitudes_tareas), modifier = Modifier.weight(1f), icon = Icons.AutoMirrored.Filled.Assignment, primary = true, enabled = isOnline && acuerdoOk && (!diaLibre || turno?.estado == "en_curso")) { onViewTasks(sol) }
                         CompactRequestAction(text = stringResource(R.string.solicitudes_detalles), modifier = Modifier.weight(1f), icon = Icons.Default.Info, containerColor = CuidaleThemeExtras.buttonDetallesContainer, contentColor = CuidaleThemeExtras.buttonDetallesContent) { onViewDetails(sol) }
                     }
                     CompactRequestAction(text = "Horarios y turnos", modifier = Modifier.fillMaxWidth(), icon = Icons.Default.Schedule, containerColor = CuidaleThemeExtras.buttonHorariosContainer, contentColor = CuidaleThemeExtras.buttonHorariosContent) {
@@ -507,16 +552,42 @@ fun CuidadorRequestsContent(
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    HardShadowButton(
-                        text = stringResource(R.string.cobro_finalizar_y_cobrar),
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = Color.White,
-                        shadowColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f),
-                        icon = Icons.Default.Check,
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        enabled = !diaLibre && isOnline && sol.tarifaHora > 0L && acuerdoOk,
-                        onClick = { onFinalizarYCobrar(sol) }
-                    )
+                    if (turno?.estado != "en_curso" && turno?.estado != "cerrado") {
+                        val perdido = estadoMarcacion == EstadoMarcacion.PERDIDO
+                        val fechaProgramada = turno?.takeIf { it.estado == "programado" }?.fecha
+                        HardShadowButton(
+                            text = stringResource(if (perdido) R.string.turno_perdido else R.string.turno_iniciar),
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            shadowColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f),
+                            icon = Icons.Default.PlayArrow,
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            enabled = !perdido && !iniciando && !diaLibre && isOnline && acuerdoOk &&
+                                fechaProgramada == hoy.toString() &&
+                                (sol.periodoPrueba?.activo != true || sol.prueba != null),
+                            onClick = {
+                                if (fechaProgramada == HorarioUtils.hoyChile().toString()) {
+                                    iniciando = true
+                                    scope.launch {
+                                        try {
+                                            turno = FirebaseFunctionsApi.registrarTurno(
+                                                sol.id, "iniciar", fechaEsperada = fechaProgramada
+                                            )
+                                            onViewTasks(sol)
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            android.widget.Toast.makeText(context,
+                                                e.localizedMessage ?: "No se pudo iniciar el turno.",
+                                                android.widget.Toast.LENGTH_LONG).show()
+                                        } finally {
+                                            iniciando = false
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }

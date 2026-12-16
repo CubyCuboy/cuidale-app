@@ -257,6 +257,7 @@ fun CalendarioLeyenda(modifier: Modifier = Modifier) {
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Las fechas achuradas con un guion están fuera del contrato.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             Text("Referencias del calendario", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = colors.onSurfaceVariant)
             Row(
                 modifier = Modifier.fillMaxWidth(),

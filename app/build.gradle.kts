@@ -32,8 +32,8 @@ android {
         applicationId = "com.example.cuidaleapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 150
-        versionName = "1.5"
+        versionCode = 200
+        versionName = "2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         resValue("string", "mapbox_access_token", mapboxToken)

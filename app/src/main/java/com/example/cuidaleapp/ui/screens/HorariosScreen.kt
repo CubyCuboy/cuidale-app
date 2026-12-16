@@ -97,12 +97,15 @@ fun HorariosScreen(
         }
     }
 
+    val vigencia = HorarioUtils.vigenciaContrato(sol)
     val horario by observarHorarioContrato(sol.id)
-    val turnosReales by remember(sol.id) {
-        solicitudViewModel.observarTurnosContrato(sol.id)
+    val turnosReales by remember(sol.id, sol.representanteUid, sol.cuidadorUid, currentUserId) {
+        solicitudViewModel.observarTurnosContrato(sol)
     }.collectAsState(initial = emptyList())
 
-    val hoy = remember { HorarioUtils.hoyChile() }
+    val ahora = recordarHoraChile()
+    val hoy = ahora.toLocalDate()
+    val jornada = observarJornada(sol.id)
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val customColors = CuidaleThemeExtras.customColors
@@ -158,11 +161,11 @@ fun HorariosScreen(
     val proyPorFecha = remember(turnosProyectadosCal) { turnosProyectadosCal.associateBy { it.fecha } }
 
     // Si hay turnos aceptados en `horarios_contrato`, los incluimos como activos para la visualización
-    val fechasActivasCal = remember(turnosProyectadosCal, horario, inicioCal, finCal) {
+    val fechasActivasCal = remember(turnosProyectadosCal, horario, inicioCal, finCal, vigencia) {
         val proyActivos = turnosProyectadosCal.filter { it.esLaborable }.map { it.fecha }.toSet()
         val contratoActivos = horario.turnos.keys
             .mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }
-            .filter { !it.isBefore(inicioCal) && !it.isAfter(finCal) }
+            .filter { it in vigencia && !it.isBefore(inicioCal) && !it.isAfter(finCal) }
             .toSet()
         if (horario.tieneAgendaAprobada()) contratoActivos else proyActivos
     }
@@ -178,6 +181,17 @@ fun HorariosScreen(
         val reales = turnosReales.mapNotNull { runCatching { LocalDate.parse(it.fecha) }.getOrNull() }.toSet()
         reales
     }
+
+    val estadosTurno = if (jornada == null) emptyMap() else fechasActivasCal.mapNotNull { dia ->
+        val fecha = dia.toString()
+        val marca = when {
+            dia in turnosPasadosRealizados -> "cerrado"
+            else -> jornada.estadoDelDia(dia)
+        }
+        val estado = horario.turnos[fecha]?.estadoMarcacion(dia, ahora, marca)
+        estado?.let { dia to it }
+    }.toMap()
+    val diasNoTrabajados = estadosTurno.filterValues { it == EstadoMarcacion.PERDIDO }.keys
 
     // Feriados próximos en los siguientes 7 días (o en el período visible si es cercano)
     val feriadosProximos7Dias = remember(sol, hoy) {
@@ -436,7 +450,6 @@ fun HorariosScreen(
                                 Spacer(Modifier.height(8.dp))
                                 CalendarioLeyenda()
                                 Spacer(Modifier.height(10.dp))
-                                val startLocalDateCal = HorarioUtils.timestampToLocalDate(sol.fechaInicio) ?: hoy
                                 CalendarioPlan(
                                     referencia = referencia,
                                     semanal = semanal,
@@ -450,7 +463,10 @@ fun HorariosScreen(
                                     },
                                     onDia = { dia -> diaInspeccionado = dia },
                                     habilitado = { true },
-                                    primeraFecha = startLocalDateCal
+                                    vigencia = vigencia,
+                                    consultarPasados = true,
+                                    diasNoTrabajados = diasNoTrabajados,
+                                    estadosTurno = estadosTurno
                                 )
                             }
                         }
@@ -557,6 +573,7 @@ fun HorariosScreen(
                                         TurnoProyectadoRow(
                                             turno = turnoObj,
                                             tieneRegistroRealizado = tieneRegistro,
+                                            estadoMarcacion = estadosTurno[fecha],
                                             onClick = { diaInspeccionado = fecha }
                                         )
                                     }
@@ -1081,19 +1098,27 @@ fun HorariosScreen(
                         }
                         val feriado = HorarioUtils.getFeriadoInfo(dia)
                         val aprobado = horario.turnos[dia.toString()]
-                        val tieneTurno = !horario.esDiaLibre(sol, dia)
-                        var detalle by remember(sol.id, dia) { mutableStateOf<FirebaseFunctionsApi.DetalleDia?>(null) }
+                        val fueraContrato = dia !in vigencia
+                        val tieneTurno = !fueraContrato && !horario.esDiaLibre(sol, dia)
+                        var detalle by remember(currentUserId, sol.id, dia) {
+                            mutableStateOf(com.example.cuidaleapp.utils.AppDiskCacheStore.loadDetalleDia(sol.id, dia.toString()))
+                        }
                         var errorDetalle by remember(sol.id, dia) { mutableStateOf(false) }
                         var reintento by remember(sol.id, dia, page) { mutableIntStateOf(0) }
 
-                        LaunchedEffect(sol.id, dia, reintento, turnosReales) {
+                        LaunchedEffect(sol.id, dia, reintento, turnosReales, jornada, fueraContrato) {
+                            if (fueraContrato) return@LaunchedEffect
                             errorDetalle = false
                             try {
                                 detalle = FirebaseFunctionsApi.detalleDia(sol.id, dia.toString())
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
-                            } catch (_: Exception) {
-                                errorDetalle = true
+                            } catch (e: Exception) {
+                                if (e is com.google.firebase.functions.FirebaseFunctionsException &&
+                                    e.code in setOf(com.google.firebase.functions.FirebaseFunctionsException.Code.PERMISSION_DENIED,
+                                        com.google.firebase.functions.FirebaseFunctionsException.Code.UNAUTHENTICATED)
+                                ) detalle = null
+                                errorDetalle = detalle == null
                             }
                         }
 
@@ -1114,8 +1139,14 @@ fun HorariosScreen(
 
                             val registro = detalle
                             val (estadoTxt, estadoIndicator, estadoContainer) = when {
-                                registro?.enCurso == true -> Triple("Turno en curso", colors.primary, colors.primaryContainer.copy(alpha = 0.4f))
-                                registro?.realizado == true || (registro != null && registro.horas > 0) -> Triple("Turno realizado (Con registro)", customColors.success, CuidaleThemeExtras.successContainer)
+                                fueraContrato -> Triple("Fuera del contrato", colors.onSurfaceVariant, colors.surfaceVariant)
+                                registro?.enCurso == true -> Triple("En turno", colors.primary, colors.primaryContainer.copy(alpha = 0.4f))
+                                registro?.realizado == true || (registro != null && registro.horas > 0) -> Triple("Turno terminado", customColors.success, CuidaleThemeExtras.successContainer)
+                                tieneTurno && dia in diasNoTrabajados -> Triple("Turno no trabajado", colors.error, colors.errorContainer.copy(alpha = 0.35f))
+                                estadosTurno[dia] != null -> {
+                                    val estado = estadosTurno.getValue(dia)
+                                    Triple(estado.etiqueta, estado.color(), colors.surfaceVariant)
+                                }
                                 tieneTurno && dia.isBefore(hoy) -> Triple("Turno no realizado (Sin registro)", colors.error, colors.errorContainer.copy(alpha = 0.35f))
                                 tieneTurno -> Triple("Turno programado (Aún no realizado)", colors.primary, colors.primaryContainer.copy(alpha = 0.35f))
                                 else -> Triple("Día libre (Sin atención)", colors.onSurfaceVariant, colors.surfaceVariant)
@@ -1144,7 +1175,7 @@ fun HorariosScreen(
                                             )
                                         }
                                     }
-                                    CuidaleStatusBadge(text = if (tieneTurno) "Agendado" else "Libre", indicator = estadoIndicator, container = colors.surface)
+                                    CuidaleStatusBadge(text = if (fueraContrato) "Sin contrato" else if (tieneTurno) "Agendado" else "Libre", indicator = estadoIndicator, container = colors.surface)
                                 }
                             }
 
@@ -1169,6 +1200,13 @@ fun HorariosScreen(
                             }
 
                             when {
+                                fueraContrato -> CuidaleEmptyState(
+                                    title = "Fuera del contrato",
+                                    subtitle = "El contrato no cubre esta fecha.",
+                                    icon = Icons.Default.EventBusy,
+                                    tint = colors.onSurfaceVariant,
+                                    compact = true
+                                )
                                 errorDetalle -> {
                                     CuidaleEmptyState(
                                         title = "Sin conexión a internet",
@@ -1207,7 +1245,7 @@ fun HorariosScreen(
             },
             confirmButton = {
                 val diaActual: LocalDate = listDiasPager.getOrElse(pagerState.currentPage) { diaInicial }
-                val tieneTurnoActual = !horario.esDiaLibre(sol, diaActual)
+                val tieneTurnoActual = diaActual in vigencia && !horario.esDiaLibre(sol, diaActual)
                 if (tieneTurnoActual && !diaActual.isBefore(hoy) && puedeProponerCambios) {
                     Button(onClick = {
                         modFechaInicial = diaActual
@@ -1233,6 +1271,7 @@ fun HorariosScreen(
             fechaInicial = modFechaInicial,
             soloDia = proponerSoloDia,
             tipoContrato = tipoDur,
+            vigencia = vigencia,
             diasPatronActual = sol.patronSemanal?.diasSemana.orEmpty().ifEmpty { listOf(1, 2, 3, 4, 5) },
             entradaActual = defEntrada,
             salidaActual = defSalida,
@@ -1293,6 +1332,7 @@ fun HorariosScreen(
             fechaInicial = runCatching { LocalDate.parse(targetMod.fechaAfectada) }.getOrDefault(hoy),
             soloDia = false,
             tipoContrato = tipoDur,
+            vigencia = vigencia,
             diasPatronActual = sol.patronSemanal?.diasSemana.orEmpty(),
             entradaActual = defEntrada,
             salidaActual = defSalida,
@@ -1516,34 +1556,20 @@ private fun ResultadoCambioDia(resultado: String, onVerDetalle: () -> Unit) {
     }
 }
 
-@Composable
 private fun calcularAtrasoTurno(
-    horaInicioPrevista: String,
+    horario: TurnoProgramado,
     inicioMs: Long,
     fecha: LocalDate,
-    hoy: LocalDate
+    ahora: java.time.ZonedDateTime
 ): String {
-    if (horaInicioPrevista.isBlank()) return "Sin atraso"
-    val partes = horaInicioPrevista.split(":")
-    if (partes.size < 2) return "Sin atraso"
-    val h = partes[0].toIntOrNull() ?: return "Sin atraso"
-    val m = partes[1].toIntOrNull() ?: return "Sin atraso"
-
-    val prevStart = fecha.atTime(h, m)
-
-    if (inicioMs > 0) {
-        val actualStart = java.time.Instant.ofEpochMilli(inicioMs)
-            .atZone(HorarioUtils.ZONA_CHILE).toLocalDateTime()
-        val diffMin = ChronoUnit.MINUTES.between(prevStart, actualStart)
-        return if (diffMin > 0) "Atraso de $diffMin min al iniciar" else "Sin atraso (Inició a tiempo)"
-    } else {
-        val ahora = java.time.LocalDateTime.now(HorarioUtils.ZONA_CHILE)
-        if (fecha.isBefore(hoy) || (fecha == hoy && ahora.isAfter(prevStart))) {
-            val endPoint = if (fecha == hoy) ahora else fecha.atTime(23, 59)
-            val diffMin = ChronoUnit.MINUTES.between(prevStart, endPoint)
-            if (diffMin > 0) return "Atraso acumulado: $diffMin min"
-        }
-        return "Sin atraso"
+    val salida = horario.termino(fecha, ahora.zone)
+    val inicioReal = if (inicioMs > 0) java.time.Instant.ofEpochMilli(inicioMs).atZone(ahora.zone) else null
+    val minutos = horario.minutosDeAtraso(fecha, ahora, inicioReal)
+    return when {
+        inicioReal == null && salida != null && ahora >= salida -> "Atraso al cierre: ${formatoAtraso(minutos)} · Sin entrada"
+        minutos <= 0L -> "Sin atraso"
+        inicioReal != null -> "Atraso al iniciar: ${formatoAtraso(minutos)}"
+        else -> "Atraso acumulado: ${formatoAtraso(minutos)}"
     }
 }
 
@@ -1764,7 +1790,6 @@ private fun DetalleRegistroDia(
 ) {
     val colors = MaterialTheme.colorScheme
     val customColors = CuidaleThemeExtras.customColors
-    val hoy = remember { HorarioUtils.hoyChile() }
     val horaFmt = DateTimeFormatter.ofPattern("HH:mm").withZone(HorarioUtils.ZONA_CHILE)
     fun formato(ms: Long) = if (ms > 0) horaFmt.format(java.time.Instant.ofEpochMilli(ms)) else ""
 
@@ -1795,7 +1820,10 @@ private fun DetalleRegistroDia(
             if (hayCuidador && tieneTurno) {
                 val entradaReal = formato(registro.inicioMs).ifBlank { registro.entradaHistorica }
                 val salidaReal = formato(registro.cierreMs).ifBlank { registro.salidaHistorica }
-                val atrasoTexto = calcularAtrasoTurno(horaEntradaPrevista, registro.inicioMs, fecha, hoy)
+                val ahora = recordarHoraChile()
+                val atrasoTexto = calcularAtrasoTurno(
+                    TurnoProgramado(entrada = horaEntradaPrevista, salida = horaSalidaPrevista), registro.inicioMs, fecha, ahora
+                )
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -1867,6 +1895,7 @@ private fun DetalleRegistroDia(
 private fun TurnoProyectadoRow(
     turno: com.example.cuidaleapp.utils.TurnoProyectado,
     tieneRegistroRealizado: Boolean = false,
+    estadoMarcacion: EstadoMarcacion? = null,
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -1875,6 +1904,8 @@ private fun TurnoProyectadoRow(
 
     val (badgeText, badgeColor, containerColor) = when {
         tieneRegistroRealizado -> Triple("Realizado (Con registro)", customColors.success, CuidaleThemeExtras.successContainer)
+        estadoMarcacion == EstadoMarcacion.PERDIDO -> Triple("Turno no trabajado", colors.error, colors.errorContainer.copy(alpha = 0.4f))
+        estadoMarcacion != null -> Triple(estadoMarcacion.etiqueta, estadoMarcacion.color(), colors.surfaceVariant)
         turno.estado == EstadoTurnoProyectado.PROGRAMADO && turno.fecha.isBefore(hoy) -> Triple("No realizado", colors.error, colors.errorContainer.copy(alpha = 0.4f))
         turno.estado == EstadoTurnoProyectado.PROGRAMADO -> Triple("Programado", colors.primary, colors.primaryContainer.copy(alpha = 0.4f))
         turno.estado == EstadoTurnoProyectado.FERIADO_BLOQUEADO -> Triple("Feriado (No trabaja)", colors.error, colors.errorContainer.copy(alpha = 0.3f))
@@ -1928,6 +1959,7 @@ private fun ProponerModificacionDialog(
     fechaInicial: LocalDate,
     soloDia: Boolean,
     tipoContrato: TipoDuracion,
+    vigencia: com.example.cuidaleapp.utils.VigenciaContrato,
     diasPatronActual: List<Int>,
     entradaActual: String,
     salidaActual: String,
@@ -1971,7 +2003,7 @@ private fun ProponerModificacionDialog(
             initialSelectedDateMillis = initMillis,
             selectableDates = object : SelectableDates {
                 override fun isSelectableDate(utcTimeMillis: Long): Boolean =
-                    HorarioUtils.fechaDePicker(utcTimeMillis)?.isBefore(hoy) == false
+                    HorarioUtils.fechaDePicker(utcTimeMillis)?.let { it >= hoy && it in vigencia } == true
             }
         )
         DatePickerDialog(
@@ -2027,7 +2059,7 @@ private fun ProponerModificacionDialog(
     val horasValidas = cancelaTurno || HorarioUtils.esHorarioTurnoValido(entrada, salida)
     val diasValidos = tipoMod == TipoModificacionHorario.DIA_PUNTUAL || HorarioUtils.validarPatronMax6Dias(diasSemana)
     val motivoValido = motivo.trim().length >= 5
-    val canSubmit = horasValidas && diasValidos && motivoValido
+    val canSubmit = horasValidas && diasValidos && motivoValido && fechaSeleccionada in vigencia
 
     AlertDialog(
         onDismissRequest = onDismiss,

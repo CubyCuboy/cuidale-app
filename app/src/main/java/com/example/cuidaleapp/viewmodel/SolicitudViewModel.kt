@@ -460,10 +460,10 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
      * El cuidador o representante acepta el precio propuesto. Si ambos aceptan,
      * la solicitud queda acordada y lista para iniciar el cuidado.
      */
-    fun aceptarPrecio(solicitudId: String, onReady: () -> Unit, onError: (String) -> Unit) {
+    fun aceptarPrecio(solicitudId: String, tarifaEsperada: Long? = null, onReady: () -> Unit, onError: (String) -> Unit) {
         viewModelScope.launch {
             try {
-                FirebaseFunctionsApi.aceptarPropuesta(solicitudId)
+                FirebaseFunctionsApi.aceptarPropuesta(solicitudId, tarifaEsperada)
                 onReady()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -480,26 +480,35 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
     fun proponerPrecio(
         solicitudId: String,
         nuevoMonto: Long,
-        rol: String,
         emisorNombre: String,
         emisorFoto: String,
-        onReady: () -> Unit = {}
+        onReady: () -> Unit = {},
+        onError: (String) -> Unit = {}
     ) {
-        if (nuevoMonto <= 0L) return
+        if (nuevoMonto !in 1L..9_999_999L) {
+            onError("Indica un valor por hora válido.")
+            return
+        }
         viewModelScope.launch {
             try {
                 val docRef = db.collection("solicitudes").document(solicitudId)
-                val snap = docRef.get().await()
-                val sol = snap.toObject(SolicitudCuidado::class.java) ?: return@launch
-                val esRepresentante = rol == "representante"
-                val updates = hashMapOf<String, Any>(
-                    "propuestaPrecio" to nuevoMonto,
-                    "tarifaHora" to nuevoMonto,
-                    "estadoAcuerdo" to "negociando"
-                )
-                updates["acuerdoAceptadoRepresentante"] = esRepresentante
-                updates["acuerdoAceptadoCuidador"] = !esRepresentante
-                docRef.update(updates).await()
+                val uid = currentUid ?: error("No hay una sesión activa.")
+                val sol = db.runTransaction { tx ->
+                    val propuesta = tx.get(docRef).toObject(SolicitudCuidado::class.java)
+                        ?: error("La propuesta ya no existe.")
+                    val esRepresentante = propuesta.representanteUid == uid
+                    check(esRepresentante || propuesta.cuidadorUid == uid) { "Esta propuesta no te corresponde." }
+                    check(propuesta.estado == "abierta" && propuesta.estadoAcuerdo == "negociando" &&
+                        !propuesta.cuidadorUid.isNullOrBlank()) { "La propuesta ya no está abierta a negociación." }
+                    tx.update(docRef, mapOf(
+                        "propuestaPrecio" to nuevoMonto,
+                        "tarifaHora" to nuevoMonto,
+                        "acuerdoAceptadoRepresentante" to esRepresentante,
+                        "acuerdoAceptadoCuidador" to !esRepresentante
+                    ))
+                    propuesta
+                }.await()
+                val esRepresentante = sol.representanteUid == uid
 
                 val otroUid = if (esRepresentante) (sol.cuidadorUid ?: "") else sol.representanteUid
                 if (otroUid.isNotBlank()) {
@@ -517,7 +526,10 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
                 onReady()
-            } catch (e: Exception) { }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                onError(mensajeError(e, "No se pudo enviar la contraoferta."))
+            }
         }
     }
 
@@ -761,16 +773,35 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         awaitClose { registro.remove() }
     }
 
-    fun observarTurnosContrato(solicitudId: String): Flow<List<Turno>> = callbackFlow {
-        val cached = com.example.cuidaleapp.utils.AppDiskCacheStore.loadTurnos(solicitudId)
-        if (cached.isNotEmpty()) trySend(cached)
+    fun observarTurnosContrato(solicitud: SolicitudCuidado): Flow<List<Turno>> = callbackFlow {
+        val cuenta = com.example.cuidaleapp.utils.AppDiskCacheStore.cuentaActual()
+        val campo = when {
+            cuenta == null -> null
+            cuenta == solicitud.representanteUid -> "representanteUid"
+            cuenta == solicitud.cuidadorUid -> "cuidadorUid"
+            else -> null
+        }
+        if (cuenta == null || campo == null) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val cache = com.example.cuidaleapp.utils.AppDiskCacheStore
+        val solicitudId = solicitud.id
+        trySend(cache.loadTurnos(solicitudId, cuenta))
 
         val reg = db.collection("turnos")
             .whereEqualTo("solicitudId", solicitudId)
-            .addSnapshotListener { snapshot, error ->
-                if (error == null && snapshot != null) {
+            .whereEqualTo(campo, cuenta)
+            .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshot, error ->
+                if (cuenta != cache.cuentaActual()) return@addSnapshotListener
+                if (error?.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                    cache.quitarTurnos(solicitudId, cuenta)
+                    trySend(emptyList())
+                }
+                if (error == null && snapshot != null && !snapshot.metadata.isFromCache) {
                     val list = snapshot.toObjects(Turno::class.java).sortedByDescending { it.fecha }
-                    com.example.cuidaleapp.utils.AppDiskCacheStore.saveTurnos(solicitudId, list)
+                    cache.saveTurnos(solicitudId, list, cuenta)
                     trySend(list)
                 }
             }

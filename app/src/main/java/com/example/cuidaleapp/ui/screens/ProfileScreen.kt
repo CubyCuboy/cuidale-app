@@ -71,7 +71,8 @@ fun ProfileScreen(
     pendingNotifs: Int = 0,
     solicitudViewModel: com.example.cuidaleapp.viewmodel.SolicitudViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
     resaltarCalificaciones: Boolean = false,
-    onNavigateToHistory: () -> Unit = {}
+    onNavigateToHistory: () -> Unit = {},
+    onCompletarFicha: (() -> Unit)? = null
 ) {
     val isOnline by ConnectivityObserver.isOnline.collectAsState()
     val userData by viewModel.userData.collectAsState()
@@ -262,85 +263,25 @@ fun ProfileScreen(
 
                                 Spacer(modifier = Modifier.height(20.dp))
 
-                                val profileProgress = calculateProfileProgress(
-                                    userData = userData,
-                                    hasFicha = fichaState is FichaState.View
-                                )
-                                val recommendations = profileRecommendations(
-                                    userData = userData,
-                                    hasFicha = fichaState is FichaState.View
-                                )
-                                AnimatedVisibility(
-                                    visible = profileProgress < 100,
-                                    enter = expandVertically(),
-                                    exit = shrinkVertically()
+                                val fichaData = (fichaState as? FichaState.View)?.data
+                                if (userData.rol in setOf("cuidador", "representante") &&
+                                    (fichaData != null || fichaState is FichaState.NotFound)
                                 ) {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        Spacer(modifier = Modifier.height(24.dp))
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.profile_completion_title),
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = secondaryTextColor,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Text(
-                                                text = "$profileProgress%",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                color = accentColor
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        LinearProgressIndicator(
-                                            progress = { profileProgress / 100f },
-                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(50)),
-                                            color = accentColor,
-                                            trackColor = accentColor.copy(alpha = 0.12f)
-                                        )
-
-                                        if (recommendations.isNotEmpty()) {
-                                            Spacer(modifier = Modifier.height(14.dp))
-                                            Column(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                recommendations.forEach { rec ->
-                                                    Surface(
-                                                        color = if (rec.critical) {
-                                                            customColors.warningContainer.copy(alpha = 0.55f)
-                                                        } else {
-                                                            secondaryTextColor.copy(alpha = 0.06f)
-                                                        },
-                                                        shape = RoundedCornerShape(12.dp),
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = if (rec.critical) Icons.Default.WarningAmber else Icons.Default.Info,
-                                                                contentDescription = null,
-                                                                tint = if (rec.critical) customColors.warning else accentColor,
-                                                                modifier = Modifier.size(18.dp)
-                                                            )
-                                                            Spacer(modifier = Modifier.width(10.dp))
-                                                            Text(
-                                                                text = rec.text,
-                                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                                    fontWeight = if (rec.critical) FontWeight.SemiBold else FontWeight.Normal
-                                                                ),
-                                                                color = if (rec.critical) customColors.warning else textColor.copy(alpha = 0.75f)
-                                                            )
-                                                        }
-                                                    }
-                                                }
+                                    val pasos = pasosCompletarFicha(userData.rol, fichaData)
+                                    CompletarPerfilFicha(
+                                        pasos = pasos,
+                                        esCuidador = userData.rol == "cuidador",
+                                        accentColor = accentColor,
+                                        habilitado = isOnline,
+                                        onCompletar = {
+                                            if (onCompletarFicha != null) {
+                                                onCompletarFicha()
+                                            } else {
+                                                context.startActivity(Intent(context, FichaActivity::class.java)
+                                                    .putExtra("START_EDIT_MODE", true))
                                             }
                                         }
-                                    }
+                                    )
                                 }
 
                                 Spacer(modifier = Modifier.height(24.dp))
@@ -721,53 +662,123 @@ private fun formatMiles(valor: Int): String {
     return sb.toString()
 }
 
-private fun calculateProfileProgress(userData: UserData, hasFicha: Boolean): Int {
-    var score = 0
-    if (userData.fotoUrl.isNotEmpty()) score += 15
-    if (userData.correo.isNotEmpty()) score += 10
-    if (userData.rut.isNotEmpty()) score += 10
-    if (userData.telefono.isNotEmpty() && userData.telefonoVerificado) score += 15
-    if (userData.comuna.isNotEmpty() && userData.region.isNotEmpty()) score += 10
-    if (userData.descripcion.isNotEmpty()) score += 20
-    if (hasFicha) score += 20
-    return score.coerceIn(0, 100)
-}
-
-private data class ProfileRecommendation(
-    val text: String,
-    val critical: Boolean = false
+internal data class PasoCompletarFicha(
+    val titulo: Int,
+    val completo: Boolean,
+    val certificado: Boolean = false
 )
 
-@Composable
-private fun profileRecommendations(userData: UserData, hasFicha: Boolean): List<ProfileRecommendation> {
-    val recommendations = mutableListOf<ProfileRecommendation>()
-    val isCuidador = userData.rol.equals("cuidador", ignoreCase = true)
+internal fun pasosCompletarFicha(rol: String, ficha: Map<String, Any>?): List<PasoCompletarFicha> {
+    val datos = ficha.orEmpty()
+    fun campo(clave: String): Boolean = when (val valor = datos[clave]) {
+        is String -> valor.isNotBlank()
+        is Number -> valor.toDouble() > 0
+        else -> false
+    }
+    fun lista(clave: String): Boolean =
+        (datos[clave] as? List<*>)?.any { it is String && it.isNotBlank() } == true
 
-    if (isCuidador && userData.fotoUrl.isBlank()) {
-        recommendations += ProfileRecommendation(
-            text = stringResource(R.string.profile_rec_foto_cuidador),
-            critical = true
+    if (rol == "cuidador") {
+        val tieneCertificado = (datos["certificados"] as? List<*>)?.any { elemento ->
+            val documento = elemento as? Map<*, *> ?: return@any false
+            (documento["urlArchivo"] as? String)?.isNotBlank() == true ||
+                (documento["storagePath"] as? String)?.isNotBlank() == true
+        } == true
+        return listOf(
+            PasoCompletarFicha(R.string.profile_step_training, campo("especializacion")),
+            PasoCompletarFicha(R.string.profile_step_presentation, campo("descripcion")),
+            PasoCompletarFicha(R.string.profile_step_availability, lista("comunas") && lista("horarios")),
+            PasoCompletarFicha(R.string.profile_step_certificates, tieneCertificado, certificado = true)
         )
     }
-    if (userData.telefono.isEmpty() || !userData.telefonoVerificado) {
-        recommendations += ProfileRecommendation(stringResource(R.string.profile_rec_phone))
-    }
-    if (userData.descripcion.isBlank()) {
-        recommendations += ProfileRecommendation(stringResource(R.string.profile_rec_description))
-    }
-    if (userData.comuna.isBlank() || userData.region.isBlank()) {
-        recommendations += ProfileRecommendation(stringResource(R.string.profile_rec_location))
-    }
-    if (userData.rut.isBlank()) {
-        recommendations += ProfileRecommendation(stringResource(R.string.profile_rec_rut))
-    }
-    if (!hasFicha) {
-        recommendations += ProfileRecommendation(
-            text = if (isCuidador) stringResource(R.string.profile_rec_ficha_cuidador)
-            else stringResource(R.string.profile_rec_ficha_familiar)
+
+    return listOf(
+        PasoCompletarFicha(R.string.profile_step_family_identity, listOf("nombre_completo", "edad", "genero").all(::campo)),
+        PasoCompletarFicha(R.string.profile_step_family_location, listOf("region", "comuna", "calle", "numero").all(::campo)),
+        PasoCompletarFicha(R.string.profile_step_family_care, listOf("nivel_dependencia", "movilidad", "comunicacion").all(::campo))
+    )
+}
+
+@Composable
+private fun CompletarPerfilFicha(
+    pasos: List<PasoCompletarFicha>,
+    esCuidador: Boolean,
+    accentColor: Color,
+    habilitado: Boolean,
+    onCompletar: () -> Unit
+) {
+    val completos = pasos.count { it.completo }
+    val progreso = completos.toFloat() / pasos.size
+    val colors = MaterialTheme.colorScheme
+    val customColors = CuidaleThemeExtras.customColors
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = stringResource(R.string.profile_completion_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
         )
+        Text(
+            text = stringResource(if (esCuidador) R.string.profile_completion_caregiver else R.string.profile_completion_family),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant
+        )
+        Text(stringResource(R.string.profile_completion_progress, completos, pasos.size, (progreso * 100).toInt()),
+            style = MaterialTheme.typography.labelMedium, color = accentColor)
+        LinearProgressIndicator(
+            progress = { progreso },
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(50)),
+            color = accentColor,
+            trackColor = accentColor.copy(alpha = 0.12f)
+        )
+        pasos.forEachIndexed { index, paso ->
+            val advertencia = paso.certificado && !paso.completo
+            Surface(
+                color = if (advertencia) customColors.warningContainer else colors.surfaceVariant.copy(alpha = 0.48f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = when {
+                            advertencia -> Icons.Default.WarningAmber
+                            paso.completo -> Icons.Default.CheckCircle
+                            else -> Icons.Default.RadioButtonUnchecked
+                        },
+                        contentDescription = null,
+                        tint = if (advertencia) customColors.warning else accentColor
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = stringResource(R.string.profile_completion_step, index + 1, stringResource(paso.titulo)),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.onSurface
+                        )
+                        Text(
+                            text = stringResource(when {
+                                advertencia -> R.string.profile_completion_certificates_warning
+                                paso.completo -> R.string.profile_completion_done
+                                else -> R.string.profile_completion_pending
+                            }),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+        if (completos < pasos.size) {
+            OutlinedButton(
+                onClick = onCompletar,
+                enabled = habilitado,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(stringResource(R.string.profile_completion_open_form)) }
+        }
     }
-    return recommendations
 }
 
 @Composable

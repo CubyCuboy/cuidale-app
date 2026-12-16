@@ -9,7 +9,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.*
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.foundation.background
@@ -22,7 +21,6 @@ import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -45,6 +43,9 @@ import com.example.cuidaleapp.utils.AppNavigationState
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+
+private fun transicionPantalla() =
+    fadeIn(tween(durationMillis = 160, delayMillis = 90)) togetherWith fadeOut(tween(durationMillis = 90))
 
 sealed class MenuNavigation {
     object Main : MenuNavigation()
@@ -392,17 +393,6 @@ class MenuActivity : ComponentActivity() {
             CuidaleAppTheme(darkTheme = isDark) {
                 val mainTabs = remember { listOf(Notifications, Requests, Main, Chats, Profile) }
                 val tabIndex = mainTabs.indexOf(currentScreen)
-                fun getScreenWeight(nav: MenuNavigation): Int {
-                    val index = mainTabs.indexOf(nav)
-                    if (index >= 0) return index
-                    return when (nav) {
-                        Billetera -> 5
-                        is Settings -> 6
-                        Transferencias -> 7
-                        else -> 10
-                    }
-                }
-
                 val isAppReady = userData.uid.isNotEmpty() && userData.rol.isNotEmpty() && (searchState !is SearchState.Loading || isSearchRefreshing)
                 val skipSplash = remember { intent.getBooleanExtra("SKIP_SPLASH", false) }
                 var showSplash by remember { mutableStateOf(!skipSplash) }
@@ -430,7 +420,7 @@ class MenuActivity : ComponentActivity() {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(Brush.verticalGradient(listOf(CuidaleThemeExtras.gradient.top, CuidaleThemeExtras.gradient.bottom)))
+                        .background(CuidaleThemeExtras.screenBackground)
                 ) {
                     if (!showSplash) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -533,14 +523,7 @@ class MenuActivity : ComponentActivity() {
                                                         }
                                                         AnimatedContent(
                                                             targetState = currentScreen,
-                                                            transitionSpec = {
-                                                                val mainTabsList = listOf<com.example.cuidaleapp.activities.MenuNavigation>(Notifications, Requests, Main, Chats, Profile)
-                                                                val iIdx = mainTabsList.indexOf(initialState)
-                                                                val tIdx = mainTabsList.indexOf(targetState)
-                                                                val dir = if (tIdx >= iIdx && iIdx >= 0 && tIdx >= 0) 1 else -1
-                                                                (slideInHorizontally(tween(260)) { it * dir } + fadeIn(tween(260))) togetherWith
-                                                                    (slideOutHorizontally(tween(260)) { -it * dir } + fadeOut(tween(260)))
-                                                            },
+                                                            transitionSpec = { transicionPantalla() },
                                                             label = "titleTransition",
                                                             modifier = Modifier.weight(1f)
                                                         ) { screen ->
@@ -652,39 +635,10 @@ class MenuActivity : ComponentActivity() {
                                             AnimatedContent(
                                                 targetState = currentScreen,
                                                 modifier = Modifier.fillMaxSize().clipToBounds(),
-                                                transitionSpec = {
-                                                        val duration = 280
-                                                        val initialS = initialState
-                                                        val targetS = targetState
-                                                        val initialWeight = getScreenWeight(initialS)
-                                                        val targetWeight = getScreenWeight(targetS)
-                                                        
-                                                        val isGoingBack = when {
-                                                            initialS is SocialManagement && targetS == initialS.returnTo -> true
-                                                            targetS is SocialManagement && initialS == targetS.returnTo -> false
-                                                            initialS is Chat && targetS == Chats -> true
-                                                            initialS is ReviewRequest && targetS == Requests -> true
-                                                            initialS is OtherFicha && targetS == initialS.returnTo -> true
-                                                            initialS == EditProfile && targetS == Profile -> true
-                                                            initialS is Ficha && targetS == Profile -> true
-                                                            initialS is Settings && targetS == Profile -> true
-                                                            initialWeight != 10 && targetWeight != 10 -> targetWeight < initialWeight
-                                                            initialWeight == 10 && targetWeight != 10 -> true
-                                                            else -> false
-                                                        }
-
-                                                        val enterTransition = slideInHorizontally(
-                                                            tween(duration, easing = FastOutSlowInEasing)
-                                                        ) { if (isGoingBack) -it else it }
-                                                        val exitTransition = slideOutHorizontally(
-                                                            tween(duration, easing = FastOutSlowInEasing)
-                                                        ) { if (isGoingBack) it else -it }
-
-                                                        enterTransition togetherWith exitTransition
-                                                    },
-                                                    label = "MenuNavigationAnimation"
+                                                transitionSpec = { transicionPantalla() },
+                                                label = "MenuNavigationAnimation"
                                                 ) { cs ->
-                                                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(CuidaleThemeExtras.gradient.top, CuidaleThemeExtras.gradient.bottom)))) {
+                                                    Box(Modifier.fillMaxSize().background(CuidaleThemeExtras.screenBackground)) {
                                                     CompositionLocalProvider(LocalMainTabHeader provides (cs in mainTabs || cs is SocialManagement)) {
                                                     when (cs) {
                                                         Main -> {
@@ -729,7 +683,8 @@ class MenuActivity : ComponentActivity() {
                                                                 pendingNotifs = pendingNotifs,
                                                                 solicitudViewModel = solicitudViewModel,
                                                                 resaltarCalificaciones = resaltarCalificaciones,
-                                                                onNavigateToHistory = { currentScreen = History(returnTo = Profile) }
+                                                                onNavigateToHistory = { currentScreen = History(returnTo = Profile) },
+                                                                onCompletarFicha = { currentScreen = Ficha(startInEditMode = true, returnTo = Profile) }
                                                             )
                                                             LaunchedEffect(Unit) {
                                                                 if (resaltarCalificaciones) resaltarCalificaciones = false
@@ -1003,11 +958,10 @@ class MenuActivity : ComponentActivity() {
                                                                             }
                                                                         )
                                                                     },
-                                                                    onProponerPrecio = { solicitudId, monto, rol ->
+                                                                    onProponerPrecio = { solicitudId, monto, _ ->
                                                                         solicitudViewModel.proponerPrecio(
                                                                             solicitudId = solicitudId,
                                                                             nuevoMonto = monto,
-                                                                            rol = rol,
                                                                             emisorNombre = userData.nombre,
                                                                             emisorFoto = userData.fotoUrl
                                                                         )

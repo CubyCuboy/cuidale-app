@@ -1035,6 +1035,7 @@ private fun CalendarioTerminoContrato(
     onFechaSeleccionada: (LocalDate) -> Unit
 ) {
     var referenciaMes by remember { mutableStateOf(YearMonth.from(fechaTerminoSeleccionada)) }
+    val vigencia = HorarioUtils.vigenciaContrato(solicitud)
     val inicioMes = remember(referenciaMes) { referenciaMes.atDay(1) }
     val finMes = remember(referenciaMes) { referenciaMes.atEndOfMonth() }
 
@@ -1152,6 +1153,7 @@ private fun CalendarioTerminoContrato(
                             Spacer(modifier = Modifier.weight(1f).height(46.dp))
                         } else {
                             val esPasado = dia.isBefore(hoy)
+                            val fueraContrato = dia !in vigencia
                             val esHoy = dia == hoy
                             val esFechaTermino = dia == fechaTerminoSeleccionada
                             val esPosteriorATermino = dia.isAfter(fechaTerminoSeleccionada)
@@ -1163,6 +1165,8 @@ private fun CalendarioTerminoContrato(
                             val customColors = CuidaleThemeExtras.customColors
 
                             val (colorFondo, colorTexto, colorBorde) = when {
+                                fueraContrato -> Triple(colors.surfaceVariant.copy(alpha = 0.42f),
+                                    colors.onSurfaceVariant, colors.outlineVariant)
                                 esFechaTermino -> Triple(
                                     colors.primary,
                                     colors.onPrimary,
@@ -1210,7 +1214,7 @@ private fun CalendarioTerminoContrato(
                                     .weight(1f)
                                     .height(44.dp)
                                     .clip(MaterialTheme.shapes.small)
-                                    .clickable(enabled = !esPasado) {
+                                    .clickable(enabled = !esPasado && !fueraContrato) {
                                         onFechaSeleccionada(dia)
                                     },
                                 shape = MaterialTheme.shapes.small,
@@ -1222,7 +1226,10 @@ private fun CalendarioTerminoContrato(
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier.fillMaxSize().then(
+                                        if (fueraContrato) Modifier.achuradoCalendario(colors.onSurfaceVariant.copy(alpha = 0.15f))
+                                        else Modifier
+                                    )
                                 ) {
                                     Text(
                                         text = dia.dayOfMonth.toString(),
@@ -1231,6 +1238,10 @@ private fun CalendarioTerminoContrato(
                                         fontWeight = if (esFechaTermino || esHoy) FontWeight.Bold else FontWeight.Normal
                                     )
 
+                                    if (fueraContrato) {
+                                        Text("—", color = colorTexto, style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.align(Alignment.BottomCenter))
+                                    }
                                     // Indicadores de estado en esquina superior derecha
                                     if (esFeriado && !esFechaTermino && !esPasado) {
                                         Box(

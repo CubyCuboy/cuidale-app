@@ -1750,18 +1750,7 @@ async function gestionarPrueba(uid, solicitudId, datos) {
         return { receptor, titulo: "Período de prueba rechazado",
           texto: `${sol.cuidadorNombre || "El cuidador"} no aceptó las condiciones de prueba. Tu solicitud volvió a quedar abierta.` };
       }
-      const inicioContrato = fechaInicioContrato(sol);
-      const inicio = inicioContrato && inicioContrato > hoy ? inicioContrato : hoy;
-      let finEstimado = estimarFinPrueba(horario, inicio, [], config.cantidad);
-      if (!finEstimado && fechaCalendario(datos.finEstimado) && datos.finEstimado >= inicio &&
-          datos.finEstimado <= fechaDesplazada(inicio, PRUEBA_HORIZONTE_DIAS)) {
-        finEstimado = datos.finEstimado;
-      }
-      const siguiente = {
-        estado: "en_curso", cantidad: config.cantidad, etiqueta: config.etiqueta, realizados: 0, inicio,
-        finEstimado: finEstimado || null, ultimoTurnoPrueba: null, aceptadaMs: Date.now(),
-        extensiones: 0, avisos: [], cancelacion: null, extension: null
-      };
+      const siguiente = crearPruebaAceptada(sol, horario, config, hoy, datos.finEstimado);
       tx.update(solRef, { prueba: siguiente });
       evento({ prueba: siguiente });
       return { receptor, titulo: "Período de prueba aceptado",
@@ -1831,6 +1820,7 @@ async function gestionarPrueba(uid, solicitudId, datos) {
     }
 
     if (datos.accion === "proponer_extension_prueba") {
+      if (!esRep) throw new HttpsError("permission-denied", "Solo el representante puede proponer una extensión de prueba.");
       enCurso();
       if (prueba.cancelacion) throw new HttpsError("failed-precondition", "La prueba tiene una cancelación registrada.");
       if (prueba.extension?.estado === "propuesta") {
@@ -2106,7 +2096,22 @@ exports.revisarTerminosContrato = onSchedule(
   revisarTerminos
 );
 
-async function aceptarPropuestaServicio(uid, solicitudId) {
+function crearPruebaAceptada(sol, horario, config, hoy, fechaEstimada) {
+  const inicioContrato = fechaInicioContrato(sol);
+  const inicio = inicioContrato && inicioContrato > hoy ? inicioContrato : hoy;
+  let finEstimado = estimarFinPrueba(horario, inicio, [], config.cantidad);
+  if (!finEstimado && fechaCalendario(fechaEstimada) && fechaEstimada >= inicio &&
+      fechaEstimada <= fechaDesplazada(inicio, PRUEBA_HORIZONTE_DIAS)) {
+    finEstimado = fechaEstimada;
+  }
+  return {
+    estado: "en_curso", cantidad: config.cantidad, etiqueta: config.etiqueta, realizados: 0, inicio,
+    finEstimado: finEstimado || null, ultimoTurnoPrueba: null, aceptadaMs: Date.now(),
+    extensiones: 0, avisos: [], cancelacion: null, extension: null
+  };
+}
+
+async function aceptarPropuestaServicio(uid, solicitudId, tarifaEsperada) {
   const ref = db().collection("solicitudes").doc(solicitudId);
   return db().runTransaction(async (tx) => {
     const sol = (await tx.get(ref)).data();
@@ -2120,6 +2125,9 @@ async function aceptarPropuestaServicio(uid, solicitudId) {
       throw new HttpsError("failed-precondition", "Esta propuesta ya no está pendiente de aceptación.");
     }
     const tarifa = sol.tarifaHora;
+    if (tarifaEsperada != null && tarifaEsperada !== tarifa) {
+      throw new HttpsError("failed-precondition", "La tarifa cambió. Revisa la propuesta actual antes de aceptar.");
+    }
     if (!Number.isSafeInteger(tarifa) || tarifa <= 0) {
       throw new HttpsError("failed-precondition", "La propuesta no tiene una tarifa válida.");
     }
@@ -2133,6 +2141,14 @@ async function aceptarPropuestaServicio(uid, solicitudId) {
       acuerdoAceptadoCuidador: cuidadorAcepta
     };
     if (representanteAcepta && cuidadorAcepta) {
+      const config = configPrueba(sol);
+      if (config && !sol.prueba) {
+        const horario = (await tx.get(db().collection("horarios_contrato").doc(solicitudId))).data();
+        cambios.prueba = crearPruebaAceptada(sol, horario, config, fechaHoyCL());
+        tx.set(ref.collection("prueba_eventos").doc(nuevoMovimientoId()), {
+          accion: "aceptar_prueba", autorUid: sol.cuidadorUid, ms: Date.now(), prueba: cambios.prueba
+        });
+      }
       Object.assign(cambios, {
         estado: "cerrada",
         estadoAcuerdo: "acordado",
@@ -2154,7 +2170,7 @@ exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
     if (["consultar_termino", "proponer_termino", "aceptar_termino", "revisar_termino"].includes(d.accion)) {
       return gestionarTerminoContrato(uid, solicitudId, d);
     }
-    if (d.accion === "aceptar_propuesta") return aceptarPropuestaServicio(uid, solicitudId);
+    if (d.accion === "aceptar_propuesta") return aceptarPropuestaServicio(uid, solicitudId, d.tarifaEsperada);
     if (d.accion === "terminar_inmediato") return terminarInmediato(uid, solicitudId, d);
     if (ACCIONES_PRUEBA.includes(d.accion)) return gestionarPrueba(uid, solicitudId, d);
     if (d.accion === "calificar_servicio") return calificarServicio(uid, solicitudId, d);
@@ -2404,6 +2420,12 @@ function minutoLocalTurno(ms) {
   }).formatToParts(new Date(ms));
   return Number(partes.find((p) => p.type === "hour").value) * 60 +
     Number(partes.find((p) => p.type === "minute").value);
+}
+
+function turnoVencido(turno, ms) {
+  if (!horaValida(turno.entrada) || !horaValida(turno.salida) || turno.salida <= turno.entrada) return false;
+  const [hora, minuto] = turno.salida.split(":").map(Number);
+  return minutoLocalTurno(ms) >= hora * 60 + minuto;
 }
 
 function plantillaVigente(doc, fecha) {
@@ -2746,18 +2768,22 @@ async function registrarTurno(uid, solicitudId, datos) {
   const resultado = await db().runTransaction(async (tx) => {
     const sol = (await tx.get(solRef)).data();
     const jornada = (await tx.get(jornadaRef)).data();
-    if (!sol || sol.estado !== "cerrada" || sol.cuidadorUid !== uid ||
-        !sol.representanteUid || sol.representanteUid === uid ||
+    if (!sol || sol.cuidadorUid !== uid || sol.representanteUid === uid) {
+      throw new HttpsError("permission-denied", "Solo el cuidador asignado puede registrar este turno.");
+    }
+    if (sol.estado !== "cerrada" || !sol.representanteUid ||
         (sol.estadoAcuerdo && sol.estadoAcuerdo !== "acordado")) {
       throw new HttpsError("failed-precondition", "Necesitas un contrato activo con un acuerdo vigente.");
     }
     if (datos.accion === "consultar") {
       const enCurso = jornada?.cuidadorUid === uid && !jornada.cerradoMs;
       const cerradoHoy = jornada?.cuidadorUid === uid && jornada.fecha === fechaHoyCL() && jornada.cerradoMs;
-      const aprobado = (await tx.get(db().collection("horarios_contrato").doc(solicitudId))).data()
-        ?.turnos?.[fechaHoyCL()];
+      const contrato = (await tx.get(db().collection("horarios_contrato").doc(solicitudId))).data();
+      const aprobado = contrato?.cuidadorUid === uid && contrato.representanteUid === sol.representanteUid &&
+        contrato.turnos?.[fechaHoyCL()];
+      const perdido = aprobado && turnoVencido(aprobado, momento);
       return {
-        estado: enCurso ? "en_curso" : cerradoHoy ? "cerrado" : aprobado ? "programado" : "sin_turno",
+        estado: enCurso ? "en_curso" : cerradoHoy ? "cerrado" : perdido ? "perdido" : aprobado ? "programado" : "sin_turno",
         fecha: enCurso ? jornada.fecha : fechaHoyCL()
       };
     }
@@ -2767,6 +2793,9 @@ async function registrarTurno(uid, solicitudId, datos) {
         throw new HttpsError("failed-precondition", "Primero acepta las condiciones del período de prueba.");
       }
       const fecha = fechaHoyCL();
+      if (datos.fechaEsperada != null && datos.fechaEsperada !== fecha) {
+        throw new HttpsError("failed-precondition", "Cambió la fecha. Revisa el turno programado para hoy.");
+      }
       const termino = (await tx.get(terminoRef(solRef))).data();
       const corte = corteContrato(sol, termino);
       if (corte && fecha > corte) {
@@ -2781,6 +2810,9 @@ async function registrarTurno(uid, solicitudId, datos) {
       const turno = contrato?.turnos?.[fecha];
       if (!turno || contrato.cuidadorUid !== uid || contrato.representanteUid !== sol.representanteUid) {
         throw new HttpsError("failed-precondition", "Hoy no tienes un turno aceptado. Revisa el horario del contrato.");
+      }
+      if (turnoVencido(turno, momento)) {
+        throw new HttpsError("failed-precondition", "Turno perdido: ya pasó la hora de salida.");
       }
       const aMin = (hora) => Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3));
       const tarifa = Number(turno.tarifaHora ?? sol.tarifaHora);
@@ -2843,7 +2875,12 @@ async function registrarTurno(uid, solicitudId, datos) {
       if (faltaFoto) faltas.push(`${nombre}: falta la foto requerida`);
       if (incompleta || faltaFoto) tareasConFaltas++;
     }
-    if (jornada.atrasoMinutos) faltas.unshift(`Inicio con ${jornada.atrasoMinutos} min de atraso`);
+    if (jornada.atrasoMinutos) {
+      const horas = Math.floor(jornada.atrasoMinutos / 60);
+      const minutos = jornada.atrasoMinutos % 60;
+      const atraso = [horas ? `${horas} h` : "", minutos ? `${minutos} min` : ""].filter(Boolean).join(" ");
+      faltas.unshift(`Inicio con ${atraso} de atraso`);
+    }
     const monto = Math.round(jornada.tarifa * minutos / 60);
     if (!Number.isSafeInteger(monto) || monto <= 0) throw new HttpsError("failed-precondition", "Monto del turno inválido.");
     const atrasoNoDescontado = Math.max(0, Math.min(jornada.atrasoMinutos, jornada.minutosPrevistos) -
@@ -2878,6 +2915,11 @@ async function registrarTurno(uid, solicitudId, datos) {
     tx.create(db().collection("turnos").doc(turnoId), {
       ...campos, fecha: jornada.fecha, horasTrabajadas: minutos / 60,
       tarifaUsada: jornada.tarifa, montoCalculado: monto
+    });
+    tx.set(db().collection("informes_servicios").doc(turnoId), {
+      id: turnoId, solicitudId, fecha: jornada.fecha, cuidadorUid: uid,
+      representanteUid: sol.representanteUid, resumenTareas: registros.docs.map((doc) => doc.data()),
+      observacionesGenerales: campos.comentario, generadoAt: FieldValue.serverTimestamp()
     });
     tx.update(jornadaRef, { cerradoMs: momento });
     tx.update(solRef, { cobroEstado: estado });

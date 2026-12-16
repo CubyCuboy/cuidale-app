@@ -24,6 +24,34 @@ class HorarioUtilsTest {
         Timestamp(Date.from(date.atStartOfDay(HorarioUtils.ZONA_CHILE).toInstant()))
 
     @Test
+    fun vigenciaIncluyeLosLimitesYRespetaElTerminoEfectivo() {
+        val inicio = LocalDate.of(2026, 6, 10)
+        val fin = inicio.plusMonths(2)
+        val corto = SolicitudCuidado(
+            tipoDuracion = TipoDuracion.TEMPORAL_CORTO.name,
+            diasPlanificados = listOf(inicio.toString(), inicio.plusDays(2).toString())
+        )
+        val largo = SolicitudCuidado(
+            tipoDuracion = TipoDuracion.PLAZO_FIJO.name,
+            fechaInicio = ts(inicio),
+            fechaFin = ts(fin)
+        )
+        assertFalse(inicio.minusDays(1) in HorarioUtils.vigenciaContrato(corto))
+        assertTrue(inicio.plusDays(2) in HorarioUtils.vigenciaContrato(corto))
+        assertFalse(inicio.plusDays(3) in HorarioUtils.vigenciaContrato(corto))
+
+        assertTrue(inicio in HorarioUtils.vigenciaContrato(largo))
+        assertTrue(fin in HorarioUtils.vigenciaContrato(largo))
+        assertFalse(fin.plusDays(1) in HorarioUtils.vigenciaContrato(largo))
+        val termino = inicio.plusDays(5)
+        val cerrado = largo.copy(fechaEfectivaTermino = termino.toString())
+        assertTrue(termino in HorarioUtils.vigenciaContrato(cerrado))
+        assertFalse(termino.plusDays(1) in HorarioUtils.vigenciaContrato(cerrado))
+        val indefinido = largo.copy(tipoDuracion = TipoDuracion.INDEFINIDO.name, esIndefinido = true)
+        assertTrue(fin.plusYears(1) in HorarioUtils.vigenciaContrato(indefinido))
+    }
+
+    @Test
     fun `obtenerFeriadosChile incluye los 5 irrenunciables y Viernes Santo`() {
         val feriados2026 = HorarioUtils.obtenerFeriadosChile(2026)
         val irrenunciables = feriados2026.filter { it.irrenunciable }.map { it.fecha }

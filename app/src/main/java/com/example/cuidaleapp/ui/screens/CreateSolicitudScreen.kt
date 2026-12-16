@@ -818,6 +818,7 @@ fun CreateSolicitudScreen(
                                             referencia = mesPlanificado.atDay(1),
                                             semanal = false,
                                             primeraFecha = maxOf(startLocalDate, hoy),
+                                            vigencia = com.example.cuidaleapp.utils.VigenciaContrato(startLocalDate, endLocalDate),
                                             seleccion = diasPlanificados,
                                             onMover = { delta ->
                                                 val nuevoMes = mesPlanificado.plusMonths(delta)
@@ -972,6 +973,7 @@ fun CreateSolicitudScreen(
                                                     referencia = inicioMes,
                                                     semanal = false,
                                                     primeraFecha = startLocalDate,
+                                                    vigencia = com.example.cuidaleapp.utils.VigenciaContrato(startLocalDate, endLocalDate),
                                                     seleccion = seleccionPreview,
                                                     diasCancelados = bloqueadosPreview,
                                                     onMover = { delta ->

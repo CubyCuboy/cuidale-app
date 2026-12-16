@@ -65,9 +65,13 @@ object FirebaseFunctionsApi {
         return (datos["monto"] as Number).toLong() to (datos["turnos"] as Number).toInt()
     }
 
-    suspend fun registrarTurno(solicitudId: String, accion: String, comentario: String = ""): MarcacionTurno {
+    suspend fun registrarTurno(
+        solicitudId: String, accion: String, comentario: String = "", fechaEsperada: String? = null
+    ): MarcacionTurno {
+        val datosTurno = mapOf("solicitudId" to solicitudId, "accion" to accion, "comentario" to comentario)
+        val datosFecha = fechaEsperada?.let { mapOf("fechaEsperada" to it) }.orEmpty()
         val resultado = functions.getHttpsCallable("iniciarCobroTurno")
-            .call(mapOf("solicitudId" to solicitudId, "accion" to accion, "comentario" to comentario))
+            .call(datosTurno + datosFecha)
             .await()
         val datos = resultado.data as? Map<*, *>
         return MarcacionTurno(datos?.get("estado") as? String ?: "", datos?.get("fecha") as? String ?: "")
@@ -140,8 +144,9 @@ object FirebaseFunctionsApi {
             .call(mapOf("solicitudId" to solicitudId, "accion" to accion) + extra)
             .await().data as? Map<*, *>
 
-    suspend fun aceptarPropuesta(solicitudId: String) {
-        val respuesta = accionContrato(solicitudId, "aceptar_propuesta")
+    suspend fun aceptarPropuesta(solicitudId: String, tarifaEsperada: Long? = null) {
+        val datos = tarifaEsperada?.let { mapOf("tarifaEsperada" to it) }.orEmpty()
+        val respuesta = accionContrato(solicitudId, "aceptar_propuesta", datos)
         check(respuesta?.get("aceptada") == true) { "El servidor no confirmó la aceptación de la propuesta." }
     }
 
@@ -256,6 +261,7 @@ object FirebaseFunctionsApi {
     }
 
     suspend fun detalleDia(solicitudId: String, fecha: String): DetalleDia {
+        val cuenta = AppDiskCacheStore.cuentaActual()
         return try {
             val response = functions.getHttpsCallable("iniciarCobroTurno")
                 .call(mapOf("solicitudId" to solicitudId, "accion" to "detalle_dia", "fecha" to fecha)).await()
@@ -291,11 +297,20 @@ object FirebaseFunctionsApi {
                 tareas = tareas("tareas"),
                 previstas = tareas("previstas")
             )
-            com.example.cuidaleapp.utils.AppDiskCacheStore.saveDetalleDia(solicitudId, fecha, res)
+            AppDiskCacheStore.saveDetalleDia(solicitudId, fecha, res, cuenta)
             res
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            val cached = com.example.cuidaleapp.utils.AppDiskCacheStore.loadDetalleDia(solicitudId, fecha)
+            if (cuenta == null || cuenta != AppDiskCacheStore.cuentaActual()) throw e
+            if (e is com.google.firebase.functions.FirebaseFunctionsException && e.code in setOf(
+                    com.google.firebase.functions.FirebaseFunctionsException.Code.PERMISSION_DENIED,
+                    com.google.firebase.functions.FirebaseFunctionsException.Code.UNAUTHENTICATED
+                )
+            ) {
+                AppDiskCacheStore.quitarDetalleDia(solicitudId, fecha, cuenta)
+                throw e
+            }
+            val cached = AppDiskCacheStore.loadDetalleDia(solicitudId, fecha, cuenta)
             if (cached != null) return cached
             try {
                 val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()

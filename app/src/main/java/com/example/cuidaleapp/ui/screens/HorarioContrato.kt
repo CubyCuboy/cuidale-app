@@ -7,14 +7,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.cuidaleapp.models.SolicitudCuidado
@@ -22,12 +28,17 @@ import com.example.cuidaleapp.models.FeriadoConfig
 import com.example.cuidaleapp.models.EstadoAtencionFeriado
 import com.example.cuidaleapp.utils.FirebaseFunctionsApi
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
+import com.example.cuidaleapp.utils.AppDiskCacheStore
 import com.example.cuidaleapp.utils.MontoUtils
+import com.example.cuidaleapp.utils.HorarioUtils
+import com.example.cuidaleapp.utils.VigenciaContrato
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.functions.FirebaseFunctionsException
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZonedDateTime
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -62,8 +73,115 @@ data class HorarioContrato(
 internal fun HorarioContrato.tieneAgendaAprobada() = turnos.isNotEmpty() || propuesta?.estado == "aceptada"
 
 internal fun HorarioContrato.esDiaLibre(solicitud: SolicitudCuidado, dia: LocalDate): Boolean {
+    if (dia !in HorarioUtils.vigenciaContrato(solicitud)) return true
     if (tieneAgendaAprobada()) return dia.toString() !in turnos
     return com.example.cuidaleapp.utils.HorarioUtils.proyectarTurnos(solicitud, dia, dia).none { it.esLaborable }
+}
+
+@Composable
+internal fun recordarHoraChile(): ZonedDateTime {
+    val zona = com.example.cuidaleapp.utils.HorarioUtils.ZONA_CHILE
+    var ahora by remember { mutableStateOf(ZonedDateTime.now(zona)) }
+    LaunchedEffect(zona) {
+        while (true) {
+            ahora = ZonedDateTime.now(zona)
+            kotlinx.coroutines.delay(60_000L - (System.currentTimeMillis() % 60_000L))
+        }
+    }
+    return ahora
+}
+
+internal fun TurnoProgramado.termino(dia: LocalDate, zona: ZoneId): ZonedDateTime? {
+    val inicio = runCatching { LocalTime.parse(entrada) }.getOrNull() ?: return null
+    val fin = runCatching { LocalTime.parse(salida) }.getOrNull() ?: return null
+    if (inicio == fin) return null
+    val fechaSalida = if (fin < inicio) dia.plusDays(1) else dia
+    return fechaSalida.atTime(fin).atZone(zona)
+}
+
+internal enum class EstadoMarcacion(val etiqueta: String) {
+    PENDIENTE("Pendiente de iniciar turno"),
+    EN_TURNO("En turno"),
+    TERMINADO("Turno terminado"),
+    ATRASADO("Turno atrasado"),
+    PERDIDO("Turno perdido");
+
+    @Composable
+    fun color(): Color = when (this) {
+        ATRASADO -> CuidaleThemeExtras.customColors.warning
+        PERDIDO -> MaterialTheme.colorScheme.error
+        TERMINADO -> CuidaleThemeExtras.customColors.success
+        else -> MaterialTheme.colorScheme.primary
+    }
+}
+
+internal fun TurnoProgramado.estadoMarcacion(
+    dia: LocalDate, ahora: ZonedDateTime, marcacion: String? = null
+): EstadoMarcacion {
+    val entradaPrevista = runCatching { dia.atTime(LocalTime.parse(entrada)).atZone(ahora.zone) }.getOrNull()
+    val salidaPrevista = termino(dia, ahora.zone)
+    return when {
+        marcacion == "en_curso" -> EstadoMarcacion.EN_TURNO
+        marcacion == "cerrado" -> EstadoMarcacion.TERMINADO
+        marcacion == "perdido" || (salidaPrevista != null && ahora >= salidaPrevista) -> EstadoMarcacion.PERDIDO
+        entradaPrevista != null && ahora >= entradaPrevista.plusMinutes(1) -> EstadoMarcacion.ATRASADO
+        else -> EstadoMarcacion.PENDIENTE
+    }
+}
+
+internal data class JornadaObservada(val fecha: String?, val estado: String?) {
+    fun estadoDelDia(dia: LocalDate): String? = estado.takeIf { fecha == dia.toString() }
+}
+
+@Composable
+internal fun observarJornada(solicitudId: String): JornadaObservada? {
+    val cuenta = AppDiskCacheStore.cuentaActual()
+    var jornada by remember(solicitudId, cuenta) {
+        mutableStateOf(cuenta?.let { AppDiskCacheStore.loadJornada(solicitudId, it) })
+    }
+    DisposableEffect(solicitudId, cuenta) {
+        if (solicitudId.isBlank() || cuenta == null) return@DisposableEffect onDispose {}
+        val listener = FirebaseFirestore.getInstance().collection("turnos_en_curso").document(solicitudId)
+            .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { doc, error ->
+                if (cuenta != AppDiskCacheStore.cuentaActual()) return@addSnapshotListener
+                if (error != null) {
+                    if (error.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        AppDiskCacheStore.quitarJornada(solicitudId, cuenta)
+                        jornada = null
+                    }
+                    return@addSnapshotListener
+                }
+                if (doc == null || doc.metadata.isFromCache) return@addSnapshotListener
+                val fecha = doc.getString("fecha")
+                val estado = when {
+                    fecha == null -> null
+                    doc.get("cerradoMs") != null -> "cerrado"
+                    else -> "en_curso"
+                }
+                jornada = JornadaObservada(fecha, estado).also { AppDiskCacheStore.saveJornada(solicitudId, cuenta, it) }
+            }
+        onDispose { listener.remove() }
+    }
+    return jornada
+}
+
+internal fun TurnoProgramado.minutosDeAtraso(
+    dia: LocalDate, ahora: ZonedDateTime, inicioReal: ZonedDateTime? = null
+): Long {
+    val inicio = runCatching { dia.atTime(LocalTime.parse(entrada)).atZone(ahora.zone) }
+        .getOrNull() ?: return 0
+    val fin = inicioReal ?: minOf(ahora, termino(dia, ahora.zone) ?: return 0)
+    return java.time.Duration.between(inicio, fin).toMinutes().coerceAtLeast(0)
+}
+
+internal fun formatoAtraso(minutos: Long): String {
+    val horas = minutos / 60
+    val restantes = minutos % 60
+    return when {
+        horas == 0L -> "$restantes min"
+        restantes == 0L -> "$horas h"
+        else -> "$horas h $restantes min"
+    }
 }
 
 private val diasCortos = listOf("Lu", "Ma", "Mi", "Ju", "Vi", "Sá", "Do")
@@ -74,6 +192,15 @@ internal val frecuencias = mapOf("turno" to "Por turno", "dia" to "Por día", "s
 
 internal fun inicioCalendario(fecha: LocalDate, semanal: Boolean): LocalDate =
     if (semanal) fecha.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) else fecha.withDayOfMonth(1)
+
+internal fun Modifier.achuradoCalendario(color: Color): Modifier = drawBehind {
+    val separacion = 7.dp.toPx()
+    var x = -size.height
+    while (x < size.width) {
+        drawLine(color, Offset(x, size.height), Offset(x + size.height, 0f), strokeWidth = 1.dp.toPx())
+        x += separacion
+    }
+}
 
 @Composable
 internal fun CalendarioPlan(
@@ -89,7 +216,11 @@ internal fun CalendarioPlan(
     diasCancelados: Set<LocalDate> = emptySet(),
     mostrarFeriadosChile: Boolean = true,
     configuracionFeriados: Map<String, FeriadoConfig> = emptyMap(),
-    primeraFecha: LocalDate? = null
+    primeraFecha: LocalDate? = null,
+    diasNoTrabajados: Set<LocalDate> = emptySet(),
+    estadosTurno: Map<LocalDate, EstadoMarcacion> = emptyMap(),
+    vigencia: VigenciaContrato = VigenciaContrato(),
+    consultarPasados: Boolean = false
 ) {
     val inicio = inicioCalendario(referencia, semanal)
     val dias = if (semanal) 7 else YearMonth.from(inicio).lengthOfMonth()
@@ -139,9 +270,14 @@ internal fun CalendarioPlan(
                     } else {
                         val esHoy = dia == hoy
                         val esPasado = dia.isBefore(hoy)
-                        val marcado = dia in seleccion
-                        val modificado = dia in diasModificados
+                        val fueraContrato = dia !in vigencia
+                        val marcado = !fueraContrato && dia in seleccion
+                        val modificado = !fueraContrato && dia in diasModificados
                         val cancelado = dia in diasCancelados
+                        val estadoTurno = estadosTurno[dia].takeUnless { fueraContrato }
+                        val noTrabajado = dia in diasNoTrabajados
+                        val atrasado = estadoTurno == EstadoMarcacion.ATRASADO
+                        val terminado = estadoTurno == EstadoMarcacion.TERMINADO
                         val pasadoRealizado = esPasado && dia in turnosPasadosRealizados
                         val feriado = if (mostrarFeriadosChile) com.example.cuidaleapp.utils.HorarioUtils.getFeriadoInfo(dia) else null
 
@@ -151,6 +287,10 @@ internal fun CalendarioPlan(
                         val colors = MaterialTheme.colorScheme
                         val customColors = CuidaleThemeExtras.customColors
                         val (colorFondo, colorTexto) = when {
+                            fueraContrato -> colors.surfaceVariant.copy(alpha = 0.42f) to colors.onSurfaceVariant
+                            noTrabajado -> colors.errorContainer to colors.onErrorContainer
+                            atrasado -> customColors.warningContainer to colors.onSurface
+                            terminado -> CuidaleThemeExtras.successContainer to colors.onSurface
                             esNoTrabaja -> (if (customColors.isDark) colors.errorContainer.copy(alpha = 0.35f) else Color(0xFFFFEBEE)) to colors.onSurface
                             cancelado -> (if (customColors.isDark) colors.errorContainer.copy(alpha = 0.45f) else Color(0xFFFFCDD2)) to colors.onSurface
                             pasadoRealizado -> (if (customColors.isDark) Color(0xFF154D3F) else Color(0xFFCBEFDC)) to colors.onSurface
@@ -162,7 +302,9 @@ internal fun CalendarioPlan(
                             else -> (if (customColors.isDark) colors.surfaceVariant.copy(alpha = 0.6f) else Color.White) to colors.onSurface
                         }
                         val borderColor = when {
-                            esNoTrabaja -> colors.error
+                            fueraContrato -> colors.outlineVariant
+                            noTrabajado || esNoTrabaja -> colors.error
+                            estadoTurno != null -> estadoTurno.color()
                             cancelado -> colors.error
                             feriado?.irrenunciable == true -> colors.error
                             feriado != null -> customColors.warning
@@ -175,8 +317,8 @@ internal fun CalendarioPlan(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(44.dp)
-                                .selectable(marcado, habilitado(dia) && !esPasado, Role.Checkbox) {
-                                    if (!dia.isBefore(hoy)) onDia(dia)
+                                .selectable(marcado, !fueraContrato && habilitado(dia) && (!esPasado || consultarPasados || noTrabajado), Role.Checkbox) {
+                                    onDia(dia)
                                 },
                             shape = MaterialTheme.shapes.small,
                             color = colorFondo,
@@ -185,14 +327,36 @@ internal fun CalendarioPlan(
                                 color = borderColor
                             )
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxSize().then(
+                                    if (fueraContrato) Modifier.achuradoCalendario(colors.onSurfaceVariant.copy(alpha = 0.15f))
+                                    else Modifier
+                                )
+                            ) {
                                 Text(
                                     text = dia.dayOfMonth.toString(),
+                                    modifier = Modifier.semantics {
+                                        val estado = when {
+                                            fueraContrato -> "Fuera del contrato"
+                                            noTrabajado -> "Turno no trabajado"
+                                            esPasado -> estadoTurno?.etiqueta ?: "Día pasado"
+                                            else -> estadoTurno?.etiqueta
+                                        }
+                                        if (estado != null) stateDescription = estado
+                                    },
                                     color = colorTexto,
                                     style = MaterialTheme.typography.bodyMedium
                                 )
+                                if (fueraContrato) {
+                                    Text("—", color = colorTexto, style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.align(Alignment.BottomCenter))
+                                } else if (noTrabajado) {
+                                    Icon(Icons.Default.Close, contentDescription = "Turno no trabajado",
+                                        tint = colorTexto, modifier = Modifier.align(Alignment.TopEnd).size(14.dp))
+                                }
                                 // Indicadores no solo dependientes del color (punto superior derecho / inferior)
-                                if (feriado != null) {
+                                if (feriado != null && !fueraContrato) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
@@ -227,18 +391,29 @@ internal fun CalendarioPlan(
 
 @Composable
 internal fun observarHorarioContrato(solicitudId: String): State<HorarioContrato> {
-    val initial = remember(solicitudId) {
-        if (solicitudId.isBlank()) HorarioContrato()
-        else com.example.cuidaleapp.utils.AppDiskCacheStore.loadHorarioContrato(solicitudId) ?: HorarioContrato()
+    val cuenta = AppDiskCacheStore.cuentaActual()
+    val horario = remember(solicitudId, cuenta) {
+        mutableStateOf(
+            if (solicitudId.isBlank()) HorarioContrato()
+            else AppDiskCacheStore.loadHorarioContrato(solicitudId, cuenta) ?: HorarioContrato()
+        )
     }
-    val horario = remember(solicitudId) { mutableStateOf(initial) }
-    DisposableEffect(solicitudId) {
-        if (solicitudId.isBlank()) return@DisposableEffect onDispose {}
-        val listener = FirebaseFirestore.getInstance().collection("horarios_contrato")
-            .document(solicitudId).addSnapshotListener { snap, _ ->
-                val result = snap?.toObject(HorarioContrato::class.java) ?: HorarioContrato()
+    DisposableEffect(solicitudId, cuenta) {
+        if (solicitudId.isBlank() || cuenta == null) return@DisposableEffect onDispose {}
+        val listener = FirebaseFirestore.getInstance().collection("horarios_contrato").document(solicitudId)
+            .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snap, error ->
+                if (cuenta != AppDiskCacheStore.cuentaActual()) return@addSnapshotListener
+                if (error != null) {
+                    if (error.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        AppDiskCacheStore.quitarHorario(solicitudId, cuenta)
+                        horario.value = HorarioContrato()
+                    }
+                    return@addSnapshotListener
+                }
+                if (snap == null || snap.metadata.isFromCache) return@addSnapshotListener
+                val result = snap.toObject(HorarioContrato::class.java) ?: HorarioContrato()
                 horario.value = result
-                com.example.cuidaleapp.utils.AppDiskCacheStore.saveHorarioContrato(solicitudId, result)
+                AppDiskCacheStore.saveHorarioContrato(solicitudId, result, cuenta)
             }
         onDispose { listener.remove() }
     }
@@ -327,7 +502,7 @@ internal fun HorarioContratoDialog(
                             val diasEnSemana = seleccion.keys.count { d -> !d.isBefore(inicioSemana) && !d.isAfter(finSemana) }
                             diasEnSemana < 6
                         }
-                    })
+                    }, vigencia = HorarioUtils.vigenciaContrato(solicitud))
                     if (semanasSinDescanso.isNotEmpty()) {
                         Text(
                             "Deja un día libre en la semana del ${semanasSinDescanso.first().format(formatoDia)}.",
@@ -355,11 +530,10 @@ internal fun HorarioContratoDialog(
                     }
                 } else {
                     val turnos = horario.turnos.values.filter { it.dia >= inicio.toString() && it.dia < fin.toString() }.sortedBy { it.dia }
-                    val turnosPasadosRealizados = turnos.map { LocalDate.parse(it.dia) }.filter { it.isBefore(hoy) }.toSet()
                     Text("Turnos aceptados", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                     CalendarioPlan(referencia, semanal, turnos.map { LocalDate.parse(it.dia) }.toSet(), { delta ->
                         referencia = if (semanal) referencia.plusWeeks(delta) else referencia.plusMonths(delta)
-                    }, {}, { false }, turnosPasadosRealizados)
+                    }, {}, { false }, vigencia = HorarioUtils.vigenciaContrato(solicitud))
                     if (turnos.isEmpty()) Text("No hay turnos aceptados en este período.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     turnos.forEach { turno -> Text(detalleTurno(turno), color = MaterialTheme.colorScheme.onSurface) }
                     if (propuesta != null) {

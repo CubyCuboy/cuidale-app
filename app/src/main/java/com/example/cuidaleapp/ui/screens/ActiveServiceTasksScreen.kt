@@ -90,15 +90,30 @@ fun ActiveServiceTasksScreen(
     var showCobroDialog by remember { mutableStateOf(false) }
     var mostrarHorario by remember(solicitud.id) { mutableStateOf(false) }
     val horarioContrato by observarHorarioContrato(solicitud.id)
-    var estadoTurno by remember(solicitud.id) { mutableStateOf("") }
-    var fechaTurno by remember(solicitud.id) { mutableStateOf("") }
+    var marcacion by remember(solicitud.id, currentUserId) {
+        mutableStateOf<com.example.cuidaleapp.utils.MarcacionTurno?>(null)
+    }
+    val jornada = observarJornada(solicitud.id.takeIf {
+        solicitud.estado == "cerrada" && !solicitud.cuidadorUid.isNullOrBlank()
+    }.orEmpty())
+    val ahoraTurno = recordarHoraChile()
+    val hoyTurno = ahoraTurno.toLocalDate().toString()
+    val jornadaVisible = jornada?.takeIf { it.estado == "en_curso" || it.fecha == hoyTurno }
+    val estadoTurno = marcacion?.estado ?: jornadaVisible?.estado.orEmpty()
+    val fechaTurno = marcacion?.fecha ?: jornadaVisible?.fecha.orEmpty()
     val turnoIniciado = estadoTurno == "en_curso"
+    val turnoPerdido = !turnoIniciado && estadoTurno != "cerrado" &&
+        (estadoTurno == "perdido" || horarioContrato.turnos[hoyTurno]
+            ?.termino(ahoraTurno.toLocalDate(), ahoraTurno.zone)?.let { ahoraTurno >= it } == true)
+    val puedeIniciarTurno = !turnoPerdido && estadoTurno == "programado" && fechaTurno == hoyTurno
     val diaLibre = horarioContrato.esDiaLibre(solicitud, HorarioUtils.hoyChile()) && !turnoIniciado && estadoTurno != "cerrado"
     val estadoSeguimiento = when {
         solicitud.cuidadorUid.isNullOrBlank() -> "Sin cuidador asignado"
         solicitud.estado != "cerrada" -> "Servicio por confirmar"
         estadoTurno == "en_curso" -> "En curso"
         estadoTurno == "cerrado" -> "Turno finalizado"
+        ahoraTurno.toLocalDate() !in HorarioUtils.vigenciaContrato(solicitud) -> "Fuera del contrato"
+        turnoPerdido -> stringResource(R.string.turno_perdido)
         diaLibre || estadoTurno == "sin_turno" -> "Sin turno programado"
         else -> "Turno sin iniciar"
     }
@@ -111,35 +126,15 @@ fun ActiveServiceTasksScreen(
     val scope = rememberCoroutineScope()
 
     val context = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(solicitud.id, isRepresentative, isOnline, horarioContrato.turnos) {
-        if (!isRepresentative && isOnline) {
+    LaunchedEffect(solicitud.id, puedeRegistrar, isOnline, horarioContrato.turnos, ahoraTurno, solicitud.estado) {
+        if (puedeRegistrar && isOnline && solicitud.estado == "cerrada") {
             try {
                 val turno = FirebaseFunctionsApi.registrarTurno(solicitud.id, "consultar")
-                estadoTurno = turno.estado
-                fechaTurno = turno.fecha
+                marcacion = turno
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
             }
         }
-    }
-    DisposableEffect(solicitud.id, solicitud.cuidadorUid, solicitud.estado, isRepresentative) {
-        val listener = if (isRepresentative && solicitud.estado == "cerrada" && !solicitud.cuidadorUid.isNullOrBlank()) {
-            com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                .collection("turnos_en_curso").document(solicitud.id)
-                .addSnapshotListener { jornada, error ->
-                    if (error == null && jornada != null) {
-                        val fecha = jornada.getString("fecha").orEmpty()
-                        val esDelCuidador = jornada.exists() && jornada.getString("cuidadorUid") == solicitud.cuidadorUid
-                        estadoTurno = when {
-                            esDelCuidador && jornada.get("cerradoMs") == null -> "en_curso"
-                            esDelCuidador && fecha == HorarioUtils.hoyChile().toString() -> "cerrado"
-                            else -> ""
-                        }
-                        fechaTurno = if (estadoTurno.isNotBlank()) fecha else ""
-                    }
-                }
-        } else null
-        onDispose { listener?.remove() }
     }
     val estadoCompletada = stringResource(R.string.tareas_estado_completada)
     val estadoPospuesta = stringResource(R.string.tareas_estado_pospuesta)
@@ -175,8 +170,8 @@ fun ActiveServiceTasksScreen(
         tareasViewModel.limpiarEvidenciasViejas(solicitud.id)
         tareasViewModel.cargarTareasAtrasadas(solicitud.id)
     }
-    LaunchedEffect(solicitud.id, diaLibre) {
-        if (!diaLibre) tareasViewModel.generarInstanciasParaHoy(solicitud.id, solicitud.pacienteFichaId)
+    LaunchedEffect(solicitud.id, diaLibre, isOnline, hoyTurno, turnoIniciado) {
+        if (isOnline && !diaLibre && (isRepresentative || puedeRegistrar)) tareasViewModel.generarInstanciasParaHoy(solicitud.id, solicitud.pacienteFichaId)
     }
     LaunchedEffect(solicitud.id, turnoIniciado, fechaTurno) {
         if (turnoIniciado && fechaTurno.isNotBlank()) {
@@ -291,19 +286,25 @@ fun ActiveServiceTasksScreen(
         },
         floatingActionButton = {
             Column(horizontalAlignment = Alignment.End) {
-                if (!diaLibre && !isRepresentative && isOnline && !isCreatingTask && !mostrarPlan && (turnoIniciado || estadoTurno == "programado")) {
+                if (puedeRegistrar && solicitud.estado == "cerrada" && isOnline && !isCreatingTask && !mostrarPlan &&
+                    !turnoIniciado && (diaLibre || !puedeIniciarTurno) && estadoTurno != "cerrado"
+                ) {
+                    FilledTonalButton(onClick = {}, enabled = false) { Text(stringResource(if (turnoPerdido) R.string.turno_perdido else R.string.turno_iniciar)) }
+                }
+                if (puedeRegistrar && solicitud.estado == "cerrada" && isOnline && !isCreatingTask && !mostrarPlan &&
+                    (turnoIniciado || (!diaLibre && puedeIniciarTurno))
+                ) {
                     val todasTareasListas = tareasHoy.isNotEmpty() && tareasHoy.all { it.completada }
                     ExtendedFloatingActionButton(
                         onClick = {
                             if (!registrandoTurno) {
                                 when {
-                                    !turnoIniciado -> {
+                                    !turnoIniciado && puedeIniciarTurno && fechaTurno == HorarioUtils.hoyChile().toString() -> {
                                         scope.launch {
                                             registrandoTurno = true
                                             try {
-                                                val turno = FirebaseFunctionsApi.registrarTurno(solicitud.id, "iniciar")
-                                                estadoTurno = turno.estado
-                                                fechaTurno = turno.fecha
+                                                val turno = FirebaseFunctionsApi.registrarTurno(solicitud.id, "iniciar", fechaEsperada = fechaTurno)
+                                                marcacion = turno
                                             } catch (e: Exception) {
                                                 if (e is kotlinx.coroutines.CancellationException) throw e
                                                 snackbarHostState.showSnackbar(e.message ?: "No se pudo iniciar el turno.")
@@ -312,7 +313,7 @@ fun ActiveServiceTasksScreen(
                                             }
                                         }
                                     }
-                                    todasTareasListas -> {
+                                    turnoIniciado && todasTareasListas -> {
                                         showCobroDialog = true
                                     }
                                     else -> {
@@ -325,13 +326,13 @@ fun ActiveServiceTasksScreen(
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         icon = { Icon(Icons.Default.AssignmentTurnedIn, null) },
                         text = { Text(when {
-                            !turnoIniciado -> "Iniciar turno"
+                            !turnoIniciado -> stringResource(R.string.turno_iniciar)
                             turnoIniciado && todasTareasListas -> "Finalizar y cobrar turno"
                             else -> "Ver horario"
                         }) }
                     )
                 }
-                if ((isRepresentative || puedeRegistrar) && isOnline && !isCreatingTask && !mostrarPlan) {
+                if (isRepresentative && isOnline && !isCreatingTask && !mostrarPlan) {
                     FloatingActionButton(
                         onClick = {
                             mostrarPlan = true
@@ -554,6 +555,7 @@ fun ActiveServiceTasksScreen(
                                     estados = estados,
                                     solicitud = solicitud,
                                     currentUserId = currentUserId,
+                                    fechaTurnoActivo = fechaTurno.takeIf { turnoIniciado },
                                     otherUid = otherUid,
                                     isRepresentative = isRepresentative,
                                     isOnline = isOnline,
@@ -584,6 +586,7 @@ fun ActiveServiceTasksScreen(
                                 estados = estados,
                                 solicitud = solicitud,
                                 currentUserId = currentUserId,
+                                fechaTurnoActivo = fechaTurno.takeIf { turnoIniciado },
                                 otherUid = otherUid,
                                 isRepresentative = isRepresentative,
                                 isOnline = isOnline,
@@ -612,6 +615,7 @@ fun ActiveServiceTasksScreen(
                                 estados = estados,
                                 solicitud = solicitud,
                                 currentUserId = currentUserId,
+                                fechaTurnoActivo = fechaTurno.takeIf { turnoIniciado },
                                 otherUid = otherUid,
                                 isRepresentative = isRepresentative,
                                 isOnline = isOnline,
@@ -642,6 +646,7 @@ fun ActiveServiceTasksScreen(
                                 estados = estados,
                                 solicitud = solicitud,
                                 currentUserId = currentUserId,
+                                fechaTurnoActivo = fechaTurno.takeIf { turnoIniciado },
                                 otherUid = otherUid,
                                 isRepresentative = isRepresentative,
                                 isOnline = isOnline,
@@ -901,8 +906,8 @@ fun ActiveServiceTasksScreen(
                             try {
                                 val turno = FirebaseFunctionsApi.registrarTurno(solicitud.id, "cerrar", comentarioCierre)
                                 showCobroDialog = false
-                                estadoTurno = "cerrado"
-                                tareasViewModel.generarInformeFinal(solicitud.id, currentUserId, comentarioCierre, otherUid, turno.fecha) {}
+                                marcacion = turno.copy(estado = "cerrado")
+                                tareasViewModel.avisarCierreTurnoEnChat(currentUserId, otherUid, comentarioCierre)
                                 snackbarHostState.showSnackbar("Turno cerrado. El representante puede revisar el cobro.")
                             } catch (e: Exception) {
                                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -930,6 +935,7 @@ private fun TaskExpandableSection(
     estados: Map<String, EstadoProgresoDia>,
     solicitud: SolicitudCuidado,
     currentUserId: String,
+    fechaTurnoActivo: String?,
     otherUid: String,
     isRepresentative: Boolean,
     isOnline: Boolean,
@@ -1006,13 +1012,13 @@ private fun TaskExpandableSection(
                             estado = estados[registro.id] ?: EstadoProgresoDia.PROXIMA,
                             isOnline = isOnline,
                             isRepresentative = isRepresentative,
-                            onToggleStatus = if (puedeRegistrar) ({ completed ->
+                            onToggleStatus = if (puedeRegistrar && registro.fecha == fechaTurnoActivo) ({ completed ->
                                 if (isOnline) {
                                     if (completed) onConfirmTask(registro)
                                     else tareasViewModel.marcarTareaCompletada(solicitud.id, registro.id, false, currentUserId)
                                 }
                             }) else null,
-                            onPostpone = if (puedeRegistrar && isOnline) { { onPostponeTask(registro) } } else null,
+                            onPostpone = if (puedeRegistrar && registro.fecha == fechaTurnoActivo && isOnline) { { onPostponeTask(registro) } } else null,
                             onAsk = if (puedeUsarChat) ({
                                 tareasViewModel.enviarConsultaTarea(
                                     myUid = currentUserId,
@@ -1027,7 +1033,7 @@ private fun TaskExpandableSection(
                                 onNavigateToChat(chatId, otherUid, null)
                             }) else null,
                             onShareInChat = if (puedeUsarChat) ({ onShareInChat(registro) }) else null,
-                            onAddObservation = if (puedeRegistrar) ({ text, isRep ->
+                            onAddObservation = if (puedeRegistrar && registro.fecha == fechaTurnoActivo) ({ text, isRep ->
                                 tareasViewModel.guardarObservacionTarea(solicitud.id, registro.id, text, isRep)
                             }) else null
                         )

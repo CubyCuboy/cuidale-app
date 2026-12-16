@@ -138,19 +138,24 @@ class TareasViewModel : ViewModel() {
         atrasadasListener?.remove()
         val today = getTodayDate()
 
+        val cuenta = com.example.cuidaleapp.utils.AppDiskCacheStore.cuentaActual()
         val cached = com.example.cuidaleapp.utils.AppDiskCacheStore.loadTareasAtrasadas(solicitudId)
         _tareasAtrasadas.value = cached
 
         atrasadasListener = db.collection("solicitudes").document(solicitudId)
             .collection("registros_tareas")
             .whereLessThan("fecha", today)
-            .addSnapshotListener { snapshot, _ ->
-                if (snapshot != null) {
+            .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshot, error ->
+                if (error == null && snapshot != null && cuenta != null &&
+                    cuenta == com.example.cuidaleapp.utils.AppDiskCacheStore.cuentaActual()
+                ) {
                     val list = snapshot.toObjects(RegistroTarea::class.java)
                         .filter { !it.completada && !it.postergada }
                         .sortedByDescending { it.fecha }
-                    _tareasAtrasadas.value = list
-                    com.example.cuidaleapp.utils.AppDiskCacheStore.saveTareasAtrasadas(solicitudId, list)
+                    _tareasAtrasadas.value = list.takeUnless { snapshot.metadata.isFromCache && it.isEmpty() } ?: cached
+                    if (!snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites()) {
+                        com.example.cuidaleapp.utils.AppDiskCacheStore.saveTareasAtrasadas(solicitudId, list)
+                    }
                 }
             }
     }
@@ -170,18 +175,23 @@ class TareasViewModel : ViewModel() {
     fun cargarTareasDelDia(solicitudId: String, fecha: String = getTodayDate()) {
         registrosListener?.remove()
 
+        val cuenta = com.example.cuidaleapp.utils.AppDiskCacheStore.cuentaActual()
         val cached = com.example.cuidaleapp.utils.AppDiskCacheStore.loadTareasDelDia(solicitudId, fecha)
         _tareasHoy.value = cached
 
         registrosListener = db.collection("solicitudes").document(solicitudId)
             .collection("registros_tareas")
             .whereEqualTo("fecha", fecha)
-            .addSnapshotListener { snapshot, _ ->
-                if (snapshot != null) {
+            .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshot, error ->
+                if (error == null && snapshot != null && cuenta != null &&
+                    cuenta == com.example.cuidaleapp.utils.AppDiskCacheStore.cuentaActual()
+                ) {
                     val list = snapshot.toObjects(RegistroTarea::class.java)
                         .sortedBy { it.horarioPrevisto }
-                    _tareasHoy.value = list
-                    com.example.cuidaleapp.utils.AppDiskCacheStore.saveTareasDelDia(solicitudId, fecha, list)
+                    _tareasHoy.value = list.takeUnless { snapshot.metadata.isFromCache && it.isEmpty() } ?: cached
+                    if (!snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites()) {
+                        com.example.cuidaleapp.utils.AppDiskCacheStore.saveTareasDelDia(solicitudId, fecha, list)
+                    }
                 }
             }
     }
@@ -490,12 +500,17 @@ class TareasViewModel : ViewModel() {
             try {
                 val solRef = db.collection("solicitudes").document(solicitudId)
                 val solDoc = solRef.get().await()
+                val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return@launch
+                val esRepresentante = solDoc.getString("representanteUid") == uid
+                if (!esRepresentante && solDoc.getString("cuidadorUid") != uid) return@launch
                 if (!regenerar && solDoc.getString("ultimaGeneracion") == today) return@launch
 
                 var plantillas = solRef.collection("tareas_servicio")
                     .get().await().toObjects(Tarea::class.java)
 
-                if (solDoc.getString("ultimaGeneracion") == null && plantillas.isEmpty() && pacienteFichaId.isNotEmpty()) {
+                if (esRepresentante && solDoc.getString("ultimaGeneracion") == null &&
+                    plantillas.isEmpty() && pacienteFichaId.isNotEmpty()
+                ) {
                     val fichaTareas = db.collection("fichas").document(pacienteFichaId)
                         .collection("tareas_plantilla")
                         .whereEqualTo("activa", true)
@@ -577,13 +592,13 @@ class TareasViewModel : ViewModel() {
                 
                 val horariosVigentes = tareasParaHoy.associate { it.id to (listOf(it.horarioInicio) + it.horariosAdicionales) }
                 existingRegistros.forEach { reg ->
-                    if (reg.horarioPrevisto !in horariosVigentes[reg.tareaId].orEmpty() && !reg.completada && !reg.postergada) {
+                    if (reg.horarioPrevisto !in horariosVigentes[reg.tareaId].orEmpty() && !reg.completada && !reg.postergada && !reg.tomaNoAdministrada) {
                         val ref = solRef.collection("registros_tareas").document(reg.id)
                         batch.delete(ref)
                     }
                 }
 
-                batch.update(solRef, "ultimaGeneracion", today)
+                if (esRepresentante) batch.update(solRef, "ultimaGeneracion", today)
 
                 batch.commit().await()
             } catch (e: Exception) {
@@ -787,34 +802,12 @@ class TareasViewModel : ViewModel() {
         }
     }
 
-    fun generarInformeFinal(solicitudId: String, cuidadorUid: String, observaciones: String,
-        otherUid: String = "", fechaTurno: String = "", onComplete: (InformeTurno) -> Unit) {
+    fun avisarCierreTurnoEnChat(cuidadorUid: String, representanteUid: String, observaciones: String) {
+        if (representanteUid.isBlank()) return
         viewModelScope.launch {
-            try {
-                val fecha = fechaTurno.ifBlank { getTodayDate() }
-                val snapshot = db.collection("solicitudes").document(solicitudId)
-                    .collection("registros_tareas")
-                    .whereEqualTo("fecha", fecha)
-                    .get().await()
-                
-                val registros = snapshot.toObjects(RegistroTarea::class.java)
-                val informe = InformeTurno(
-                    solicitudId = solicitudId,
-                    fecha = fecha,
-                    cuidadorUid = cuidadorUid,
-                    resumenTareas = registros,
-                    observacionesGenerales = observaciones
-                )
-                
-                db.collection("informes_servicios").document(informe.id).set(informe).await()
-                
-                if (otherUid.isNotEmpty()) {
-                    val texto = "🏁 El cuidador ha finalizado su turno.\nObservaciones: ${if(observaciones.isNotBlank()) observaciones else "Sin observaciones."}"
-                    enviarMensajeSistemaChat(cuidadorUid, otherUid, texto)
-                }
-
-                onComplete(informe)
-            } catch (e: Exception) {}
+            val detalle = observaciones.ifBlank { "Sin observaciones." }
+            enviarMensajeSistemaChat(cuidadorUid, representanteUid,
+                "🏁 El cuidador ha finalizado su turno.\nObservaciones: $detalle")
         }
     }
 

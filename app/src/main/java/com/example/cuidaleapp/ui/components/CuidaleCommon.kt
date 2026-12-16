@@ -96,11 +96,17 @@ fun CuidaleWelcomeLoading(
     title: String = "¡Bienvenid@!",
     subtitle: String = "Preparando todo para ti..."
 ) {
+    val colors = MaterialTheme.colorScheme
     val gradient = CuidaleThemeExtras.gradient
+    val loadingColors = if (CuidaleThemeExtras.customColors.isDark) {
+        listOf(gradient.top, gradient.bottom)
+    } else {
+        listOf(colors.surface, colors.surfaceContainerHigh)
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(gradient.top, gradient.bottom))),
+            .background(Brush.verticalGradient(loadingColors)),
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
