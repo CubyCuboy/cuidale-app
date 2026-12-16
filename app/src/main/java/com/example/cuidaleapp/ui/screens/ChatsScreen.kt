@@ -46,6 +46,7 @@ import coil3.request.crossfade
 import com.example.cuidaleapp.R
 import com.example.cuidaleapp.ui.components.fadingEdge
 import com.example.cuidaleapp.models.UserData
+import com.example.cuidaleapp.models.esAviso
 import com.example.cuidaleapp.ui.components.CuidaleCircularMenuButton
 import com.example.cuidaleapp.ui.components.CuidaleDrawerContent
 import com.example.cuidaleapp.ui.components.HardShadowPanel
@@ -457,7 +458,9 @@ fun ChatCard(
                     val lastMsgText = when {
                         isBlocked -> stringResource(R.string.chats_user_blocked)
                         isTyping -> stringResource(R.string.chats_typing)
-                        chat.lastMessage?.deleted == true -> stringResource(R.string.chat_message_deleted)
+                        chat.lastMessage?.deleted == true -> stringResource(
+                            if (chat.lastMessage?.censura != null) R.string.chat_message_deleted_sensitive else R.string.chat_message_deleted
+                        )
                         else -> {
                             val lastMsg = chat.lastMessage
                             val batchItems = runCatching {
@@ -482,10 +485,10 @@ fun ChatCard(
                                     }
                                 }
                             }
-                            val fromMe = lastMsg != null && lastMsg.senderId != chat.otherUser.uid && lastMsg.senderId != "system"
+                            val fromMe = lastMsg != null && lastMsg.senderId != chat.otherUser.uid && !lastMsg.esAviso
                             when {
                                 lastMsg == null -> content
-                                lastMsg.senderId == "system" -> content
+                                lastMsg.esAviso -> content
                                 fromMe -> stringResource(R.string.chats_from_me, content)
                                 else -> stringResource(R.string.chats_from_user, chat.otherUser.nombre, content)
                             }

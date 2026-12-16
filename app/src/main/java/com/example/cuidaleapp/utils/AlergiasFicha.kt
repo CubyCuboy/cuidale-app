@@ -20,8 +20,11 @@ internal fun normalizarAlergias(valor: Any?): List<String> {
  * y el cuidador con un contrato activo con él; nunca en la ficha pública.
  */
 internal object SaludPrivada {
+    // Datos de salud y la dirección exacta del domicilio (calle, número, depto): solo los ve el titular
+    // y el cuidador con contrato activo. La comuna y la región siguen siendo públicas.
     val CAMPOS = setOf(
-        "alergias", "enfermedades", "enfermedad_otro", "discapacidades", "discapacidad_otro", "condiciones", "medicamentos"
+        "alergias", "enfermedades", "enfermedad_otro", "discapacidades", "discapacidad_otro", "condiciones", "medicamentos",
+        "calle", "numero", "depto"
     )
 
     private fun ref(uid: String) = FirebaseFirestore.getInstance()

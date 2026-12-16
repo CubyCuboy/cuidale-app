@@ -100,7 +100,11 @@ fun OtherFichaScreen(
     favoritosViewModel: FavoritosViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
     onNavigateBack: () -> Unit,
     onChatNavigate: (String, String, UserData) -> Unit,
-    onReviewRequest: (SolicitudCuidado) -> Unit
+    onReviewRequest: (SolicitudCuidado) -> Unit,
+    myRole: String = "",
+    // Proponer servicio a un cuidador: con una solicitud abierta propia o creando una nueva.
+    onCrearSolicitud: ((UserData) -> Unit)? = null,
+    onProponerSolicitud: ((SolicitudCuidado, UserData, (String?) -> Unit) -> Unit)? = null
 ) {
     val isOnline by ConnectivityObserver.isOnline.collectAsState()
     val otherUserData by profileViewModel.otherUserData.collectAsState()
@@ -148,6 +152,10 @@ fun OtherFichaScreen(
     // La censura de los datos clínicos depende de tener una solicitud ACTIVA entre
     // ambos (contrato cerrado), no de un simple vínculo de chat.
     var haySolicitudActiva by remember(otherUserData?.uid, currentUid) { mutableStateOf(false) }
+    var solicitudesAbiertas by remember(otherUserData?.uid) { mutableStateOf<List<SolicitudCuidado>>(emptyList()) }
+    var cargandoSolicitudes by remember { mutableStateOf(false) }
+    var enviandoPropuesta by remember { mutableStateOf(false) }
+    var mostrarElegirSolicitud by remember { mutableStateOf(false) }
     LaunchedEffect(otherUserData?.uid, currentUid) {
         val target = otherUserData?.uid
         if (target.isNullOrBlank() || currentUid.isNullOrBlank() || target == currentUid) {
@@ -536,6 +544,103 @@ fun OtherFichaScreen(
                         }
 
                         val scope = rememberCoroutineScope()
+                        if (myRole == "representante" && displayRole == "cuidador" && otherUserData != null &&
+                            onCrearSolicitud != null && !isProfileOwner
+                        ) {
+                            val objetivo = otherUserData!!
+                            HardShadowButton(
+                                text = if (cargandoSolicitudes) "Cargando…" else "Proponer servicio",
+                                modifier = Modifier.fillMaxWidth().height(56.dp).padding(vertical = 4.dp),
+                                containerColor = if (isOnline) customColors.successStrong else Color.Gray,
+                                contentColor = Color.White,
+                                shadowColor = (if (isOnline) customColors.successStrong else Color.Gray).copy(alpha = 0.3f),
+                                icon = Icons.Default.AddCircle,
+                                enabled = isOnline && !cargandoSolicitudes && !enviandoPropuesta,
+                                onClick = {
+                                    cargandoSolicitudes = true
+                                    scope.launch {
+                                        // Solicitudes abiertas propias sin cuidador: se pueden enviar como propuesta
+                                        // en vez de crear una nueva.
+                                        solicitudesAbiertas = try {
+                                            FirebaseFirestore.getInstance().collection("solicitudes")
+                                                .whereEqualTo("representanteUid", currentUid)
+                                                .whereEqualTo("estado", "abierta")
+                                                .get().await()
+                                                .toObjects(SolicitudCuidado::class.java)
+                                                .filter { it.cuidadorUid.isNullOrBlank() }
+                                        } catch (e: Exception) {
+                                            if (e is kotlinx.coroutines.CancellationException) throw e
+                                            emptyList()
+                                        }
+                                        cargandoSolicitudes = false
+                                        if (solicitudesAbiertas.isEmpty()) onCrearSolicitud(objetivo)
+                                        else mostrarElegirSolicitud = true
+                                    }
+                                }
+                            )
+                            if (mostrarElegirSolicitud) {
+                                AlertDialog(
+                                    onDismissRequest = { if (!enviandoPropuesta) mostrarElegirSolicitud = false },
+                                    title = { Text("Proponer servicio") },
+                                    text = {
+                                        Column(
+                                            modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                "Envía una de tus solicitudes abiertas a ${objetivo.nombre.ifBlank { "este cuidador" }}. " +
+                                                    "Le llegará como propuesta y el contrato comienza cuando la acepte.",
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                            solicitudesAbiertas.forEach { sol ->
+                                                OutlinedCard(Modifier.fillMaxWidth()) {
+                                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        Text(sol.nombrePaciente.ifBlank { "Solicitud" }, fontWeight = FontWeight.Bold)
+                                                        if (sol.horarioStr.isNotBlank()) {
+                                                            Text(sol.horarioStr, style = MaterialTheme.typography.bodySmall)
+                                                        }
+                                                        Text(
+                                                            "${com.example.cuidaleapp.utils.MontoUtils.formatClp(sol.tarifaHora)} por hora",
+                                                            style = MaterialTheme.typography.bodySmall
+                                                        )
+                                                        Button(
+                                                            onClick = {
+                                                                enviandoPropuesta = true
+                                                                onProponerSolicitud?.invoke(sol, objetivo) { error ->
+                                                                    enviandoPropuesta = false
+                                                                    mostrarElegirSolicitud = false
+                                                                    scope.launch {
+                                                                        snackbarHostState.showSnackbar(
+                                                                            error ?: "Propuesta enviada. Te avisaremos cuando la acepte."
+                                                                        )
+                                                                    }
+                                                                }
+                                                            },
+                                                            enabled = !enviandoPropuesta && onProponerSolicitud != null,
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        ) { Text(if (enviandoPropuesta) "Enviando…" else "Enviar esta solicitud") }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    confirmButton = {
+                                        TextButton(
+                                            enabled = !enviandoPropuesta,
+                                            onClick = {
+                                                mostrarElegirSolicitud = false
+                                                onCrearSolicitud(objetivo)
+                                            }
+                                        ) { Text("Crear una nueva") }
+                                    },
+                                    dismissButton = {
+                                        TextButton(enabled = !enviandoPropuesta, onClick = { mostrarElegirSolicitud = false }) {
+                                            Text("Cancelar")
+                                        }
+                                    }
+                                )
+                            }
+                        }
                         val isSolicitante = vinculoExistente?.solicitante == vinculosViewModel.myUid
                         val isPendiente = vinculoExistente?.estado == "pendiente"
                         

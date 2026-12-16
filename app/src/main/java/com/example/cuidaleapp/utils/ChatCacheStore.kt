@@ -56,6 +56,7 @@ object ChatCacheStore {
         put("type", m.type)
         put("metadata", JSONObject(m.metadata))
         put("readBy", JSONObject(m.readBy.mapValues { it.value.toString() }))
+        put("censura", m.censura ?: "")
     }
 
     private fun messageFromJson(o: JSONObject): ChatMessage = ChatMessage(
@@ -74,6 +75,7 @@ object ChatCacheStore {
         replyToText = o.optString("replyToText").ifEmpty { null },
         replyToName = o.optString("replyToName").ifEmpty { null },
         type = o.optString("type", "text"),
+        censura = o.optString("censura").ifEmpty { null },
         metadata = stringMap(o.optJSONObject("metadata")),
         readBy = o.optJSONObject("readBy")?.let { obj ->
             obj.keys().asSequence().associate { key -> key to obj.optBoolean(key) }

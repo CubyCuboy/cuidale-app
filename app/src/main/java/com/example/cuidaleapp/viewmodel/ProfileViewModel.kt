@@ -476,7 +476,8 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                 false
             }
 
-            otherProfileListener = db.collection("usuarios").document(targetUid)
+            // Perfil ajeno: solo los datos públicos (usuarios/{uid} solo lo lee su dueño).
+            otherProfileListener = db.collection(if (targetUid == myUid) "usuarios" else "perfiles").document(targetUid)
                 .addSnapshotListener { doc, e ->
                     if (e != null) {
                         _otherProfileState.value = RemoteState.Error(e.localizedMessage ?: "Error al cargar perfil")

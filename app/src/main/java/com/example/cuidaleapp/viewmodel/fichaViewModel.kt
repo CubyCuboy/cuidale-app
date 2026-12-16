@@ -292,9 +292,6 @@ class FichaViewModel(application: Application) : AndroidViewModel(application) {
                     "vives_con_familiar" to vivesConFamiliar,
                     "region" to region,
                     "comuna" to comuna,
-                    "calle" to calle.trim(),
-                    "numero" to numero.trim(),
-                    "depto" to depto.trim(),
                     "nivel_dependencia" to nivelDependencia,
                     "movilidad" to movilidad,
                     "comunicacion" to comunicacion,
@@ -309,7 +306,10 @@ class FichaViewModel(application: Application) : AndroidViewModel(application) {
                     "discapacidad_otro" to discapacidadOtro.trim(),
                     "enfermedades" to enfermedades,
                     "enfermedad_otro" to enfermedadOtro.trim(),
-                    "condiciones" to condicionesExtra.trim()
+                    "condiciones" to condicionesExtra.trim(),
+                    "calle" to calle.trim(),
+                    "numero" to numero.trim(),
+                    "depto" to depto.trim()
                 )
                 alergiasActualizadas?.let { salud["alergias"] = normalizarAlergias(it) }
                 com.example.cuidaleapp.utils.SaludPrivada.CAMPOS.forEach {

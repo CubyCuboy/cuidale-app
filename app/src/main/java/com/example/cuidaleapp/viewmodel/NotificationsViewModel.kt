@@ -163,7 +163,7 @@ class NotificationsViewModel(application: Application) : AndroidViewModel(applic
         if (uids.isEmpty()) return
 
         uids.forEach { targetUid ->
-            db.collection("usuarios").document(targetUid).get().addOnSuccessListener { doc ->
+            db.collection("perfiles").document(targetUid).get().addOnSuccessListener { doc ->
                 if (doc.exists()) {
                     val user = doc.toObject(UserData::class.java) ?: return@addOnSuccessListener
                     _users.value += targetUid to user

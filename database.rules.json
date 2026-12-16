@@ -10,7 +10,15 @@
       "$chatId": {
         ".read": "auth != null && $chatId.contains(auth.uid)",
         "$messageId": {
-          ".write": "auth != null && $chatId.contains(auth.uid) && (!newData.exists() || (data.exists() ? newData.child('senderId').val() === data.child('senderId').val() : newData.child('senderId').val() === auth.uid))"
+          ".write": "auth != null && $chatId.contains(auth.uid) && ((!data.exists() && newData.child('senderId').val() === auth.uid) || (data.exists() && data.child('senderId').val() === auth.uid && (!newData.exists() || newData.child('senderId').val() === auth.uid)))",
+          "readBy": {
+            "$uid": {
+              ".write": "auth != null && $uid === auth.uid && $chatId.contains(auth.uid) && data.parent().parent().exists() && (newData.isBoolean() || !newData.exists())"
+            }
+          },
+          "pinned": {
+            ".write": "auth != null && $chatId.contains(auth.uid) && data.parent().exists() && (newData.isBoolean() || !newData.exists())"
+          }
         }
       }
     },

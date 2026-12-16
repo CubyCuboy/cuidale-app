@@ -31,13 +31,23 @@ service firebase.storage {
 
     // Evidencia de tareas: cada cuidador sube en su carpeta; no se borra al cerrar el contrato (respaldo de cobros).
     // Las fotos antiguas (sin carpeta de usuario) siguen pudiendo leerse y limpiarse.
+    // Evidencia de tareas: chat_media/tarea_evidencia/{cuidador}/{solicitud}/{archivo}.
+    // La ven quien la subió y las dos partes de esa solicitud.
+    match /chat_media/tarea_evidencia/{userId}/{solicitudId}/{archivo} {
+      allow read: if request.auth != null && (request.auth.uid == userId ||
+        request.auth.uid == firestore.get(/databases/(default)/documents/solicitudes/$(solicitudId)).data.representanteUid ||
+        request.auth.uid == firestore.get(/databases/(default)/documents/solicitudes/$(solicitudId)).data.get('cuidadorUid', ''));
+    }
+
     match /chat_media/tarea_evidencia/{userId}/{allPaths=**} {
-      allow read: if request.auth != null;
+      // Fotos con la ruta antigua (sin solicitud): solo su autor.
+      allow read: if request.auth != null && request.auth.uid == userId;
       allow create, update: if request.auth != null
                    && request.auth.uid == userId
                    && request.resource.size < 5 * 1024 * 1024
                    && request.resource.contentType.matches('image/(png|jpeg|jpg|webp|heic)');
-      allow delete: if request.auth != null;
+      // Solo quien subió la evidencia puede borrarla (el backend limpia con Admin SDK).
+      allow delete: if request.auth != null && request.auth.uid == userId;
     }
 
     // Multimedia del chat: solo las dos personas de la conversación (chatId = uidA_uidB).

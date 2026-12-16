@@ -149,7 +149,7 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 var fotos = emptyMap<String, String>()
                 for (chunk in missing.chunked(30)) {
-                    val snap = db.collection("usuarios").whereIn("uid", chunk).get().await()
+                    val snap = db.collection("perfiles").whereIn("uid", chunk).get().await()
                     fotos += snap.documents.mapNotNull { doc ->
                         val uid = doc.getString("uid") ?: return@mapNotNull null
                         uid to (doc.getString("fotoUrl") ?: "")
@@ -309,8 +309,6 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                 val doc = db.collection("usuarios").document(uid).get().await()
                 val userDoc = if (doc.exists()) doc else null
                 val repNombre = if (userDoc != null) "${userDoc.getString("nombre")} ${userDoc.getString("apellido_pa")}" else ""
-                val repRut = userDoc?.getString("rut") ?: ""
-                val repTel = userDoc?.getString("telefono") ?: ""
                 val repFoto = userDoc?.getString("fotoUrl") ?: ""
 
                 val id = UUID.randomUUID().toString()
@@ -318,8 +316,9 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                     id = id,
                     representanteUid = uid,
                     representanteNombre = repNombre,
-                    representanteRut = repRut,
-                    representanteTelefono = repTel,
+                    // La solicitud la puede leer cualquier usuario con sesión: no se copian RUT ni teléfono.
+                    representanteRut = "",
+                    representanteTelefono = "",
                     representanteFoto = repFoto,
                     pacienteFichaId = pacienteFichaId,
                     nombrePaciente = nombrePaciente,
@@ -413,6 +412,48 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
             )
             chatMsgRef.setValue(chatMsg).await()
         } catch (e: Exception) { }
+    }
+
+    /**
+     * Envía una solicitud abierta propia (sin cuidador) como propuesta a un cuidador. Queda "negociando" y el
+     * contrato comienza cuando el cuidador la acepta (backend: aceptar_propuesta).
+     */
+    fun proponerSolicitudExistente(solicitud: SolicitudCuidado, cuidador: UserData, onResult: (String?) -> Unit) {
+        val uid = currentUid
+        if (uid == null) { onResult("No hay sesión activa"); return }
+        if (solicitud.representanteUid != uid || solicitud.estado != "abierta" || !solicitud.cuidadorUid.isNullOrBlank()) {
+            onResult("Esta solicitud ya no está disponible para proponer.")
+            return
+        }
+        if (solicitud.tarifaHora <= 0L) {
+            onResult("Define el valor por hora de la solicitud antes de proponerla.")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val nombreCuidador = listOf(cuidador.nombre, cuidador.apellido_pa).filter(String::isNotBlank).joinToString(" ")
+                db.collection("solicitudes").document(solicitud.id).update(mapOf(
+                    "cuidadorUid" to cuidador.uid,
+                    "cuidadorNombre" to nombreCuidador,
+                    "cuidadorFoto" to cuidador.fotoUrl,
+                    "estadoAcuerdo" to "negociando",
+                    "propuestaPrecio" to solicitud.tarifaHora,
+                    "acuerdoAceptadoRepresentante" to true,
+                    "acuerdoAceptadoCuidador" to false
+                )).await()
+                val yo = db.collection("usuarios").document(uid).get().await()
+                val miNombre = listOfNotNull(yo.getString("nombre"), yo.getString("apellido_pa")).joinToString(" ")
+                enviarPropuestaPrecioAlChat(
+                    solicitud.id, cuidador.uid, nombreCuidador, cuidador.fotoUrl, solicitud.tarifaHora,
+                    uid, miNombre, yo.getString("fotoUrl").orEmpty()
+                )
+                enviarNotificacionUsuario(cuidador.uid, "solicitud_dirigida_negociacion", uid, mapOf("solicitudId" to solicitud.id))
+                onResult(null)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                onResult(mensajeError(e, "No se pudo enviar la propuesta. Intenta nuevamente."))
+            }
+        }
     }
 
     /**
@@ -622,7 +663,7 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val myUid = solicitud.representanteUid
                 val targetUid = postulacion.cuidadorUid
-                val perfilCuidador = db.collection("usuarios").document(targetUid).get().await()
+                val perfilCuidador = db.collection("perfiles").document(targetUid).get().await()
                     .toObject(UserData::class.java)
                 val nombreCuidador = postulacion.cuidadorNombre.ifBlank {
                     listOfNotNull(perfilCuidador?.nombre, perfilCuidador?.apellido_pa).joinToString(" ").trim()

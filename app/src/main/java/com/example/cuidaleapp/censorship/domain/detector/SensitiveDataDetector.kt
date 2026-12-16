@@ -38,6 +38,67 @@ object SensitiveDataDetector {
     )
 
     /**
+     * Revisión del chat antes de enviar: RUT, teléfono y correo (sin direcciones). Además de los formatos normales
+     * detecta los disfrazados ("juan arroba gmail punto com", "9 8765-4321", "12 345 678 5"); esos se marcan sobre
+     * todo el mensaje porque no tienen una posición exacta en el texto original.
+     * Mismo criterio que el servidor (functions/censura.js), que además detecta el dato enviado por partes.
+     */
+    fun detectarEnMensaje(input: String): List<TextViolation> {
+        if (input.isBlank()) return emptyList()
+        val directas = findSensitiveDataViolations(input).filter { it.type != ViolationType.ADDRESS }
+        if (directas.isNotEmpty()) return directas
+        val tipo = detectarNormalizado(input).firstOrNull() ?: return emptyList()
+        return listOf(
+            TextViolation(
+                start = 0,
+                end = input.length,
+                textSegment = input.trim().take(40),
+                type = tipo,
+                explanation = "El mensaje contiene un dato sensible escrito de otra forma."
+            )
+        )
+    }
+
+    private fun normalizar(texto: String): String =
+        java.text.Normalizer.normalize(texto.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+            .replace(Regex("\\s*[(\\[]?\\s*\\b(?:arroba|at)\\b\\s*[)\\]]?\\s*"), "@")
+            .replace(Regex("\\s*\\b(?:punto|dot)\\b\\s*"), ".")
+            .replace(Regex("\\s*@\\s*"), "@")
+            .replace(Regex("([a-z0-9])\\s*\\.\\s*([a-z0-9])"), "$1.$2")
+            .replace(Regex("\\+(?=\\s*\\d)"), "")
+            .replace(Regex("(\\d)[\\s.\\-–_/]+(?=[\\dk])"), "$1")
+
+    private fun dvRut(cuerpo: String): String {
+        var n = cuerpo.toLongOrNull() ?: return ""
+        var s = 1L
+        var m = 0
+        while (n != 0L) {
+            s = (s + (n % 10) * (9 - (m++ % 6))) % 11
+            n /= 10
+        }
+        return if (s != 0L) (s - 1).toString() else "K"
+    }
+
+    private fun detectarNormalizado(texto: String): List<ViolationType> {
+        val s = normalizar(texto)
+        val tipos = mutableListOf<ViolationType>()
+        if (Regex("[a-z0-9._%+-]+@[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.[a-z]{2,}").containsMatchIn(s)) tipos += ViolationType.EMAIL
+        Regex("\\d+k?").findAll(s).forEach { m ->
+            val corrida = m.value
+            if (corrida.endsWith("k")) {
+                val cuerpo = corrida.dropLast(1)
+                if (cuerpo.length in 7..8 && dvRut(cuerpo) == "K") tipos += ViolationType.RUT
+            } else if ((corrida.length == 9 && corrida[0] in "29") || (corrida.length == 11 && corrida.startsWith("56") && corrida[2] in "29")) {
+                tipos += ViolationType.PHONE
+            } else if ((corrida.length == 8 || corrida.length == 9) && dvRut(corrida.dropLast(1)) == corrida.takeLast(1)) {
+                tipos += ViolationType.RUT
+            }
+        }
+        return tipos
+    }
+
+    /**
      * Escanea el texto en busca de todos los tipos de datos sensibles.
      */
     fun findSensitiveDataViolations(input: String): List<TextViolation> {

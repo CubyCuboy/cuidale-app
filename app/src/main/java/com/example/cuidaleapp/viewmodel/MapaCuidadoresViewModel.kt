@@ -142,12 +142,25 @@ class MapaCuidadoresViewModel(application: Application) : AndroidViewModel(appli
                 // Cargar desde "usuarios" con rol == "cuidador"
                 if (true) {
                     try {
-                        val queryUsuarios = db.collection("usuarios")
+                        val queryUsuarios = db.collection("perfiles")
                             .whereEqualTo("rol", "cuidador")
                             .limit(30)
                             .get().await()
 
                         val idsExistentes = listaCuidadores.map { it.id }.toSet()
+
+                        // Fichas de todos los cuidadores en lotes de 30 (una consulta por lote),
+                        // en vez de una lectura secuencial por cuidador.
+                        val uidsCuidadores = queryUsuarios.documents.map { it.getString("uid") ?: it.id }.distinct()
+                        val fichasPorUid = mutableMapOf<String, com.google.firebase.firestore.DocumentSnapshot>()
+                        for (lote in uidsCuidadores.chunked(30)) {
+                            runCatching {
+                                db.collection("fichas")
+                                    .whereIn(com.google.firebase.firestore.FieldPath.documentId(), lote)
+                                    .get().await()
+                                    .documents.forEach { fichasPorUid[it.id] = it }
+                            }
+                        }
 
                         for (doc in queryUsuarios.documents) {
                             val uid = doc.getString("uid") ?: doc.id
@@ -159,16 +172,10 @@ class MapaCuidadoresViewModel(application: Application) : AndroidViewModel(appli
                             val fotoUrl = doc.getString("fotoUrl") ?: doc.getString("foto") ?: ""
                             val isLinked = uid in linkedUids
 
-                            var hasFicha = false
-                            var especialidad = "Cuidador Certificado"
-                            try {
-                                val fichaDoc = db.collection("fichas").document(uid).get().await()
-                                if (fichaDoc.exists()) {
-                                    hasFicha = true
-                                    especialidad = fichaDoc.getString("especializacion")
-                                        ?.takeIf { it.isNotBlank() } ?: "Cuidador Certificado"
-                                }
-                            } catch (_: Exception) {}
+                            val fichaDoc = fichasPorUid[uid]
+                            val hasFicha = fichaDoc != null
+                            val especialidad = fichaDoc?.getString("especializacion")
+                                ?.takeIf { it.isNotBlank() } ?: "Cuidador Certificado"
 
                             if (!isLinked && (fotoUrl.isBlank() || !hasFicha)) continue
 

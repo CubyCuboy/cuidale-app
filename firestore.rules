@@ -13,7 +13,9 @@ service cloud.firestore {
     // Datos de salud del paciente: solo el titular y el cuidador con contrato activo con él.
     // El documento accesos_salud/{titular}_{cuidador} lo mantiene el backend (sincronizarAccesoSalud).
     function camposSalud() {
-      return ['alergias', 'enfermedades', 'enfermedad_otro', 'discapacidades', 'discapacidad_otro', 'condiciones', 'medicamentos'];
+      // Incluye la dirección exacta (calle, número, depto): se comparte solo con el contrato activo.
+      return ['alergias', 'enfermedades', 'enfermedad_otro', 'discapacidades', 'discapacidad_otro', 'condiciones', 'medicamentos',
+        'calle', 'numero', 'depto'];
     }
 
     function tieneAccesoSalud(titular) {
@@ -28,17 +30,37 @@ service cloud.firestore {
 
     // --- USUARIOS (id del documento = uid de Firebase Auth) ---
 
-    match /usuarios/{uid} {
-      // Solo usuarios autenticados (bloquea enumeración anónima).
+    // Perfil público (nombre, foto, rol, comuna, formación...). Lo escribe solo el backend a partir de
+    // usuarios/{uid} (sincronizarPerfilPublico); sin RUT, correo, teléfono ni token de notificaciones.
+    match /perfiles/{uid} {
       allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    match /usuarios/{uid} {
+      // Datos personales: solo su dueño. También se permite encontrar el propio documento por el correo
+      // de la sesión (fusión de cuentas al iniciar sesión con otro proveedor).
+      allow read: if isOwner(uid) ||
+        (isAuthenticated() && request.auth.token.email != null &&
+          resource.data.get('correo', '') == request.auth.token.email);
 
       // Solo el propio dueño puede crear, actualizar o eliminar su documento.
       allow create: if isOwner(uid) && request.resource.data.uid == request.auth.uid;
       allow update, delete: if isOwner(uid);
 
       match /notificaciones/{notifId} {
-        // Se permite crear notificaciones para OTROS usuarios (flujo push actual).
-        allow create: if isAuthenticated();
+        // Avisos que la app puede dejar en la bandeja de OTRO usuario. Los de dinero, contratos y cuenta
+        // (recargas, cobros, pagos, término, prueba...) solo los crea el backend: así no se pueden falsificar.
+        function tiposEntreUsuarios() {
+          return ['nuevo_mensaje', 'postulacion_recibida', 'postulacion_aceptada', 'cuidador_asignado',
+            'solicitud_vinculo', 'vinculo_aceptado', 'feriado_configurado', 'solicitud_dirigida',
+            'solicitud_dirigida_negociacion', 'tarea_finalizada', 'tarea_postergada', 'tarea_sin_evidencia'];
+        }
+        allow create: if isAuthenticated() && request.resource.data.get('leida', false) == false && (
+          isOwner(uid) ||
+          (request.resource.data.get('emisor', '') == request.auth.uid &&
+            request.resource.data.get('receptor', '') in ['', uid] &&
+            request.resource.data.get('tipo', '') in tiposEntreUsuarios()));
         // Leer/marcar/eliminar: solo el dueño de la bandeja o el destinatario declarado.
         allow read, update, delete: if isOwner(uid) ||
           (isAuthenticated() && resource.data.receptor == request.auth.uid);
@@ -125,16 +147,19 @@ service cloud.firestore {
 
       match /salud_privada/{docId} {
         allow read: if isOwner(userId) || tieneAccesoSalud(userId);
-        allow create, update, delete: if isOwner(userId) &&
+        allow create, update: if isOwner(userId) &&
           request.resource.data.keys().hasOnly(camposSalud()) &&
           request.resource.data.get('alergias', []) is list;
+        allow delete: if isOwner(userId);
       }
 
+      // Ojo: esta regla genérica también calza con salud_privada y Firestore permite si CUALQUIER regla
+      // permite. Por eso las subcolecciones de salud se excluyen aquí y solo las controla su propia regla.
       match /{subcollection}/{documentId}/{rest=**} {
         // El plan de cuidados (medicamentos incluidos) es dato de salud.
-        allow read: if isAuthenticated() &&
+        allow read: if isAuthenticated() && subcollection != 'salud_privada' &&
           (subcollection != 'tareas_plantilla' || isOwner(userId) || tieneAccesoSalud(userId));
-        allow write: if subcollection != 'resenas' && isOwner(userId);
+        allow write: if subcollection != 'resenas' && subcollection != 'salud_privada' && isOwner(userId);
       }
     }
 

@@ -91,8 +91,8 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
 
         viewModelScope.launch {
             try {
-                val query = db.collection("usuarios").whereEqualTo("uid", uid).get().await()
-                if (query.isEmpty) {
+                val propio = db.collection("usuarios").document(uid).get().await()
+                if (!propio.exists()) {
                     val ghostData = hashMapOf(
                         "uid" to uid,
                         "correo" to email,
@@ -368,12 +368,13 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        // Con sesión activa (flujo externo): consultar por campo rut en usuarios.
+        // Con sesión activa (flujo externo): los datos de otros usuarios no se pueden leer, así que se
+        // consulta al backend (índice de RUT). Si el RUT es de esta misma cuenta, sigue disponible.
         return try {
-            val docCheck = db.collection("usuarios").whereEqualTo("rut", formattedRut).limit(1).get().await()
-            if (!docCheck.isEmpty) {
-                val existing = docCheck.documents.first().toObject(UserData::class.java)
-                if (isExternalFlow && existing?.uid == externalUid) {
+            val existente = com.example.cuidaleapp.utils.FirebaseFunctionsApi.resolveAccountByRut(formattedRut)
+            if (existente != null) {
+                val miCorreo = auth.currentUser?.email.orEmpty().trim().lowercase()
+                if (isExternalFlow && miCorreo.isNotBlank() && existente.email.trim().lowercase() == miCorreo) {
                     true
                 } else {
                     _uiState.value = RegisterUiState.Error("El RUT ingresado ya se encuentra registrado por otro usuario")

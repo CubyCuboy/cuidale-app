@@ -85,6 +85,7 @@ import com.example.cuidaleapp.utils.AppNavigationState
 import com.example.cuidaleapp.utils.ErrorCodes
 import com.example.cuidaleapp.utils.ErrorMessages
 import com.example.cuidaleapp.models.ChatMessage
+import com.example.cuidaleapp.models.esAviso
 import com.example.cuidaleapp.models.UserData
 import com.example.cuidaleapp.models.SolicitudCuidado
 import com.example.cuidaleapp.ui.components.*
@@ -137,8 +138,8 @@ fun ChatScreen(
         else messages.filter { it.text.contains(searchQuery, ignoreCase = true) }
         val bySender = when (searchSenderFilter) {
             null -> base
-            "me" -> base.filter { it.senderId == myUid }
-            "other" -> base.filter { it.senderId != myUid && it.senderId != "system" }
+            "me" -> base.filter { it.senderId == myUid && !it.esAviso }
+            "other" -> base.filter { it.senderId != myUid && !it.esAviso }
             else -> base
         }
         when (searchMediaFilter) {
@@ -179,6 +180,54 @@ fun ChatScreen(
     val primaryColor = MaterialTheme.colorScheme.primary
 
     var inputText by remember { mutableStateOf("") }
+
+    // Censura de datos sensibles: el texto se revisa en segundo plano mientras se escribe. Si trae un RUT, teléfono
+    // o correo, se avisa con una ventana, el input deja de aceptar texto nuevo y no se puede enviar hasta borrar o
+    // cambiar esa parte. Lo enviado por partes lo detecta y borra el servidor (functions/censura.js).
+    var violacionesSensibles by remember { mutableStateOf<List<com.example.cuidaleapp.censorship.data.model.TextViolation>>(emptyList()) }
+    var mostrarAvisoSensible by remember { mutableStateOf(false) }
+    LaunchedEffect(inputText) {
+        kotlinx.coroutines.delay(200)
+        val encontradas = withContext(Dispatchers.Default) {
+            com.example.cuidaleapp.censorship.domain.detector.SensitiveDataDetector.detectarEnMensaje(inputText)
+        }
+        if (encontradas.isNotEmpty() && violacionesSensibles.isEmpty()) mostrarAvisoSensible = true
+        violacionesSensibles = encontradas
+    }
+    if (mostrarAvisoSensible) {
+        val detectados = violacionesSensibles.map {
+            when (it.type) {
+                com.example.cuidaleapp.censorship.data.model.ViolationType.RUT -> "RUT"
+                com.example.cuidaleapp.censorship.data.model.ViolationType.PHONE -> "número de teléfono"
+                com.example.cuidaleapp.censorship.data.model.ViolationType.EMAIL -> "correo electrónico"
+                else -> "dato personal"
+            }
+        }.distinct()
+        AlertDialog(
+            onDismissRequest = { mostrarAvisoSensible = false },
+            icon = { Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("No compartas datos sensibles") },
+            text = {
+                Text(
+                    "Tu mensaje contiene " +
+                        (if (detectados.isEmpty()) "datos personales" else detectados.joinToString(", ")) +
+                        ". Por la seguridad de ambos, en Cuidale no se comparten RUT, teléfonos ni correos por el chat.\n\n" +
+                        "Borra o cambia esa parte para poder seguir escribiendo y enviar el mensaje. " +
+                        "Si lo envías por partes, la app lo detecta y lo borra."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { mostrarAvisoSensible = false }) { Text("Editar mensaje") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    mostrarAvisoSensible = false
+                    inputText = ""
+                    violacionesSensibles = emptyList()
+                }) { Text("Borrar mensaje", color = MaterialTheme.colorScheme.error) }
+            }
+        )
+    }
     var isSearchActive by remember { mutableStateOf(false) }
     var showPinnedMessages by remember { mutableStateOf(false) }
     var messageToEdit by remember { mutableStateOf<ChatMessage?>(null) }
@@ -627,7 +676,6 @@ fun ChatScreen(
         viewModel.listenUserStatus(otherUser.uid)
         viewModel.listenTyping(chatId, otherUser.uid)
         viewModel.setUserStatus(true)
-        viewModel.archiveOldMessages(chatId)
         viewModel.clearChatNotifications(chatId)
         
         if (initialMessage != null) {
@@ -1116,7 +1164,7 @@ fun ChatScreen(
                                                     enter = fadeIn(tween(250)) + scaleIn(initialScale = 0.92f, animationSpec = tween(250)),
                                                     modifier = Modifier.animateItem()
                                                 ) {
-                                                    if (msg.senderId == "system") {
+                                                    if (msg.esAviso) {
                                                         SystemMessage(msg.text)
                                                     } else {
                                                         val isHighlighted = highlightedMessageId == msg.id
@@ -1480,7 +1528,23 @@ fun ChatScreen(
                                 ) {
                                     TextField(
                                         value = inputText,
-                                        onValueChange = { inputText = it; viewModel.setTyping(chatId, it.isNotEmpty()) },
+                                        onValueChange = { nuevo ->
+                                            // Con un dato sensible en el texto solo se permite borrar o cambiar: escribir
+                                            // más (o pegar) se rechaza mientras el dato siga ahí.
+                                            val bloqueado = violacionesSensibles.isNotEmpty() && nuevo.length >= inputText.length &&
+                                                com.example.cuidaleapp.censorship.domain.detector.SensitiveDataDetector.detectarEnMensaje(nuevo).isNotEmpty()
+                                            if (bloqueado) {
+                                                mostrarAvisoSensible = true
+                                            } else {
+                                                inputText = nuevo
+                                                viewModel.setTyping(chatId, nuevo.isNotEmpty())
+                                            }
+                                        },
+                                        isError = violacionesSensibles.isNotEmpty(),
+                                        visualTransformation = com.example.cuidaleapp.censorship.presentation.components.CensorshipHighlightTransformation(violacionesSensibles),
+                                        supportingText = if (violacionesSensibles.isNotEmpty()) {
+                                            { Text("Borra el dato sensible para poder enviar") }
+                                        } else null,
                                         placeholder = { Text(if (messageToEdit != null) stringResource(R.string.chat_editing) else stringResource(R.string.chat_input_placeholder)) },
                                         modifier = Modifier.weight(1f),
                                         shape = MaterialTheme.shapes.large,
@@ -1503,6 +1567,13 @@ fun ChatScreen(
                                                 viewModel.setTyping(chatId, false)
                                                 sendPendingMedia()
                                             } else if (inputText.isNotBlank()) {
+                                                // Revisión final sin esperar al análisis en segundo plano.
+                                                val enTexto = com.example.cuidaleapp.censorship.domain.detector.SensitiveDataDetector.detectarEnMensaje(inputText)
+                                                if (enTexto.isNotEmpty()) {
+                                                    violacionesSensibles = enTexto
+                                                    mostrarAvisoSensible = true
+                                                    return@FilledIconButton
+                                                }
                                                 viewModel.setTyping(chatId, false)
                                                 if (messageToEdit != null) {
                                                     viewModel.editMessage(chatId, messageToEdit!!.id, inputText)
@@ -1521,7 +1592,8 @@ fun ChatScreen(
                                                 inputText = ""
                                             }
                                         },
-                                        enabled = !isUploadingMedia && (inputText.isNotBlank() || pendingMediaItems.isNotEmpty()),
+                                        enabled = !isUploadingMedia && (inputText.isNotBlank() || pendingMediaItems.isNotEmpty()) &&
+                                            (violacionesSensibles.isEmpty() || pendingMediaItems.isNotEmpty()),
                                         modifier = Modifier.size(48.dp)
                                     ) {
                                         val editing = messageToEdit != null && pendingMediaItems.isEmpty()
@@ -2382,7 +2454,7 @@ fun ChatBubble(
                          Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Block, null, modifier = Modifier.size(14.dp), tint = textColor)
                             Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.chat_message_deleted), style = MaterialTheme.typography.bodyMedium.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic), color = textColor)
+                            Text(if (msg.censura != null) stringResource(R.string.chat_message_deleted_sensitive) else stringResource(R.string.chat_message_deleted), style = MaterialTheme.typography.bodyMedium.copy(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic), color = textColor)
                         }
                     } else {
                         if (msg.imageUrl != null) {
@@ -3139,7 +3211,7 @@ private fun SearchResultsList(
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             val title = when {
-                                msg.senderId == "system" -> stringResource(R.string.chat_search_system)
+                                msg.esAviso -> stringResource(R.string.chat_search_system)
                                 msg.senderId == myUid -> stringResource(R.string.chat_me_short)
                                 else -> stringResource(R.string.chat_search_contact)
                             }

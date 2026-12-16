@@ -67,7 +67,7 @@ class FavoritosViewModel(application: Application) : AndroidViewModel(applicatio
 
                 val allIds = (favs + saved + hidden + blocked).distinct()
                 if (allIds.isNotEmpty()) {
-                    val users = db.collection("usuarios")
+                    val users = db.collection("perfiles")
                         .whereIn("uid", allIds)
                         .get().await()
                         .toObjects(UserData::class.java)

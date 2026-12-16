@@ -303,12 +303,14 @@ class TareasViewModel : ViewModel() {
         }
     }
 
-    suspend fun subirFotoEvidencia(context: Context, uri: android.net.Uri): Pair<String, String>? {
+    suspend fun subirFotoEvidencia(context: Context, uri: android.net.Uri, solicitudId: String): Pair<String, String>? {
         return try {
             val bytes = com.example.cuidaleapp.utils.MediaCompressor.compressImage(context, uri) ?: return null
             val ext = if (com.example.cuidaleapp.utils.MediaCompressor.isImage(context, uri)) ".jpg" else ".dat"
             val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return null
-            val path = "chat_media/tarea_evidencia/$uid/${System.currentTimeMillis()}-${(0 until 100000).random()}$ext"
+            if (solicitudId.isBlank()) return null
+            // La ruta incluye la solicitud: las reglas de Storage solo dejan ver la foto a sus dos partes.
+            val path = "chat_media/tarea_evidencia/$uid/$solicitudId/${System.currentTimeMillis()}-${(0 until 100000).random()}$ext"
             val ref = com.google.firebase.storage.FirebaseStorage.getInstance().reference.child(path)
             ref.putBytes(bytes).await()
             val url = ref.downloadUrl.await().toString()
@@ -469,9 +471,10 @@ class TareasViewModel : ViewModel() {
         
         val message = ChatMessage(
             id = msgId,
-            senderId = "system",
+            senderId = myUid, // las reglas solo aceptan mensajes propios; la marca "aviso" lo muestra centrado
             text = texto,
             timestamp = System.currentTimeMillis(),
+            metadata = mapOf("aviso" to "true"),
             readBy = mapOf(myUid to true)
         )
         msgRef.setValue(message)

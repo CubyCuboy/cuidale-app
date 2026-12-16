@@ -253,7 +253,8 @@ class ChatViewModel : ViewModel() {
         val myUid = auth.currentUser?.uid ?: return
         blockingListener?.remove()
         
-        blockingListener = db.collection("usuarios").document(otherUid)
+        // Perfil público del otro usuario (incluye su lista de bloqueados).
+        blockingListener = db.collection("perfiles").document(otherUid)
             .addSnapshotListener { doc, e ->
                 if (e != null || doc == null || !doc.exists()) return@addSnapshotListener
                 val bloqueados = doc.get("bloqueados") as? List<String> ?: emptyList()
@@ -403,7 +404,7 @@ class ChatViewModel : ViewModel() {
             _chatIdsMap.value = _chatIdsMap.value + (otherUid to chatId)
 
             if (!userListeners.containsKey(otherUid)) {
-                val uListener = db.collection("usuarios").document(otherUid)
+                val uListener = db.collection("perfiles").document(otherUid)
                     .addSnapshotListener { doc, e ->
                         if (e != null || doc == null || !doc.exists()) return@addSnapshotListener
                         val otherUser = doc.toObject(UserData::class.java)?.copy(uid = otherUid) ?: return@addSnapshotListener
@@ -516,7 +517,7 @@ class ChatViewModel : ViewModel() {
         
         val message = ChatMessage(
             id = msgId,
-            senderId = if (isSystem) "system" else myUid,
+            senderId = myUid,
             text = text,
             timestamp = timestampOverride ?: System.currentTimeMillis(),
             imageUrl = imageUrl,
@@ -527,8 +528,8 @@ class ChatViewModel : ViewModel() {
             replyToText = replyToText,
             replyToName = replyToName,
             type = type,
-            metadata = metadata,
-            readBy = if (isSystem) emptyMap() else mapOf(myUid to true)
+            metadata = if (isSystem) metadata + ("aviso" to "true") else metadata,
+            readBy = mapOf(myUid to true)
         )
         msgRef.setValue(message)
 
@@ -749,45 +750,9 @@ class ChatViewModel : ViewModel() {
         _messages.value = _messages.value.filterNot { it.id == id }
     }
 
-    fun archiveOldMessages(chatId: String) {
-        val sevenDaysAgo = System.currentTimeMillis() - (7 * 24 * 60 * 60 * 1000)
-        
-        database.child("messages").child(chatId)
-            .orderByChild("timestamp")
-            .endAt(sevenDaysAgo.toDouble())
-            .get()
-            .addOnSuccessListener { snapshot ->
-                if (snapshot.exists()) {
-                    val batch = db.batch()
-                    val messagesToArchive = mutableListOf<DataSnapshot>()
-                    val parts = chatId.split("_")
-                    val uid1 = if (parts.size == 2) parts[0] else null
-                    val uid2 = if (parts.size == 2) parts[1] else null
-                    
-                    snapshot.children.forEach { child ->
-                        val msg = child.getValue(ChatMessage::class.java) ?: return@forEach
-                        if (!msg.pinned) {
-                            if (uid1 != null && uid2 != null) {
-                                val ref1 = db.collection("usuarios").document(uid1).collection("archived_messages").document(chatId).collection("history").document(msg.id)
-                                val ref2 = db.collection("usuarios").document(uid2).collection("archived_messages").document(chatId).collection("history").document(msg.id)
-                                batch.set(ref1, msg)
-                                batch.set(ref2, msg)
-                            } else {
-                                val docRef = db.collection("archived_messages").document(chatId).collection("history").document(msg.id)
-                                batch.set(docRef, msg)
-                            }
-                            messagesToArchive.add(child)
-                        }
-                    }
-                    
-                    if (messagesToArchive.isNotEmpty()) {
-                        batch.commit().addOnSuccessListener {
-                            messagesToArchive.forEach { it.ref.removeValue() }
-                        }
-                    }
-                }
-            }
-    }
+    // El archivado de mensajes de más de 7 días se eliminó: borraba del chat los registros de contrato,
+    // escribía en el archivo del otro usuario (las reglas no lo permiten) y ese archivo no se mostraba en
+    // ninguna pantalla. El historial completo queda en Realtime Database.
 
     fun editMessage(chatId: String, messageId: String, newText: String) {
         val updates = mapOf("text" to newText, "edited" to true)

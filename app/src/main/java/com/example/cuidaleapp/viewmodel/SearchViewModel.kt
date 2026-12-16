@@ -194,7 +194,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                     return@launch
                 }
 
-                val collectionPath = if (targetTipo == "cuidador") "usuarios" else "fichas"
+                val collectionPath = if (targetTipo == "cuidador") "perfiles" else "fichas"
                 val roleField = if (targetTipo == "cuidador") "rol" else "tipo"
                 val orderField = if (targetTipo == "cuidador") "createdAt" else "ultima_actualizacion"
 
@@ -291,11 +291,9 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                                 ?: actualId
                             if (repUid.isNotBlank()) {
                                 try {
-                                    val repDocs = db.collection("usuarios")
-                                        .whereEqualTo("uid", repUid)
-                                        .get()
-                                        .await()
-                                    val repDoc = repDocs.documents.firstOrNull()
+                                    // Lectura directa por id (más barata que una consulta).
+                                    val repDoc = db.collection("perfiles").document(repUid).get().await()
+                                        .takeIf { it.exists() }
                                     representanteFotoUrl = repDoc?.getString("fotoUrl")
                                         ?: repDoc?.getString("foto")
                                         ?: ""

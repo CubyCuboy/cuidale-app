@@ -87,7 +87,7 @@ class VinculosViewModel(application: Application) : AndroidViewModel(application
                 val fetchedUsers = mutableMapOf<String, UserData>()
                 
                 for (chunk in chunks) {
-                    val snapshot = db.collection("usuarios")
+                    val snapshot = db.collection("perfiles")
                         .whereIn("uid", chunk)
                         .get()
                         .await()

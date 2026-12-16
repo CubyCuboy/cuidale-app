@@ -350,27 +350,9 @@ fun AccountManagementScreen(
                                               e.message?.contains("collision", ignoreCase = true) == true
 
                             if (isCollision) {
-                                val db = FirebaseFirestore.getInstance()
-                                val query = db.collection("usuarios").whereEqualTo("correo", newEmail).get().await()
-                                val userBUid = currentUser?.uid ?: ""
-                                val incompleteDoc = query.documents.firstOrNull { 
-                                    it.getBoolean("completado") != true && it.getString("uid") != userBUid 
-                                }
-
-                                if (incompleteDoc != null) {
-                                    incompleteDoc.reference.delete().await()
-
-                                    try {
-                                        val auth = FirebaseAuth.getInstance()
-                                        val incompleteAuthUser = auth.signInWithCredential(credential).await().user
-                                        incompleteAuthUser?.delete()?.await()
-                                    } catch (eAuth: Exception) {}
-
-                                    errorMessage = context.getString(R.string.account_management_removed_incomplete_record, newEmail)
-                                    return@launch
-                                } else {
-                                    throw Exception(context.getString(R.string.account_management_email_already_registered, newEmail))
-                                }
+                                // Los datos de otras cuentas no se pueden leer ni borrar desde la app:
+                                // si el correo ya pertenece a otra cuenta, se informa y no se vincula.
+                                throw Exception(context.getString(R.string.account_management_email_already_registered, newEmail))
                             } else {
                                 throw e
                             }

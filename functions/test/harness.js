@@ -138,6 +138,18 @@ const admin = {
         const key = "push" + (++autoId);
         return { key, set: async (valor) => store.set(`${path}/${key}`, clone(valor)) };
       },
+      orderByKey: () => ({
+        limitToLast: (n) => ({
+          get: async () => {
+            const depth = path.split("/").length + 1;
+            const hijos = [...store.entries()]
+              .filter(([p]) => p.startsWith(path + "/") && p.split("/").length === depth)
+              .sort(([a], [b]) => (a < b ? -1 : 1))
+              .slice(-n);
+            return { forEach: (fn) => hijos.forEach(([p, v]) => { fn({ key: p.split("/").pop(), val: () => clone(v) }); }) };
+          }
+        })
+      }),
       get: async () => {
         const depth = path.split("/").length + 1;
         const hijos = [...store.entries()].filter(([p]) => p.startsWith(path + "/") && p.split("/").length === depth);
@@ -185,6 +197,7 @@ const fakes = {
   "firebase-functions/v2/https": { onCall: (_o, h) => h, onRequest: (_o, h) => h, HttpsError },
   "firebase-functions/v2/scheduler": { onSchedule: (_o, h) => h },
   "firebase-functions/v2/firestore": { onDocumentWritten: (_o, h) => h, onDocumentCreated: (_o, h) => h },
+  "firebase-functions/v2/database": { onValueWritten: (_o, h) => h },
   "firebase-functions/params": { defineSecret: (n) => ({ value: () => process.env[n] }) },
   "firebase-admin": admin,
   "firebase-functions/v2": { setGlobalOptions: () => {} },

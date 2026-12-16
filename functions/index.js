@@ -623,8 +623,15 @@ async function notificarUsuarioVisible(userId) {
   const fichaSnap = await db.collection("fichas").doc(userId).get();
   if (!fichaSnap.exists) return;
 
-  // Se marca antes de enviar para que ni reintentos ni ediciones repetidas dupliquen avisos.
-  await userRef.set({ zonaNotificadaAt: Date.now() }, { merge: true }).catch(() => {});
+  // Se marca antes de enviar, en una transacción: los dos triggers (usuarios y fichas) pueden correr a la vez
+  // y solo uno debe enviar los avisos.
+  const reclamado = await db.runTransaction(async (tx) => {
+    const actual = await tx.get(userRef);
+    if (!actual.exists || actual.data().zonaNotificadaAt) return false;
+    tx.update(userRef, { zonaNotificadaAt: Date.now() });
+    return true;
+  }).catch(() => false);
+  if (!reclamado) return;
 
   const creadoNuevo = fechaMs(nuevo.createdAt);
   const targetRol = nuevo.rol === "cuidador" ? "representante" : "cuidador";
@@ -710,6 +717,40 @@ exports.notifyMatchingUsersOnFicha = onDocumentWritten(
   }
 );
 
+// ---------------- Perfil público ----------------
+// usuarios/{uid} solo lo lee su dueño (tiene RUT, correo, teléfono, token de notificaciones y listas personales).
+// Lo que otros usuarios necesitan ver (nombre, foto, rol, comuna, formación, etc.) se copia a perfiles/{uid},
+// que la app lee para mostrar perfiles ajenos, buscar cuidadores o pintar el mapa.
+const CAMPOS_PRIVADOS_USUARIO = new Set([
+  "correo", "rut", "rut_key", "telefono", "fcmToken", "favoritos", "no_deseados", "guardados",
+  "linkedAccounts", "accountHistory", "rateLimits", "codigos", "zonaNotificadaAt"
+]);
+const PREFIJOS_PRIVADOS_USUARIO = ["recovery_", "verification_"];
+
+function perfilPublico(uid, datos) {
+  const perfil = {};
+  for (const [campo, valor] of Object.entries(datos || {})) {
+    if (CAMPOS_PRIVADOS_USUARIO.has(campo)) continue;
+    if (PREFIJOS_PRIVADOS_USUARIO.some((prefijo) => campo.startsWith(prefijo))) continue;
+    perfil[campo] = valor;
+  }
+  perfil.uid = uid;
+  return perfil;
+}
+
+exports.sincronizarPerfilPublico = onDocumentWritten(
+  { ...RUN_OPTIONS, document: "usuarios/{userId}" },
+  async (event) => {
+    const userId = event.params.userId;
+    const ref = db.collection("perfiles").doc(userId);
+    if (!event.data.after.exists) {
+      await ref.delete();
+      return;
+    }
+    await ref.set(perfilPublico(userId, event.data.after.data()));
+  }
+);
+
 exports.crearBilleteraUsuario = onDocumentCreated(
   { ...RUN_OPTIONS, document: "usuarios/{userId}" },
   async (event) => {
@@ -755,6 +796,7 @@ const {
 } = require("./pagos");
 
 exports.publicarResena = require("./pagos").publicarResena;
+exports.revisarMensajeChat = require("./censura").revisarMensajeChat;
 exports.iniciarCobroTurno = iniciarCobroTurno;
 exports.revisarTerminosContrato = revisarTerminosContrato;
 exports.sincronizarAccesoSalud = sincronizarAccesoSalud;

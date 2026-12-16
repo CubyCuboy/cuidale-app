@@ -158,7 +158,7 @@ fun ActiveServiceTasksScreen(
             photoEvidenceUri = uri
             uploadingEvidence = true
             scope.launch {
-                val uploaded = tareasViewModel.subirFotoEvidencia(context, uri)
+                val uploaded = tareasViewModel.subirFotoEvidencia(context, uri, solicitud.id)
                 if (uploaded != null) {
                     photoEvidenceUrl = uploaded.first
                     photoEvidencePath = uploaded.second

@@ -952,7 +952,7 @@ class MenuActivity : ComponentActivity() {
                                                             LaunchedEffect(cs.otherUid) {
                                                                 if (otherUserData == null) {
                                                                     val doc = com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                                                                        .collection("usuarios").document(cs.otherUid).get().await()
+                                                                        .collection("perfiles").document(cs.otherUid).get().await()
                                                                     if (doc.exists()) {
                                                                         otherUserData = doc.toObject(UserData::class.java)
                                                                     }
@@ -1029,7 +1029,19 @@ class MenuActivity : ComponentActivity() {
                                                                 onChatNavigate = { chatId, otherUid, otherUser ->
                                                                     currentScreen = Chat(chatId, otherUid, otherUser, returnTo = cs)
                                                                 },
-                                                                onReviewRequest = { sol -> currentScreen = ReviewRequest(sol, returnTo = cs) }
+                                                                onReviewRequest = { sol -> currentScreen = ReviewRequest(sol, returnTo = cs) },
+                                                                myRole = userData.rol,
+                                                                onCrearSolicitud = { cuidador ->
+                                                                    currentScreen = CreateRequest(
+                                                                        null, cuidador.uid,
+                                                                        "${cuidador.nombre} ${cuidador.apellido_pa}".trim(),
+                                                                        cuidador.fotoUrl, cuidador.valorHoraReferencial.toLong(),
+                                                                        returnTo = cs
+                                                                    )
+                                                                },
+                                                                onProponerSolicitud = { sol, cuidador, alTerminar ->
+                                                                    solicitudViewModel.proponerSolicitudExistente(sol, cuidador, alTerminar)
+                                                                }
                                                             )
                                                         }
                                                         is SocialManagement -> {

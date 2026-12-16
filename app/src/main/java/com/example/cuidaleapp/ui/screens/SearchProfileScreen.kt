@@ -55,7 +55,7 @@ fun SearchProfileScreen(
             isLoading = true
             try {
                 val q = searchQuery.lowercase().trim()
-                val query = db.collection("usuarios")
+                val query = db.collection("perfiles")
                     .whereGreaterThanOrEqualTo("nombre", q)
                     .whereLessThanOrEqualTo("nombre", q + "\uf8ff")
                     .limit(10)

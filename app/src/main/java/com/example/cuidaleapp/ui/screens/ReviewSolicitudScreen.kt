@@ -96,10 +96,12 @@ fun ReviewSolicitudScreen(
     val isAssignedCaregiver = currentUid != null && currentUid == solicitud.cuidadorUid
     // El contrato queda aceptado por ambas partes cuando la solicitud está cerrada.
     val hayContratoAceptado = solicitud.estado == "cerrada" || solicitud.estado == "finalizada"
-    // El cuidador nunca ve los valores clínicos reales: solo el titular (representante)
-    // puede consultarlos. Para el cuidador se muestran censurados.
-    val puedeVerSalud = isRepresentative
-    val puedeVerDireccion = isRepresentative || hayContratoAceptado
+    // Los datos clínicos (alergias, enfermedades, medicamentos) los ve el titular y el cuidador
+    // con el contrato aceptado: quien cuida al paciente necesita saberlos. El resto los ve censurados.
+    // Coincide con las reglas de Firestore (accesos_salud) y con el perfil del representante.
+    val puedeVerSalud = isRepresentative || (isAccepted && isAssignedCaregiver)
+    // La dirección: el titular y el cuidador asignado, solo con el contrato aceptado.
+    val puedeVerDireccion = isRepresentative || (hayContratoAceptado && isAssignedCaregiver)
     var saludPrivada by remember(solicitud.pacienteFichaId, currentUid) { mutableStateOf<Map<String, Any>?>(null) }
     var cuidadosEspecialesDelPlan by remember(solicitud.id, puedeVerSalud) { mutableStateOf<List<Tarea>>(emptyList()) }
 
@@ -577,6 +579,10 @@ fun ReviewSolicitudScreen(
                         InfoLinea(Icons.Default.Wc, "Género", genero, Modifier.weight(1f))
                     }
                     InfoLinea(Icons.Default.Accessibility, "Movilidad", movilidad)
+                    // La dirección no es un dato clínico: se muestra apenas el contrato está aceptado.
+                    if (puedeVerDireccion && direccionReal.isNotBlank()) {
+                        InfoLinea(Icons.Default.Place, "Dirección", direccionReal)
+                    }
                 }
 
                 Spacer(Modifier.height(14.dp))
@@ -591,7 +597,9 @@ fun ReviewSolicitudScreen(
                         FilaCensurada("Enfermedades", "enfermedades", true, primaryColor, secondaryTextColor)
                         FilaCensurada("Alergias", "alergias", true, primaryColor, secondaryTextColor)
                         FilaCensurada("Observaciones", "condiciones", true, primaryColor, secondaryTextColor)
-                        FilaCensurada("Dirección", "direccion", true, primaryColor, secondaryTextColor)
+                        if (!puedeVerDireccion) {
+                            FilaCensurada("Dirección", "direccion", true, primaryColor, secondaryTextColor)
+                        }
                     } else {
                         FilaCensurada("Enfermedades", "enfermedades", false, primaryColor, secondaryTextColor, enfermedades)
                         FilaCensurada(
@@ -600,11 +608,7 @@ fun ReviewSolicitudScreen(
                             else alergias.joinToString("\n") { "• $it" }
                         )
                         FilaCensurada("Observaciones", "condiciones", false, primaryColor, secondaryTextColor, observaciones)
-
-                        // La dirección solo aparece con el contrato aceptado.
-                        if (puedeVerDireccion && direccionReal.isNotBlank()) {
-                            FilaCensurada("Dirección", "direccion", false, primaryColor, secondaryTextColor, direccionReal)
-                        } else {
+                        if (!puedeVerDireccion) {
                             Text(
                                 "La dirección se comparte cuando el servicio queda aceptado por ambas partes.",
                                 style = MaterialTheme.typography.bodySmall,

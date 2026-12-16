@@ -694,6 +694,7 @@
     <string name="chat_unblock">Desbloquear</string>
     <string name="chat_block">Bloquear</string>
     <string name="chat_message_deleted">Mensaje eliminado</string>
+    <string name="chat_message_deleted_sensitive">Mensaje borrado por contenido sensible</string>
     <string name="chat_media_photo">📷 Foto</string>
     <string name="chat_media_video">🎬 Video</string>
     <string name="chat_media_file">📄 %1$s</string>
