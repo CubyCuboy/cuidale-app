@@ -578,80 +578,134 @@ exports.sendPushNotification = onDocumentCreated(
   }
 );
 
-exports.notifyMatchingUsers = onDocumentCreated(
-  { ...RUN_OPTIONS, document: "usuarios/{newUserId}" },
-  async (event) => {
-    const newUser = (event.data && typeof event.data.data === "function") ? event.data.data() : null;
-    const newUserId = event.params.newUserId;
-    if (!newUser || !newUser.rol || !newUser.comuna) return;
+const NOMBRES_PLACEHOLDER = ["cuidador", "usuario", "representante", "n/a", "sin nombre"];
 
-    const nombre = String(newUser.nombre || newUser.nombre_completo || "").trim();
-    if (!nombre || ["cuidador", "usuario", "representante", "n/a", "sin nombre"].includes(nombre.toLowerCase())) {
-      return;
-    }
+/**
+ * Convierte un campo de fecha de Firestore a milisegundos.
+ * @param {*} valor Timestamp, número o string ISO.
+ * @return {number} Milisegundos desde epoch, o 0 si no se puede interpretar.
+ */
+function fechaMs(valor) {
+  if (!valor) return 0;
+  if (typeof valor === "number") return valor;
+  if (typeof valor.toMillis === "function") return valor.toMillis();
+  if (valor instanceof Date) return valor.getTime();
+  const parsed = Date.parse(String(valor));
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
 
-    if (newUser.rol === "cuidador") {
-      const fotoUrl = String(newUser.fotoUrl || newUser.foto || "").trim();
-      if (!fotoUrl) return;
-    }
+/**
+ * Avisa a los usuarios de la misma comuna (rol contrario) que un nuevo perfil ya es visible.
+ * Solo se notifica a cuentas creadas ANTES del perfil nuevo, y una única vez por perfil
+ * (marca `zonaNotificadaAt` en el documento del usuario).
+ * @param {string} userId UID del usuario que acaba de volverse visible.
+ * @return {Promise<void>} No devuelve nada; los errores se registran en consola.
+ */
+async function notificarUsuarioVisible(userId) {
+  if (!userId) return;
 
-    try {
-      const fichaDoc = await db.collection("fichas").doc(newUserId).get();
-      if (!fichaDoc.exists) return;
-    } catch (e) {
-      console.error("Error checking ficha for notifyMatchingUsers:", e);
-      return;
-    }
+  const userRef = db.collection("usuarios").doc(userId);
+  const userSnap = await userRef.get();
+  if (!userSnap.exists) return;
 
-    const targetRol = newUser.rol === "cuidador" ? "representante" : "cuidador";
+  const nuevo = userSnap.data() || {};
+  if (!nuevo.rol || !nuevo.comuna) return;
+  if (nuevo.zonaNotificadaAt) return;
 
-    try {
-      const matches = await db.collection("usuarios")
-        .where("rol", "==", targetRol)
-        .where("comuna", "==", newUser.comuna)
-        .limit(50)
-        .get();
+  const nombre = String(nuevo.nombre || nuevo.nombre_completo || "").trim();
+  if (!nombre || NOMBRES_PLACEHOLDER.includes(nombre.toLowerCase())) return;
 
-      const notificationPromises = matches.docs.map(async (doc) => {
-        const userData = doc.data();
-        if (userData.fcmToken && doc.id !== newUserId && userData.uid !== newUser.uid) {
-          const title = targetRol === "cuidador" ? "¡Nuevo Cuidador en tu zona!" : "¡Nueva Familia busca ayuda!";
-          const body = `${newUser.nombre || "Un usuario"} se ha unido cerca de ti. Toca para ver su perfil.`;
+  if (nuevo.rol === "cuidador") {
+    const fotoUrl = String(nuevo.fotoUrl || nuevo.foto || "").trim();
+    if (!fotoUrl) return;
+  }
 
-          const message = {
-            token: userData.fcmToken,
-            notification: { title, body },
-            data: {
-              tipo: "nuevo_usuario_zona",
-              uid: String(newUser.uid || newUserId),
-              emisor: String(newUser.uid || newUserId),
-              TARGET_SCREEN: "OTHER_FICHA"
-            },
-            android: {
-              priority: "high",
-              notification: { channelId: "cuidale_alerts", sound: "default" }
-            }
-          };
+  const fichaSnap = await db.collection("fichas").doc(userId).get();
+  if (!fichaSnap.exists) return;
 
-          const notifRef = doc.ref.collection("notificaciones").doc();
-          await notifRef.set({
-            id: notifRef.id,
-            tipo: "nuevo_usuario_zona",
-            emisor: String(newUser.uid || newUserId),
-            receptor: doc.id,
-            timestamp: Date.now(),
-            leida: false,
-            data: { title, text: body, uid: String(newUser.uid || newUserId) }
-          }).catch((e) => console.error("Error guardando notificación in-app:", e));
+  // Se marca antes de enviar para que ni reintentos ni ediciones repetidas dupliquen avisos.
+  await userRef.set({ zonaNotificadaAt: Date.now() }, { merge: true }).catch(() => {});
 
-          return admin.messaging().send(message);
+  const creadoNuevo = fechaMs(nuevo.createdAt);
+  const targetRol = nuevo.rol === "cuidador" ? "representante" : "cuidador";
+
+  try {
+    const matches = await db.collection("usuarios")
+      .where("rol", "==", targetRol)
+      .where("comuna", "==", nuevo.comuna)
+      .limit(50)
+      .get();
+
+    const envios = matches.docs.map(async (doc) => {
+      const userData = doc.data() || {};
+      if (doc.id === userId || userData.uid === nuevo.uid) return null;
+      if (!userData.fcmToken) return null;
+
+      // Solo cuentas que ya existían antes de este perfil: nada de retroactivos.
+      const creadoDestino = fechaMs(userData.createdAt);
+      if (creadoNuevo > 0 && creadoDestino > creadoNuevo) return null;
+
+      const title = targetRol === "cuidador" ? "¡Nuevo Cuidador en tu zona!" : "¡Nueva Familia busca ayuda!";
+      const body = `${nombre} se ha unido cerca de ti. Toca para ver su perfil.`;
+
+      const message = {
+        token: userData.fcmToken,
+        notification: { title, body },
+        data: {
+          tipo: "nuevo_usuario_zona",
+          uid: String(nuevo.uid || userId),
+          emisor: String(nuevo.uid || userId),
+          TARGET_SCREEN: "OTHER_FICHA"
+        },
+        android: {
+          priority: "high",
+          notification: { channelId: "cuidale_alerts", sound: "default" }
         }
-        return null;
-      });
+      };
 
-      await Promise.all(notificationPromises);
+      const notifRef = doc.ref.collection("notificaciones").doc();
+      await notifRef.set({
+        id: notifRef.id,
+        tipo: "nuevo_usuario_zona",
+        emisor: String(nuevo.uid || userId),
+        receptor: doc.id,
+        timestamp: Date.now(),
+        leida: false,
+        data: { title, text: body, uid: String(nuevo.uid || userId) }
+      }).catch((e) => console.error("Error guardando notificación in-app:", e));
+
+      return admin.messaging().send(message);
+    });
+
+    await Promise.all(envios);
+  } catch (error) {
+    console.error("Error notificarUsuarioVisible:", error);
+  }
+}
+
+// Se dispara al crear la cuenta y en cada edición (completar datos, subir foto).
+// La marca `zonaNotificadaAt` evita avisos duplicados.
+exports.notifyMatchingUsers = onDocumentWritten(
+  { ...RUN_OPTIONS, document: "usuarios/{userId}" },
+  async (event) => {
+    if (!event.data.after.exists) return;
+    try {
+      await notificarUsuarioVisible(event.params.userId);
     } catch (error) {
       console.error("Error notifyMatchingUsers:", error);
+    }
+  }
+);
+
+// Crear la ficha también vuelve visible al usuario: reintenta el aviso.
+exports.notifyMatchingUsersOnFicha = onDocumentWritten(
+  { ...RUN_OPTIONS, document: "fichas/{userId}" },
+  async (event) => {
+    if (!event.data.after.exists) return;
+    try {
+      await notificarUsuarioVisible(event.params.userId);
+    } catch (error) {
+      console.error("Error notifyMatchingUsersOnFicha:", error);
     }
   }
 );

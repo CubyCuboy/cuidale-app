@@ -220,6 +220,20 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
 
                 val result = query.limit(PAGE_SIZE).get().await()
 
+                val myUid = currentUser.uid
+                val linkedUids = try {
+                    val vDocs = if (myUid.isNotBlank()) db.collection("vinculos").whereArrayContains("uids", myUid).get().await() else null
+                    val sDocs = if (myUid.isNotBlank()) db.collection("solicitudes").whereEqualTo("representanteUid", myUid).get().await() else null
+                    val uids1 = vDocs?.documents?.flatMap { d ->
+                        val uids = @Suppress("UNCHECKED_CAST") (d.get("uids") as? List<String> ?: emptyList())
+                        uids + listOfNotNull(d.getString("uid1"), d.getString("uid2"))
+                    } ?: emptyList()
+                    val uids2 = sDocs?.documents?.mapNotNull { it.getString("cuidadorUid") } ?: emptyList()
+                    (uids1 + uids2).filter { it.isNotBlank() && it != myUid }.toSet()
+                } catch (_: Exception) {
+                    emptySet()
+                }
+
                 val newItems = result.documents.map { doc ->
                     viewModelScope.async {
                         var nombre = ""
@@ -243,9 +257,13 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                             nombre = doc.getString("nombre") ?: ""
                             apellido = doc.getString("apellido_pa") ?: ""
                             foto = doc.getString("fotoUrl") ?: doc.getString("foto") ?: ""
+                            val isLinked = actualId in linkedUids
+                            var hasFicha = false
+
                             try {
                                 val fichaDoc = db.collection("fichas").document(actualId).get().await()
                                 if (fichaDoc.exists()) {
+                                    hasFicha = true
                                     especializacion = fichaDoc.getString("especializacion") ?: ""
                                     horarios = @Suppress("UNCHECKED_CAST") (fichaDoc.get("horarios") as? List<String> ?: emptyList())
                                     comunas_trabajo = @Suppress("UNCHECKED_CAST") (fichaDoc.get("comunas") as? List<String> ?: emptyList())
@@ -254,6 +272,10 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                                     nroCalif = (fichaDoc.get("total_resenas") as? Number)?.toInt() ?: 0
                                 }
                             } catch (e: Exception) {
+                            }
+
+                            if (!isLinked && (foto.isBlank() || !hasFicha)) {
+                                return@async null
                             }
                         } else {
                             nombre = doc.getString("nombre_completo") ?: ""
@@ -311,6 +333,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }
                 }.awaitAll()
+                 .filterNotNull()
                  .filter { item ->
                      item.nombre.isNotBlank() &&
                      !item.nombre.equals("Cuidador", ignoreCase = true) &&

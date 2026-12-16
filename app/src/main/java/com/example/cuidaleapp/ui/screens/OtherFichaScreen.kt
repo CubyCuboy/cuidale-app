@@ -98,11 +98,9 @@ fun OtherFichaScreen(
     profileViewModel: ProfileViewModel,
     vinculosViewModel: VinculosViewModel,
     favoritosViewModel: FavoritosViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
-    myRole: String = "",
     onNavigateBack: () -> Unit,
     onChatNavigate: (String, String, UserData) -> Unit,
-    onReviewRequest: (SolicitudCuidado) -> Unit,
-    onCrearSolicitud: ((String, String, String, Long) -> Unit)? = null
+    onReviewRequest: (SolicitudCuidado) -> Unit
 ) {
     val isOnline by ConnectivityObserver.isOnline.collectAsState()
     val otherUserData by profileViewModel.otherUserData.collectAsState()
@@ -146,6 +144,37 @@ fun OtherFichaScreen(
 
     val currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
     val isProfileOwner = otherUserData != null && currentUid != null && otherUserData!!.uid == currentUid
+
+    // La censura de los datos clínicos depende de tener una solicitud ACTIVA entre
+    // ambos (contrato cerrado), no de un simple vínculo de chat.
+    var haySolicitudActiva by remember(otherUserData?.uid, currentUid) { mutableStateOf(false) }
+    LaunchedEffect(otherUserData?.uid, currentUid) {
+        val target = otherUserData?.uid
+        if (target.isNullOrBlank() || currentUid.isNullOrBlank() || target == currentUid) {
+            haySolicitudActiva = true
+            return@LaunchedEffect
+        }
+        haySolicitudActiva = try {
+            val db = FirebaseFirestore.getInstance()
+            val comoRepresentante = db.collection("solicitudes")
+                .whereEqualTo("representanteUid", currentUid)
+                .whereEqualTo("cuidadorUid", target)
+                .whereEqualTo("estado", "cerrada")
+                .get().await()
+            if (comoRepresentante.documents.isNotEmpty()) {
+                true
+            } else {
+                val comoCuidador = db.collection("solicitudes")
+                    .whereEqualTo("cuidadorUid", currentUid)
+                    .whereEqualTo("representanteUid", target)
+                    .whereEqualTo("estado", "cerrada")
+                    .get().await()
+                comoCuidador.documents.isNotEmpty()
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     LaunchedEffect(otherUserData?.uid, isOnline) {
         val uid = otherUserData?.uid ?: return@LaunchedEffect
@@ -506,22 +535,6 @@ fun OtherFichaScreen(
                             }
                         }
 
-                        if (myRole == "representante" && displayRole == "cuidador" && otherUserData != null) {
-                            val target = otherUserData!!
-                            HardShadowButton(
-                                text = stringResource(R.string.caregiver_profile_crear_solicitud_servicio),
-                                modifier = Modifier.fillMaxWidth().height(56.dp).padding(vertical = 4.dp),
-                                containerColor = if (isOnline) customColors.successStrong else Color.Gray,
-                                contentColor = Color.White,
-                                shadowColor = (if (isOnline) customColors.successStrong else Color.Gray).copy(alpha = 0.3f),
-                                icon = Icons.Default.AddCircle,
-                                enabled = isOnline,
-                                onClick = {
-                                    onCrearSolicitud?.invoke(target.uid, "${target.nombre} ${target.apellido_pa}".trim(), target.fotoUrl, target.valorHoraReferencial.toLong())
-                                }
-                            )
-                        }
-
                         val scope = rememberCoroutineScope()
                         val isSolicitante = vinculoExistente?.solicitante == vinculosViewModel.myUid
                         val isPendiente = vinculoExistente?.estado == "pendiente"
@@ -705,7 +718,7 @@ fun OtherFichaScreen(
                                         isExternal = true,
                                         tareasPlantilla = otherTareasPlantilla,
                                         onEdit = { },
-                                        isBlurry = vinculoExistente?.estado != "aceptado"
+                                        isBlurry = !haySolicitudActiva
                                     )
                                 }
                             }
@@ -880,7 +893,6 @@ private fun CaregiverPublicProfile(
     val shadows = CuidaleThemeExtras.shadows
     val textColor = MaterialTheme.colorScheme.onSurface
     val secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val context = LocalContext.current
 
     val fechaNacimiento = (ficha?.get("fechaNacimiento") as? String)?.takeIf { it.isNotBlank() } ?: user.fechaNacimiento
     val valorHora = (ficha?.get("valorHoraReferencial") as? Number)?.toInt() ?: user.valorHoraReferencial
@@ -977,14 +989,8 @@ private fun CaregiverPublicProfile(
             )
         }
 
-        HardShadowPanel(backgroundColor = MaterialTheme.colorScheme.surface, shadowColor = shadows.hardShadowPrimary.copy(alpha = 0.1f)) {
-            Column(Modifier.padding(16.dp)) {
-                SectionTitle(stringResource(R.string.caregiver_profile_contacto_titulo), accentColor)
-                Spacer(Modifier.height(10.dp))
-                ContactItem(icon = Icons.Default.Email, label = stringResource(R.string.caregiver_profile_correo), value = censorEmail(context, user.correo), accentColor = accentColor)
-                ContactItem(icon = Icons.Default.Phone, label = stringResource(R.string.caregiver_profile_telefono), value = censorPhone(context, user.telefono), accentColor = accentColor)
-            }
-        }
+        // Los datos de contacto del cuidador nunca se muestran en el perfil público:
+        // la comunicación ocurre exclusivamente por el chat interno de la app.
 
         com.example.cuidaleapp.ui.components.FormacionAcademicaSection(formaciones)
         com.example.cuidaleapp.ui.components.ExperienciasLaboralesSection(experiencias)
