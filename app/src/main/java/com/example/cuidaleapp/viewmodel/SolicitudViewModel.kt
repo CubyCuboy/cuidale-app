@@ -590,13 +590,24 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun postularASolicitud(solicitud: SolicitudCuidado, onReady: () -> Unit) {
+    /** onReady(null) = postulación enviada; onReady(mensaje) = no se pudo (falta foto/ficha o error). */
+    fun postularASolicitud(solicitud: SolicitudCuidado, onReady: (String?) -> Unit) {
         val uid = currentUid ?: return
         viewModelScope.launch {
             _isLoading.value = true
+            var error: String? = null
             try {
                 val doc = db.collection("usuarios").document(uid).get().await()
                 val userData = if (doc.exists()) doc.toObject(UserData::class.java) else null
+                // Foto de perfil y ficha técnica son obligatorias para postular (igual que para ser visible).
+                if (userData?.fotoUrl.isNullOrBlank()) {
+                    error = "Sube tu foto de perfil para poder postular."
+                    return@launch
+                }
+                if (!db.collection("fichas").document(uid).get().await().exists()) {
+                    error = "Crea tu ficha técnica para poder postular."
+                    return@launch
+                }
                 
                 val id = UUID.randomUUID().toString()
                 val postulacion = PostulacionCuidado(
@@ -641,10 +652,12 @@ class SolicitudViewModel(application: Application) : AndroidViewModel(applicatio
                     chatMsgRef.setValue(chatMsg).await()
                 } catch (e: Exception) { }
                 
-            } catch (e: Exception) { 
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                error = mensajeError(e, "No se pudo enviar la postulación. Intenta nuevamente.")
             } finally {
                 _isLoading.value = false
-                onReady()
+                onReady(error)
             }
         }
     }

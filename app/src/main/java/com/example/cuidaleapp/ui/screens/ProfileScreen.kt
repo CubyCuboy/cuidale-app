@@ -262,84 +262,22 @@ fun ProfileScreen(
 
                                 Spacer(modifier = Modifier.height(20.dp))
 
-                                val profileProgress = calculateProfileProgress(
-                                    userData = userData,
-                                    hasFicha = fichaState is FichaState.View
-                                )
-                                val recommendations = profileRecommendations(
-                                    userData = userData,
-                                    hasFicha = fichaState is FichaState.View
-                                )
+                                // Requisitos del perfil (datos personales). Los de la ficha van en su sección.
+                                val requisitosDePerfil = com.example.cuidaleapp.ui.components.requisitosPerfil(userData)
                                 AnimatedVisibility(
-                                    visible = profileProgress < 100,
+                                    visible = requisitosDePerfil.pendientes.isNotEmpty(),
                                     enter = expandVertically(),
                                     exit = shrinkVertically()
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth()) {
                                         Spacer(modifier = Modifier.height(24.dp))
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.profile_completion_title),
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = secondaryTextColor,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Text(
-                                                text = "$profileProgress%",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                                color = accentColor
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        LinearProgressIndicator(
-                                            progress = { profileProgress / 100f },
-                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(50)),
-                                            color = accentColor,
-                                            trackColor = accentColor.copy(alpha = 0.12f)
+                                        com.example.cuidaleapp.ui.components.TarjetaRequisitos(
+                                            titulo = stringResource(R.string.profile_completion_title),
+                                            estado = requisitosDePerfil,
+                                            accentColor = accentColor,
+                                            textColor = textColor,
+                                            secondaryTextColor = secondaryTextColor
                                         )
-
-                                        if (recommendations.isNotEmpty()) {
-                                            Spacer(modifier = Modifier.height(14.dp))
-                                            Column(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                recommendations.forEach { rec ->
-                                                    Surface(
-                                                        color = if (rec.critical) {
-                                                            customColors.warningContainer.copy(alpha = 0.55f)
-                                                        } else {
-                                                            secondaryTextColor.copy(alpha = 0.06f)
-                                                        },
-                                                        shape = RoundedCornerShape(12.dp),
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                                            verticalAlignment = Alignment.CenterVertically
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = if (rec.critical) Icons.Default.WarningAmber else Icons.Default.Info,
-                                                                contentDescription = null,
-                                                                tint = if (rec.critical) customColors.warning else accentColor,
-                                                                modifier = Modifier.size(18.dp)
-                                                            )
-                                                            Spacer(modifier = Modifier.width(10.dp))
-                                                            Text(
-                                                                text = rec.text,
-                                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                                    fontWeight = if (rec.critical) FontWeight.SemiBold else FontWeight.Normal
-                                                                ),
-                                                                color = if (rec.critical) customColors.warning else textColor.copy(alpha = 0.75f)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
                                     }
                                 }
 
@@ -552,6 +490,24 @@ fun ProfileScreen(
                                 modifier = Modifier.padding(start = 8.dp, bottom = 12.dp)
                             )
 
+                            // Requisitos de la ficha (la foto del cuidador se repite aquí: es requisito de ambos).
+                            if (fichaState is FichaState.View || fichaState is FichaState.NotFound) {
+                                val requisitosDeFicha = com.example.cuidaleapp.ui.components.requisitosFicha(
+                                    userData,
+                                    (fichaState as? FichaState.View)?.data
+                                )
+                                if (requisitosDeFicha.pendientes.isNotEmpty()) {
+                                    com.example.cuidaleapp.ui.components.TarjetaRequisitos(
+                                        titulo = if (userData.rol == "cuidador") "Completitud de la ficha técnica" else "Ficha del familiar",
+                                        estado = requisitosDeFicha,
+                                        accentColor = accentColor,
+                                        textColor = textColor,
+                                        secondaryTextColor = secondaryTextColor,
+                                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 16.dp)
+                                    )
+                                }
+                            }
+
                             Crossfade(
                                 targetState = fichaState,
                                 animationSpec = tween(350),
@@ -719,55 +675,6 @@ private fun formatMiles(valor: Int): String {
         sb.append(c)
     }
     return sb.toString()
-}
-
-private fun calculateProfileProgress(userData: UserData, hasFicha: Boolean): Int {
-    var score = 0
-    if (userData.fotoUrl.isNotEmpty()) score += 15
-    if (userData.correo.isNotEmpty()) score += 10
-    if (userData.rut.isNotEmpty()) score += 10
-    if (userData.telefono.isNotEmpty() && userData.telefonoVerificado) score += 15
-    if (userData.comuna.isNotEmpty() && userData.region.isNotEmpty()) score += 10
-    if (userData.descripcion.isNotEmpty()) score += 20
-    if (hasFicha) score += 20
-    return score.coerceIn(0, 100)
-}
-
-private data class ProfileRecommendation(
-    val text: String,
-    val critical: Boolean = false
-)
-
-@Composable
-private fun profileRecommendations(userData: UserData, hasFicha: Boolean): List<ProfileRecommendation> {
-    val recommendations = mutableListOf<ProfileRecommendation>()
-    val isCuidador = userData.rol.equals("cuidador", ignoreCase = true)
-
-    if (isCuidador && userData.fotoUrl.isBlank()) {
-        recommendations += ProfileRecommendation(
-            text = stringResource(R.string.profile_rec_foto_cuidador),
-            critical = true
-        )
-    }
-    if (userData.telefono.isEmpty() || !userData.telefonoVerificado) {
-        recommendations += ProfileRecommendation(stringResource(R.string.profile_rec_phone))
-    }
-    if (userData.descripcion.isBlank()) {
-        recommendations += ProfileRecommendation(stringResource(R.string.profile_rec_description))
-    }
-    if (userData.comuna.isBlank() || userData.region.isBlank()) {
-        recommendations += ProfileRecommendation(stringResource(R.string.profile_rec_location))
-    }
-    if (userData.rut.isBlank()) {
-        recommendations += ProfileRecommendation(stringResource(R.string.profile_rec_rut))
-    }
-    if (!hasFicha) {
-        recommendations += ProfileRecommendation(
-            text = if (isCuidador) stringResource(R.string.profile_rec_ficha_cuidador)
-            else stringResource(R.string.profile_rec_ficha_familiar)
-        )
-    }
-    return recommendations
 }
 
 @Composable

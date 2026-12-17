@@ -82,6 +82,7 @@ fun SettingsScreen(
     if (mostrarTerminos) {
         AlertDialog(
             onDismissRequest = { mostrarTerminos = false },
+            icon = { Icon(com.example.cuidaleapp.ui.components.IconosCuidale.Terminos, null) },
             title = { Text("Términos y condiciones") },
             text = {
                 Column(
@@ -251,7 +252,7 @@ fun SettingsScreen(
 
                 SettingsSection {
                     SettingsRow(
-                        icon = Icons.Default.Settings,
+                        icon = com.example.cuidaleapp.ui.components.IconosCuidale.Terminos,
                         title = "Términos y condiciones",
                         subtitle = "Término de contratos, turnos y pagos",
                         tint = MaterialTheme.colorScheme.primary,
@@ -879,7 +880,11 @@ private fun CacheSettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 4.dp)
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Las cuatro opciones reparten el ancho por igual y el texto no se corta ("30 días" incluido).
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         listOf(1, 3, 7, 30).forEach { days ->
                             FilterChip(
                                 selected = retentionDays == days,
@@ -887,7 +892,17 @@ private fun CacheSettingsScreen(
                                     retentionDays = days
                                     com.example.cuidaleapp.utils.ChatCacheStore.setRetentionDays(days)
                                 },
-                                label = { Text(if (days == 1) stringResource(R.string.settings_retention_1day) else stringResource(R.string.settings_retention_days, days), fontSize = 12.sp) }
+                                modifier = Modifier.weight(1f),
+                                label = {
+                                    Text(
+                                        if (days == 1) stringResource(R.string.settings_retention_1day) else stringResource(R.string.settings_retention_days, days),
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                             )
                         }
                     }

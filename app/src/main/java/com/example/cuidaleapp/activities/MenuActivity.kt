@@ -403,6 +403,31 @@ class MenuActivity : ComponentActivity() {
                     }
                 }
 
+                // Dirección del deslizamiento entre pantallas: true = se vuelve (la nueva entra desde la izquierda).
+                // La usan el contenido y el título/subtítulo, para que se muevan juntos y hacia el mismo lado:
+                // hacia una pestaña de la derecha (o deslizando el dedo a la izquierda) todo entra desde la derecha.
+                fun esRegreso(initialS: MenuNavigation, targetS: MenuNavigation): Boolean {
+                    val initialWeight = getScreenWeight(initialS)
+                    val targetWeight = getScreenWeight(targetS)
+                    return when {
+                        initialS is SocialManagement && targetS == initialS.returnTo -> true
+                        targetS is SocialManagement && initialS == targetS.returnTo -> false
+                        initialS is Chat && targetS == Chats -> true
+                        initialS is ReviewRequest && targetS == Requests -> true
+                        initialS is OtherFicha && targetS == initialS.returnTo -> true
+                        initialS == EditProfile && targetS == Profile -> true
+                        initialS is Ficha && targetS == Profile -> true
+                        initialS is Settings && targetS == Profile -> true
+                        initialWeight != 10 && targetWeight != 10 -> targetWeight < initialWeight
+                        initialWeight == 10 && targetWeight != 10 -> true
+                        else -> false
+                    }
+                }
+                // El título se desplaza la misma distancia que el contenido (ancho de pantalla) para ir sincronizado.
+                val anchoPantallaPx = with(androidx.compose.ui.platform.LocalDensity.current) {
+                    androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.roundToPx()
+                }
+
                 val isAppReady = userData.uid.isNotEmpty() && userData.rol.isNotEmpty() && (searchState !is SearchState.Loading || isSearchRefreshing)
                 val skipSplash = remember { intent.getBooleanExtra("SKIP_SPLASH", false) }
                 var showSplash by remember { mutableStateOf(!skipSplash) }
@@ -534,15 +559,16 @@ class MenuActivity : ComponentActivity() {
                                                         AnimatedContent(
                                                             targetState = currentScreen,
                                                             transitionSpec = {
-                                                                val mainTabsList = listOf<com.example.cuidaleapp.activities.MenuNavigation>(Notifications, Requests, Main, Chats, Profile)
-                                                                val iIdx = mainTabsList.indexOf(initialState)
-                                                                val tIdx = mainTabsList.indexOf(targetState)
-                                                                val dir = if (tIdx >= iIdx && iIdx >= 0 && tIdx >= 0) 1 else -1
-                                                                (slideInHorizontally(tween(260)) { it * dir } + fadeIn(tween(260))) togetherWith
-                                                                    (slideOutHorizontally(tween(260)) { -it * dir } + fadeOut(tween(260)))
+                                                                // Mismo movimiento que el contenido de la pantalla (ver MenuNavigationAnimation).
+                                                                val regreso = esRegreso(initialState, targetState)
+                                                                slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) {
+                                                                    if (regreso) -anchoPantallaPx else anchoPantallaPx
+                                                                } togetherWith slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) {
+                                                                    if (regreso) anchoPantallaPx else -anchoPantallaPx
+                                                                }
                                                             },
                                                             label = "titleTransition",
-                                                            modifier = Modifier.weight(1f)
+                                                            modifier = Modifier.weight(1f).clipToBounds()
                                                         ) { screen ->
                                                             val tId = when (screen) {
                                                                 Main -> if (userData.rol == "cuidador") R.string.menu_title_patients else R.string.menu_title_caregivers
@@ -654,24 +680,7 @@ class MenuActivity : ComponentActivity() {
                                                 modifier = Modifier.fillMaxSize().clipToBounds(),
                                                 transitionSpec = {
                                                         val duration = 280
-                                                        val initialS = initialState
-                                                        val targetS = targetState
-                                                        val initialWeight = getScreenWeight(initialS)
-                                                        val targetWeight = getScreenWeight(targetS)
-                                                        
-                                                        val isGoingBack = when {
-                                                            initialS is SocialManagement && targetS == initialS.returnTo -> true
-                                                            targetS is SocialManagement && initialS == targetS.returnTo -> false
-                                                            initialS is Chat && targetS == Chats -> true
-                                                            initialS is ReviewRequest && targetS == Requests -> true
-                                                            initialS is OtherFicha && targetS == initialS.returnTo -> true
-                                                            initialS == EditProfile && targetS == Profile -> true
-                                                            initialS is Ficha && targetS == Profile -> true
-                                                            initialS is Settings && targetS == Profile -> true
-                                                            initialWeight != 10 && targetWeight != 10 -> targetWeight < initialWeight
-                                                            initialWeight == 10 && targetWeight != 10 -> true
-                                                            else -> false
-                                                        }
+                                                        val isGoingBack = esRegreso(initialState, targetState)
 
                                                         val enterTransition = slideInHorizontally(
                                                             tween(duration, easing = FastOutSlowInEasing)
