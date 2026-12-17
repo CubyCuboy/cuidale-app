@@ -245,7 +245,7 @@ function firmaValida(req, secret) {
 }
 
 
-exports.crearRecarga = onCall({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN, MP_USER_ID] }, async (req) => {
+exports.crearRecarga = onCall({ ...RUN_OPTIONS, enforceAppCheck: true, secrets: [MP_ACCESS_TOKEN, MP_USER_ID] }, async (req) => {
   const uid = requireAuth(req);
   const monto = toPesos(req.data && req.data.monto, "El monto");
   if (monto < MONTO_MIN_RECARGA || monto > MONTO_MAX_RECARGA) {
@@ -465,7 +465,7 @@ exports.webhookMercadoPago = onRequest({ ...RUN_OPTIONS, secrets: [MP_ACCESS_TOK
 });
 
 
-exports.registrarCuentaDestino = onCall(RUN_OPTIONS, async (req) => {
+exports.registrarCuentaDestino = onCall({ ...RUN_OPTIONS, enforceAppCheck: true }, async (req) => {
   const uid = requireAuth(req);
   const d = req.data || {};
   const tipoDestino = String(d.tipoDestino || "");
@@ -560,7 +560,7 @@ function construirBodyPayout(cuenta, monto, movimientoId) {
   };
 }
 
-exports.retirarSaldo = onCall({ ...RUN_OPTIONS, secrets: [MP_PAYOUT_TEST_TOKEN] }, async (req) => {
+exports.retirarSaldo = onCall({ ...RUN_OPTIONS, enforceAppCheck: true, secrets: [MP_PAYOUT_TEST_TOKEN] }, async (req) => {
   const uid = requireAuth(req);
   const monto = toPesos(req.data && req.data.monto, "El monto");
   const cuentaId = String((req.data && req.data.cuentaId) || "");
@@ -814,7 +814,7 @@ exports.webhookMercadoPagoPayout = onRequest({ ...RUN_OPTIONS, secrets: [MP_PAYO
 });
 
 
-exports.iniciarCobro = onCall(RUN_OPTIONS, async (req) => {
+exports.iniciarCobro = onCall({ ...RUN_OPTIONS, enforceAppCheck: true }, async (req) => {
   const uid = requireAuth(req);
   const d = req.data || {};
   const solicitudId = String(d.solicitudId || "");
@@ -876,7 +876,7 @@ exports.iniciarCobro = onCall(RUN_OPTIONS, async (req) => {
   return { cobroId: resultado.id, estado: resultado.estado, saldoSuficiente: resultado.saldoSuficiente };
 });
 
-exports.responderCambiosCobro = onCall(RUN_OPTIONS, async (req) => {
+exports.responderCambiosCobro = onCall({ ...RUN_OPTIONS, enforceAppCheck: true }, async (req) => {
   const uid = requireAuth(req);
   const cobroId = String((req.data && req.data.cobroId) || "");
   const aceptar = req.data && req.data.aceptar === true;
@@ -902,7 +902,7 @@ exports.responderCambiosCobro = onCall(RUN_OPTIONS, async (req) => {
   return { estado: cobro.estado };
 });
 
-exports.pagarCobro = onCall(RUN_OPTIONS, async (req) => {
+exports.pagarCobro = onCall({ ...RUN_OPTIONS, enforceAppCheck: true }, async (req) => {
   const uid = requireAuth(req);
   const cobroId = String((req.data && req.data.cobroId) || "");
   if (!cobroId || cobroId.includes("/")) throw new HttpsError("invalid-argument", "Falta el cobro.");
@@ -1401,7 +1401,7 @@ async function terminarInmediato(uid, solicitudId, datos) {
 }
 
 // Endpoint independiente de las acciones de marcación de turnos.
-exports.publicarResena = onCall(RUN_OPTIONS, async (req) => {
+exports.publicarResena = onCall({ ...RUN_OPTIONS, enforceAppCheck: true }, async (req) => {
   const uid = requireAuth(req);
   const datos = req.data || {};
   const id = datos.historialId;
@@ -2161,7 +2161,7 @@ async function aceptarPropuestaServicio(uid, solicitudId, tarifaEsperada) {
   });
 }
 
-exports.iniciarCobroTurno = onCall(RUN_OPTIONS, async (req) => {
+exports.iniciarCobroTurno = onCall({ ...RUN_OPTIONS, enforceAppCheck: true }, async (req) => {
   const uid = requireAuth(req);
   const d = req.data || {};
   const solicitudId = String(d.solicitudId || "");
@@ -3062,7 +3062,7 @@ async function resolverCuentaMpApp() {
 }
 
 exports.iniciarOauthMp = onCall(
-  { ...RUN_OPTIONS, secrets: [MP_CLIENT_ID, MP_CLIENT_SECRET, MP_USER_ID, MP_ACCESS_TOKEN] },
+  { ...RUN_OPTIONS, enforceAppCheck: true, secrets: [MP_CLIENT_ID, MP_CLIENT_SECRET, MP_USER_ID, MP_ACCESS_TOKEN] },
   async (req) => {
     const uid = requireAuth(req);
     if (oauthMpConfigurado()) {
@@ -3092,7 +3092,7 @@ exports.iniciarOauthMp = onCall(
 );
 
 exports.canjearOauthMp = onCall(
-  { ...RUN_OPTIONS, secrets: [MP_CLIENT_ID, MP_CLIENT_SECRET, MP_USER_ID, MP_ACCESS_TOKEN] },
+  { ...RUN_OPTIONS, enforceAppCheck: true, secrets: [MP_CLIENT_ID, MP_CLIENT_SECRET, MP_USER_ID, MP_ACCESS_TOKEN] },
   async (req) => {
     const uid = requireAuth(req);
     if (oauthMpConfigurado()) {
@@ -3197,7 +3197,7 @@ exports.retornoOauthMp = onRequest(
   }
 );
 
-exports.desvincularMp = onCall(RUN_OPTIONS, async (req) => {
+exports.desvincularMp = onCall({ ...RUN_OPTIONS, enforceAppCheck: true }, async (req) => {
   const uid = requireAuth(req);
 
   const cuentasQ = await db().collection("cuentas_bancarias")
@@ -3219,7 +3219,7 @@ exports.desvincularMp = onCall(RUN_OPTIONS, async (req) => {
   return { ok: true };
 });
 
-exports.cancelarOauthMp = onCall(RUN_OPTIONS, async (req) => {
+exports.cancelarOauthMp = onCall({ ...RUN_OPTIONS, enforceAppCheck: true }, async (req) => {
   const uid = requireAuth(req);
   try {
     const states = await db().collection("mp_oauth_estados").where("uid", "==", uid).get();
@@ -3233,7 +3233,7 @@ exports.cancelarOauthMp = onCall(RUN_OPTIONS, async (req) => {
   }
 });
 
-exports.cancelarRecarga = onCall(RUN_OPTIONS, async (req) => {
+exports.cancelarRecarga = onCall({ ...RUN_OPTIONS, enforceAppCheck: true }, async (req) => {
   const uid = requireAuth(req);
   const recargaId = String((req.data && req.data.recargaId) || "");
   if (!recargaId) throw new HttpsError("invalid-argument", "Falta la recarga.");
@@ -3338,7 +3338,7 @@ async function sincronizarRecargaPendiente(uid, mDoc, vencerSinPago) {
 }
 
 exports.sincronizarMisRecargas = onCall(
-  { ...RUN_OPTIONS, secrets: [MP_ACCESS_TOKEN] },
+  { ...RUN_OPTIONS, enforceAppCheck: true, secrets: [MP_ACCESS_TOKEN] },
   async (req) => {
     const uid = requireAuth(req);
     let acreditadas = 0;

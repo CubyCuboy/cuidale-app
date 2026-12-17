@@ -9,7 +9,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -215,15 +218,14 @@ fun FichaScreen(
                             is FichaState.View -> {
                                 val tareasPlantilla by viewModel.tareasPlantilla.collectAsState()
                                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    RequisitosFichaEnVista(
+                                        usuario = userData,
+                                        rol = role,
+                                        datos = targetState.data,
+                                        accentColor = accentColor,
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    )
                                     if (role == "cuidador") {
-                                        // Lo que falta para que la ficha esté completa (incluida la foto de perfil,
-                                        // que se pide en perfil y en ficha porque sin ella el cuidador no es visible).
-                                        com.example.cuidaleapp.ui.components.TarjetaRequisitos(
-                                            titulo = "Completitud de la ficha técnica",
-                                            estado = com.example.cuidaleapp.ui.components.requisitosFicha(userData, targetState.data),
-                                            accentColor = accentColor,
-                                            modifier = Modifier.padding(horizontal = 4.dp)
-                                        )
                                         CaregiverFichaView(
                                             data = targetState.data,
                                             tareasPlantilla = tareasPlantilla,
@@ -279,15 +281,7 @@ fun FichaScreen(
                                     )
                                 }
                             }
-                            is FichaState.NotFound -> Column {
-                                if (role == "cuidador" && userData.fotoUrl.isBlank()) {
-                                    com.example.cuidaleapp.ui.components.TarjetaRequisitos(
-                                        titulo = "Para aparecer en búsquedas",
-                                        estado = com.example.cuidaleapp.ui.components.requisitosFicha(userData, null),
-                                        accentColor = accentColor,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
-                                    )
-                                }
+                            is FichaState.NotFound -> {
                                 FichaPlaceholder(
                                     role = role,
                                     accentColor = accentColor,
@@ -304,10 +298,10 @@ fun FichaScreen(
                                 if (role == "cuidador") {
                                     CaregiverEditFlow(
                                         viewModel = viewModel,
-                                        availableCommunes = availableCommunes,
                                         initialData = editingData,
                                         cardColor = panelBg,
                                         accentColor = accentColor,
+                                        onOpen = { scrollState.scrollTo(0) },
                                         onFinishSuccess = { if (startInEditMode) onNavigateBack() }
                                     )
                                 } else {
@@ -665,22 +659,20 @@ private fun formatoDesdeNombre(nombre: String): String {
 @Composable
 fun CaregiverEditFlow(
     viewModel: FichaViewModel,
-    availableCommunes: List<String>,
     initialData: Map<String, Any>?,
     cardColor: Color,
     accentColor: Color,
+    onOpen: suspend () -> Unit,
     onFinishSuccess: () -> Unit
 ) {
     val customColors = CuidaleThemeExtras.customColors
-    val shadowPalette = CuidaleThemeExtras.shadows
     val textColor = MaterialTheme.colorScheme.onSurface
     val secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val isDark = customColors.isDark
     
-    var step by remember { mutableIntStateOf(1) }
+    val birthDateRequester = remember { BringIntoViewRequester() }
     var especializacion by remember { mutableStateOf(initialData?.get("especializacion") as? String ?: "") }
-    var selectedCommunes by remember { mutableStateOf<List<String>>(initialData?.get("comunas") as? List<String> ?: emptyList()) }
-    var selectedHorarios by remember { mutableStateOf<List<String>>(initialData?.get("horarios") as? List<String> ?: emptyList()) }
+    val selectedCommunes = (initialData?.get("comunas") as? List<*>).orEmpty().filterIsInstance<String>()
+    val selectedHorarios = (initialData?.get("horarios") as? List<*>).orEmpty().filterIsInstance<String>()
     var descripcion by remember { mutableStateOf(initialData?.get("descripcion") as? String ?: "") }
 
     var fechaNacimiento by remember { mutableStateOf(initialData?.get("fechaNacimiento") as? String ?: "") }
@@ -697,7 +689,6 @@ fun CaregiverEditFlow(
     var certificadosList by remember { mutableStateOf(parseCertificadosDeMapa(initialData?.get("certificados") as? List<*> ?: emptyList<Any>())) }
     var uploadingCertificado by remember { mutableStateOf(false) }
     var showFechaPicker by remember { mutableStateOf(false) }
-    var subSeccion by remember { mutableIntStateOf(0) }
     var formacionesEnCurso by remember { mutableStateOf(formacionesEditadas.map { it.anioFin.isBlank() }) }
     var experienciasActivas by remember { mutableStateOf(experienciasEditadas.map { it.hasta.isBlank() }) }
     val context = LocalContext.current
@@ -769,523 +760,475 @@ fun CaregiverEditFlow(
         }
     }
 
-    Column {
-        com.example.cuidaleapp.ui.components.VerificationBadge(initialData?.get("verificacionOficial") as? String ?: "pendiente")
-        Spacer(modifier = Modifier.height(12.dp))
-        if (step == 1) {
-            HardShadowPanel(
-                backgroundColor = cardColor,
-                shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = 0.2f),
-                cornerRadius = 24.dp,
-                contentPadding = PaddingValues(20.dp)
-            ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.School, null, tint = accentColor, modifier = Modifier.size(24.dp))
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(stringResource(R.string.ficha_formation_area), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = textColor)
-                    }
-                    Spacer(modifier = Modifier.height(20.dp))
+    LaunchedEffect(Unit) { onOpen() }
 
-                    CuidaleExposedDropdown(
-                        label = stringResource(R.string.ficha_specialty),
-                        options = listOf(
-                            stringResource(R.string.ficha_specialty_nurse),
-                            stringResource(R.string.ficha_specialty_technician),
-                            stringResource(R.string.ficha_specialty_elderly),
-                            stringResource(R.string.ficha_specialty_children),
-                            stringResource(R.string.common_other)
-                        ),
-                        selectedOption = especializacion,
-                        onOptionSelected = { especializacion = it }
-                    )
-                    Spacer(modifier = Modifier.height(20.dp))
-                    Spacer(modifier = Modifier.height(32.dp))
-                        HardShadowButton(
-                            text = stringResource(R.string.action_next), onClick = { step = 2 },
-                            containerColor = accentColor,
-                            contentColor = Color.White,
-                            shadowColor = shadowPalette.hardShadowPrimary,
-                            isDark = isDark
-                        )
+    fun saveFicha() {
+        val edadTexto = com.example.cuidaleapp.ui.components.calcularEdad(fechaNacimiento).removeSuffix(" años")
+        errorEdadMinima = fechaNacimiento.isNotBlank() && (edadTexto.toIntOrNull() ?: 0) < 18
+        if (errorEdadMinima) {
+            scope.launch { birthDateRequester.bringIntoView() }
+            return
+        }
+        viewModel.createCaregiverFicha(
+            especializacion,
+            "",
+            selectedCommunes,
+            selectedHorarios,
+            descripcion,
+            fechaNacimiento = fechaNacimiento.trim(),
+            discapacidad = discapacidadBool,
+            tipoDiscapacidad = tipoDiscapacidad.trim(),
+            tiempoDiscapacidad = tiempoDiscapacidad.trim(),
+            valorHoraReferencial = valorHoraReferencial,
+            formacionAcademica = formacionesEditadas,
+            experienciasLaborales = experienciasEditadas,
+            referenciasLaborales = parseReferencias(referenciasTexto),
+            certificados = certificadosList,
+            onSuccess = onFinishSuccess
+        )
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        CaregiverFormSection(
+            title = stringResource(R.string.ficha_personal_presentation),
+            icon = Icons.Default.Badge,
+            cardColor = cardColor,
+            accentColor = accentColor,
+            headerEnd = {
+                if (!initialData.isNullOrEmpty()) {
+                    VerificationBadge(initialData["verificacionOficial"] as? String ?: "pendiente")
                 }
             }
-        } else if (step == 2) {
-            HardShadowPanel(
-                backgroundColor = cardColor,
-                shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = 0.2f),
-                cornerRadius = 24.dp,
-                contentPadding = PaddingValues(20.dp)
-            ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.EditNote, null, tint = accentColor, modifier = Modifier.size(24.dp))
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(stringResource(R.string.ficha_personal_presentation), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = textColor)
-                    }
-                    Spacer(modifier = Modifier.height(20.dp))
+        ) {
+            CuidaleExposedDropdown(
+                label = stringResource(
+                    R.string.requisitos_etiqueta_obligatorio,
+                    stringResource(R.string.ficha_specialty)
+                ),
+                options = listOf(
+                    stringResource(R.string.ficha_specialty_nurse),
+                    stringResource(R.string.ficha_specialty_technician),
+                    stringResource(R.string.ficha_specialty_elderly),
+                    stringResource(R.string.ficha_specialty_children),
+                    stringResource(R.string.common_other)
+                ),
+                selectedOption = especializacion,
+                onOptionSelected = { especializacion = it }
+            )
+            Spacer(Modifier.height(16.dp))
+            InputFieldLabel(text = stringResource(R.string.ficha_about_you), color = textColor)
+            CuidaleTextField(
+                value = descripcion, onValueChange = { if(it.length <= 300) descripcion = it },
+                placeholder = stringResource(R.string.ficha_vocation_placeholder),
+                singleLine = false, modifier = Modifier.fillMaxWidth().heightIn(min = 150.dp),
+                containerColor = customColors.inputBackground,
+                textColor = textColor
+            )
+            Text(stringResource(R.string.caregiver_edit_contador_caracteres, descripcion.length), modifier = Modifier.align(Alignment.End).padding(top = 4.dp), style = MaterialTheme.typography.labelSmall, color = secondaryTextColor.copy(alpha = 0.8f))
+        }
 
-                    InputFieldLabel(text = stringResource(R.string.ficha_about_you), color = textColor)
-                    CuidaleTextField(
-                        value = descripcion, onValueChange = { if(it.length <= 300) descripcion = it },
-                        placeholder = stringResource(R.string.ficha_vocation_placeholder),
-                        singleLine = false, modifier = Modifier.fillMaxWidth().heightIn(min = 150.dp),
-                        containerColor = customColors.inputBackground,
-                        textColor = textColor
+        CaregiverFormSection(
+            title = stringResource(R.string.caregiver_edit_certificados),
+            icon = Icons.Default.Description,
+            cardColor = cardColor,
+            accentColor = accentColor
+        ) {
+            if (certificadosList.isEmpty()) {
+                Surface(
+                    color = customColors.inputBackground,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        stringResource(R.string.caregiver_edit_sin_certificados),
+                        modifier = Modifier.padding(14.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = secondaryTextColor.copy(alpha = 0.7f)
                     )
-                    Text(stringResource(R.string.caregiver_edit_contador_caracteres, descripcion.length), modifier = Modifier.align(Alignment.End).padding(top = 4.dp), style = MaterialTheme.typography.labelSmall, color = secondaryTextColor.copy(alpha = 0.8f))
-
-                    Spacer(modifier = Modifier.height(32.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        HardShadowButton(
-                            text = stringResource(R.string.action_back),
-                            onClick = { step = 1 },
-                            modifier = Modifier.weight(1f).height(58.dp),
-                            containerColor = if (isDark) Color.White.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = if (isDark) Color.White else Color.DarkGray,
-                            shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = if (isDark) 0.15f else 0.1f),
-                            isDark = isDark
-                        )
-                        HardShadowButton(
-                            text = stringResource(R.string.action_next),
-                            onClick = { step = 3 },
-                            modifier = Modifier.weight(1.5f).height(58.dp),
-                            containerColor = accentColor,
-                            contentColor = Color.White,
-                            shadowColor = shadowPalette.hardShadowPrimary,
-                            isDark = isDark
-                        )
-                    }
                 }
-            }
-        } else {
-            HardShadowPanel(
-                backgroundColor = cardColor,
-                shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = 0.2f),
-                cornerRadius = 24.dp,
-                contentPadding = PaddingValues(20.dp)
-            ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Badge, null, tint = accentColor, modifier = Modifier.size(24.dp))
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(stringResource(R.string.caregiver_edit_datos_adicionales), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = textColor)
-                    }
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            onClick = { subSeccion = 0 },
-                            color = if (subSeccion == 0) accentColor.copy(alpha = 0.18f) else customColors.inputBackground,
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Text(
-                                stringResource(R.string.caregiver_edit_datos_personales),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (subSeccion == 0) accentColor else secondaryTextColor
-                            )
-                        }
-                        Surface(
-                            onClick = { subSeccion = 1 },
-                            color = if (subSeccion == 1) accentColor.copy(alpha = 0.18f) else customColors.inputBackground,
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Text(
-                                stringResource(R.string.caregiver_edit_trayectoria),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (subSeccion == 1) accentColor else secondaryTextColor
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    if (subSeccion == 0) {
-                    InputFieldLabel(text = stringResource(R.string.caregiver_edit_fecha_nacimiento_label), color = textColor)
-                    Box {
-                        CuidaleTextField(
-                            value = if (fechaNacimiento.isBlank()) stringResource(R.string.caregiver_edit_selecciona_fecha_nacimiento) else formatFechaChilena(fechaNacimiento),
-                            onValueChange = {},
-                            placeholder = stringResource(R.string.caregiver_edit_fecha_formato_placeholder),
-                            singleLine = true,
-                            enabled = false,
-                            containerColor = customColors.inputBackground,
-                            textColor = if (fechaNacimiento.isBlank()) secondaryTextColor else textColor,
-                            trailingIcon = {
-                                IconButton(onClick = { showFechaPicker = true }) {
-                                    Icon(Icons.Default.CalendarMonth, stringResource(R.string.caregiver_edit_abrir_calendario), tint = accentColor)
-                                }
-                            }
-                        )
-                    }
-                    Text(stringResource(R.string.caregiver_edit_edad_visible, com.example.cuidaleapp.ui.components.calcularEdad(fechaNacimiento)), modifier = Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall, color = secondaryTextColor)
-                    if (errorEdadMinima) {
-                        Text(stringResource(R.string.caregiver_edit_error_edad_minima), modifier = Modifier.padding(top = 2.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-                    }
-
-                    if (showFechaPicker) {
-                        CuidaleDatePickerDialog(
-                            initialDate = fechaNacimiento,
-                            onDateSelected = { fecha ->
-                                val edadTexto = com.example.cuidaleapp.ui.components.calcularEdad(fecha).removeSuffix(" años")
-                                val edadNum = edadTexto.toIntOrNull()
-                                if (edadNum != null && edadNum < 18) {
-                                    errorEdadMinima = true
-                                } else {
-                                    errorEdadMinima = false
-                                    fechaNacimiento = fecha
-                                }
-                            },
-                            onDismiss = { showFechaPicker = false }
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Checkbox(checked = discapacidadBool, onCheckedChange = { discapacidadBool = it })
-                        Text(stringResource(R.string.caregiver_edit_discapacidad_pregunta), style = MaterialTheme.typography.bodyMedium, color = textColor)
-                    }
-                    if (discapacidadBool) {
-                        CuidaleTextField(
-                            value = tipoDiscapacidad,
-                            onValueChange = { tipoDiscapacidad = it },
-                            placeholder = stringResource(R.string.caregiver_edit_tipo_discapacidad_ph),
-                            singleLine = true,
-                            containerColor = customColors.inputBackground,
-                            textColor = textColor
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        CuidaleTextField(
-                            value = tiempoDiscapacidad,
-                            onValueChange = { tiempoDiscapacidad = it },
-                            placeholder = stringResource(R.string.caregiver_edit_tiempo_discapacidad_ph),
-                            singleLine = true,
-                            containerColor = customColors.inputBackground,
-                            textColor = textColor
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-                    InputFieldLabel(text = stringResource(R.string.caregiver_edit_valor_hora), color = textColor)
-                    CuidaleTextField(
-                        value = if (valorHoraReferencial > 0) formatoMiles(valorHoraReferencial) else "",
-                        onValueChange = { valorHoraReferencial = it.filter(Char::isDigit).take(6).toIntOrNull() ?: 0 },
-                        placeholder = stringResource(R.string.caregiver_edit_valor_hora_ph_miles),
-                        singleLine = true,
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
-                        containerColor = customColors.inputBackground,
-                        textColor = textColor
-                    )
-
-                    }
-                    if (subSeccion == 1) {
-
-                    Spacer(modifier = Modifier.height(20.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.caregiver_edit_formacion_titulo), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = textColor, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { formacionesEditadas = formacionesEditadas + FormacionAcademica() }) {
-                            Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp), tint = accentColor)
-                            Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.caregiver_edit_agregar), color = accentColor, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    if (formacionesEditadas.isEmpty()) {
-                        Surface(color = customColors.inputBackground, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                            Text(stringResource(R.string.caregiver_edit_sin_formacion), modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.bodySmall, color = secondaryTextColor.copy(alpha = 0.7f))
-                        }
-                    } else {
-                        formacionesEditadas.forEachIndexed { index, item ->
-                            Surface(color = customColors.inputBackground, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                                Column(Modifier.padding(12.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(stringResource(R.string.caregiver_edit_formacion_item, index + 1), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = accentColor, modifier = Modifier.weight(1f))
-                                        IconButton(onClick = { formacionesEditadas = formacionesEditadas.filterIndexed { i, _ -> i != index } }) {
-                                            Icon(Icons.Default.Delete, stringResource(R.string.caregiver_edit_eliminar_formacion_cd), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                    InputFieldLabel(text = stringResource(R.string.caregiver_edit_titulo_carrera), color = textColor)
-                                    CuidaleTextField(
-                                        value = item.titulo,
-                                        onValueChange = { nuevo -> formacionesEditadas = formacionesEditadas.mapIndexed { i, elemento -> if (i == index) elemento.copy(titulo = nuevo) else elemento } },
-                                        placeholder = stringResource(R.string.caregiver_edit_titulo_carrera_ph),
-                                        singleLine = true,
-                                        containerColor = customColors.panelBackground,
-                                        textColor = textColor
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                    InputFieldLabel(text = stringResource(R.string.caregiver_edit_institucion), color = textColor)
-                                    BuscadorOpciones(
-                                        label = stringResource(R.string.caregiver_edit_buscar_institucion),
-                                        opciones = InstitucionesMedicas.lista,
-                                        valor = item.institucion,
-                                        onSeleccionar = { nuevo -> formacionesEditadas = formacionesEditadas.mapIndexed { i, elemento -> if (i == index) elemento.copy(institucion = nuevo) else elemento } },
-                                        containerColor = customColors.panelBackground,
-                                        textColor = textColor,
-                                        accentColor = accentColor
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        CampoFechaEdicion(
-                                            label = stringResource(R.string.caregiver_edit_fecha_inicio),
-                                            valor = item.anioInicio,
-                                            onSeleccionar = { nuevo -> formacionesEditadas = formacionesEditadas.mapIndexed { i, elemento -> if (i == index) elemento.copy(anioInicio = nuevo) else elemento } },
-                                            accentColor = accentColor,
-                                            containerColor = customColors.panelBackground,
-                                            textColor = textColor
-                                        )
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Checkbox(
-                                                checked = formacionesEnCurso.getOrElse(index) { item.anioFin.isBlank() },
-                                                onCheckedChange = { enCurso ->
-                                                    val updatedFlags = formacionesEnCurso.toMutableList()
-                                                    while (updatedFlags.size <= index) updatedFlags.add(false)
-                                                    updatedFlags[index] = enCurso
-                                                    formacionesEnCurso = updatedFlags
-                                                    formacionesEditadas = formacionesEditadas.mapIndexed { i, elemento ->
-                                                        if (i == index) elemento.copy(anioFin = if (enCurso) "" else elemento.anioFin) else elemento
-                                                    }
-                                                }
-                                            )
-                                            Text(stringResource(R.string.caregiver_edit_actualmente_cursando), style = MaterialTheme.typography.labelSmall, color = secondaryTextColor)
-                                        }
-                                        if (!formacionesEnCurso.getOrElse(index) { item.anioFin.isBlank() }) {
-                                            CampoFechaEdicion(
-                                                label = stringResource(R.string.caregiver_edit_fecha_termino),
-                                                valor = item.anioFin,
-                                                onSeleccionar = { nuevo -> formacionesEditadas = formacionesEditadas.mapIndexed { i, elemento -> if (i == index) elemento.copy(anioFin = nuevo) else elemento } },
-                                                accentColor = accentColor,
-                                                containerColor = customColors.panelBackground,
-                                                textColor = textColor
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.caregiver_edit_experiencia_titulo), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = textColor, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { experienciasEditadas = experienciasEditadas + ExperienciaLaboral() }) {
-                            Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp), tint = accentColor)
-                            Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.caregiver_edit_agregar), color = accentColor, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    if (experienciasEditadas.isEmpty()) {
-                        Surface(color = customColors.inputBackground, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                            Text(stringResource(R.string.caregiver_edit_sin_experiencia), modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.bodySmall, color = secondaryTextColor.copy(alpha = 0.7f))
-                        }
-                    } else {
-                        experienciasEditadas.forEachIndexed { index, item ->
-                            Surface(color = customColors.inputBackground, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                                Column(Modifier.padding(12.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(stringResource(R.string.caregiver_edit_experiencia_item, index + 1), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = accentColor, modifier = Modifier.weight(1f))
-                                        IconButton(onClick = { experienciasEditadas = experienciasEditadas.filterIndexed { i, _ -> i != index } }) {
-                                            Icon(Icons.Default.Delete, stringResource(R.string.caregiver_edit_eliminar_experiencia_cd), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                    InputFieldLabel(text = stringResource(R.string.caregiver_edit_cargo), color = textColor)
-                                    CuidaleTextField(
-                                        value = item.cargo,
-                                        onValueChange = { nuevo -> experienciasEditadas = experienciasEditadas.mapIndexed { i, elemento -> if (i == index) elemento.copy(cargo = nuevo) else elemento } },
-                                        placeholder = stringResource(R.string.caregiver_edit_cargo_ph),
-                                        singleLine = true,
-                                        containerColor = customColors.panelBackground,
-                                        textColor = textColor
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                    InputFieldLabel(text = stringResource(R.string.caregiver_edit_empresa), color = textColor)
-                                    CuidaleTextField(
-                                        value = item.empresa,
-                                        onValueChange = { nuevo -> experienciasEditadas = experienciasEditadas.mapIndexed { i, elemento -> if (i == index) elemento.copy(empresa = nuevo) else elemento } },
-                                        placeholder = stringResource(R.string.caregiver_edit_empresa_ph),
-                                        singleLine = true,
-                                        containerColor = customColors.panelBackground,
-                                        textColor = textColor
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        CampoFechaEdicion(
-                                            label = stringResource(R.string.caregiver_edit_desde),
-                                            valor = item.desde,
-                                            onSeleccionar = { nuevo -> experienciasEditadas = experienciasEditadas.mapIndexed { i, elemento -> if (i == index) elemento.copy(desde = nuevo) else elemento } },
-                                            accentColor = accentColor,
-                                            containerColor = customColors.panelBackground,
-                                            textColor = textColor
-                                        )
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Checkbox(
-                                                checked = experienciasActivas.getOrElse(index) { item.hasta.isBlank() },
-                                                onCheckedChange = { actual ->
-                                                    val updatedFlags = experienciasActivas.toMutableList()
-                                                    while (updatedFlags.size <= index) updatedFlags.add(false)
-                                                    updatedFlags[index] = actual
-                                                    experienciasActivas = updatedFlags
-                                                    experienciasEditadas = experienciasEditadas.mapIndexed { i, elemento ->
-                                                        if (i == index) elemento.copy(hasta = if (actual) "" else elemento.hasta) else elemento
-                                                    }
-                                                }
-                                            )
-                                            Text(stringResource(R.string.caregiver_edit_sigo_trabajando), style = MaterialTheme.typography.labelSmall, color = secondaryTextColor)
-                                        }
-                                        if (!experienciasActivas.getOrElse(index) { item.hasta.isBlank() }) {
-                                            CampoFechaEdicion(
-                                                label = stringResource(R.string.caregiver_edit_hasta),
-                                                valor = item.hasta,
-                                                onSeleccionar = { nuevo -> experienciasEditadas = experienciasEditadas.mapIndexed { i, elemento -> if (i == index) elemento.copy(hasta = nuevo) else elemento } },
-                                                accentColor = accentColor,
-                                                containerColor = customColors.panelBackground,
-                                                textColor = textColor
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-                    InputFieldLabel(text = stringResource(R.string.caregiver_edit_referencias), color = textColor)
-                    CuidaleTextField(
-                        value = referenciasTexto,
-                        onValueChange = { referenciasTexto = it },
-                        placeholder = stringResource(R.string.caregiver_edit_referencias_ph),
-                        singleLine = false,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp),
-                        containerColor = customColors.inputBackground,
-                        textColor = textColor
-                    )
-
-
-                    Spacer(modifier = Modifier.height(20.dp))
-                    InputFieldLabel(text = stringResource(R.string.caregiver_edit_certificados), color = textColor)
-                    if (certificadosList.isEmpty()) {
-                        Surface(
-                            color = customColors.inputBackground,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                stringResource(R.string.caregiver_edit_sin_certificados),
-                                modifier = Modifier.padding(14.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = secondaryTextColor.copy(alpha = 0.7f)
-                            )
-                        }
-                    } else {
-                        certificadosList.forEach { c ->
+            } else {
+                certificadosList.forEach { c ->
+                    Surface(
+                        color = customColors.inputBackground,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                    ) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Surface(
-                                color = customColors.inputBackground,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                modifier = Modifier.size(38.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                color = accentColor.copy(alpha = 0.12f)
                             ) {
-                                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Surface(
-                                        modifier = Modifier.size(38.dp),
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = accentColor.copy(alpha = 0.12f)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Default.Description, null, modifier = Modifier.size(19.dp), tint = accentColor)
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.Description, null, modifier = Modifier.size(19.dp), tint = accentColor)
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(c.nombre.ifBlank { stringResource(R.string.caregiver_edit_documento) }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    stringResource(R.string.caregiver_edit_certificado_formato_estado, c.tipoArchivo.uppercase(), c.estadoValidacion.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.ROOT) else it.toString() }),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = secondaryTextColor
+                                )
+                            }
+                            IconButton(onClick = { verCertificado(c) }, enabled = !uploadingCertificado) {
+                                Icon(Icons.Default.Visibility, stringResource(R.string.caregiver_edit_ver_certificado_cd), tint = accentColor, modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(onClick = { eliminarCertificado(c) }, enabled = !uploadingCertificado) {
+                                Icon(Icons.Default.Delete, stringResource(R.string.caregiver_edit_eliminar_certificado_cd), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    certificadoPicker.launch(
+                        arrayOf(
+                            "application/pdf",
+                            "application/msword",
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                            "image/png",
+                            "image/jpeg"
+                        )
+                    )
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                enabled = !uploadingCertificado
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    stringResource(
+                        if (uploadingCertificado) R.string.caregiver_edit_subiendo
+                        else R.string.caregiver_edit_subir_certificado
+                    )
+                )
+            }
+        }
+
+        CaregiverFormSection(
+            title = stringResource(R.string.caregiver_edit_datos_personales),
+            icon = Icons.Default.Person,
+            cardColor = cardColor,
+            accentColor = accentColor
+        ) {
+            InputFieldLabel(text = stringResource(R.string.caregiver_edit_fecha_nacimiento_label), color = textColor)
+            Box(Modifier.bringIntoViewRequester(birthDateRequester)) {
+                CuidaleTextField(
+                    value = if (fechaNacimiento.isBlank()) stringResource(R.string.caregiver_edit_selecciona_fecha_nacimiento) else formatFechaChilena(fechaNacimiento),
+                    onValueChange = {},
+                    placeholder = stringResource(R.string.caregiver_edit_fecha_formato_placeholder),
+                    singleLine = true,
+                    enabled = false,
+                    containerColor = customColors.inputBackground,
+                    textColor = if (fechaNacimiento.isBlank()) secondaryTextColor else textColor,
+                    trailingIcon = {
+                        IconButton(onClick = { showFechaPicker = true }) {
+                            Icon(Icons.Default.CalendarMonth, stringResource(R.string.caregiver_edit_abrir_calendario), tint = accentColor)
+                        }
+                    }
+                )
+            }
+            Text(stringResource(R.string.caregiver_edit_edad_visible, com.example.cuidaleapp.ui.components.calcularEdad(fechaNacimiento)), modifier = Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall, color = secondaryTextColor)
+            if (errorEdadMinima) {
+                Text(stringResource(R.string.caregiver_edit_error_edad_minima), modifier = Modifier.padding(top = 2.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+            }
+
+            if (showFechaPicker) {
+                CuidaleDatePickerDialog(
+                    initialDate = fechaNacimiento,
+                    onDateSelected = { fecha ->
+                        val edadTexto = com.example.cuidaleapp.ui.components.calcularEdad(fecha).removeSuffix(" años")
+                        val edadNum = edadTexto.toIntOrNull()
+                        if (edadNum != null && edadNum < 18) {
+                            errorEdadMinima = true
+                        } else {
+                            errorEdadMinima = false
+                            fechaNacimiento = fecha
+                        }
+                    },
+                    onDismiss = { showFechaPicker = false }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Checkbox(checked = discapacidadBool, onCheckedChange = { discapacidadBool = it })
+                Text(stringResource(R.string.caregiver_edit_discapacidad_pregunta), style = MaterialTheme.typography.bodyMedium, color = textColor)
+            }
+            if (discapacidadBool) {
+                CuidaleTextField(
+                    value = tipoDiscapacidad,
+                    onValueChange = { tipoDiscapacidad = it },
+                    placeholder = stringResource(R.string.caregiver_edit_tipo_discapacidad_ph),
+                    singleLine = true,
+                    containerColor = customColors.inputBackground,
+                    textColor = textColor
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                CuidaleTextField(
+                    value = tiempoDiscapacidad,
+                    onValueChange = { tiempoDiscapacidad = it },
+                    placeholder = stringResource(R.string.caregiver_edit_tiempo_discapacidad_ph),
+                    singleLine = true,
+                    containerColor = customColors.inputBackground,
+                    textColor = textColor
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            InputFieldLabel(text = stringResource(R.string.caregiver_edit_valor_hora), color = textColor)
+            CuidaleTextField(
+                value = if (valorHoraReferencial > 0) formatoMiles(valorHoraReferencial) else "",
+                onValueChange = { valorHoraReferencial = it.filter(Char::isDigit).take(6).toIntOrNull() ?: 0 },
+                placeholder = stringResource(R.string.caregiver_edit_valor_hora_ph_miles),
+                singleLine = true,
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                containerColor = customColors.inputBackground,
+                textColor = textColor
+            )
+        }
+
+        CaregiverFormSection(
+            title = stringResource(R.string.caregiver_edit_trayectoria),
+            icon = Icons.Default.Work,
+            cardColor = cardColor,
+            accentColor = accentColor
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.caregiver_edit_formacion_titulo), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = textColor, modifier = Modifier.weight(1f))
+                TextButton(onClick = { formacionesEditadas = formacionesEditadas + FormacionAcademica() }) {
+                    Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp), tint = accentColor)
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.caregiver_edit_agregar), color = accentColor, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (formacionesEditadas.isEmpty()) {
+                Surface(color = customColors.inputBackground, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.caregiver_edit_sin_formacion), modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.bodySmall, color = secondaryTextColor.copy(alpha = 0.7f))
+                }
+            } else {
+                formacionesEditadas.forEachIndexed { index, item ->
+                    Surface(color = customColors.inputBackground, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Column(Modifier.padding(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(stringResource(R.string.caregiver_edit_formacion_item, index + 1), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = accentColor, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { formacionesEditadas = formacionesEditadas.filterIndexed { i, _ -> i != index } }) {
+                                    Icon(Icons.Default.Delete, stringResource(R.string.caregiver_edit_eliminar_formacion_cd), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            InputFieldLabel(text = stringResource(R.string.caregiver_edit_titulo_carrera), color = textColor)
+                            CuidaleTextField(
+                                value = item.titulo,
+                                onValueChange = { nuevo -> formacionesEditadas = formacionesEditadas.mapIndexed { i, elemento -> if (i == index) elemento.copy(titulo = nuevo) else elemento } },
+                                placeholder = stringResource(R.string.caregiver_edit_titulo_carrera_ph),
+                                singleLine = true,
+                                containerColor = customColors.panelBackground,
+                                textColor = textColor
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            InputFieldLabel(text = stringResource(R.string.caregiver_edit_institucion), color = textColor)
+                            BuscadorOpciones(
+                                label = stringResource(R.string.caregiver_edit_buscar_institucion),
+                                opciones = InstitucionesMedicas.lista,
+                                valor = item.institucion,
+                                onSeleccionar = { nuevo -> formacionesEditadas = formacionesEditadas.mapIndexed { i, elemento -> if (i == index) elemento.copy(institucion = nuevo) else elemento } },
+                                containerColor = customColors.panelBackground,
+                                textColor = textColor,
+                                accentColor = accentColor
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CampoFechaEdicion(
+                                    label = stringResource(R.string.caregiver_edit_fecha_inicio),
+                                    valor = item.anioInicio,
+                                    onSeleccionar = { nuevo -> formacionesEditadas = formacionesEditadas.mapIndexed { i, elemento -> if (i == index) elemento.copy(anioInicio = nuevo) else elemento } },
+                                    accentColor = accentColor,
+                                    containerColor = customColors.panelBackground,
+                                    textColor = textColor
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(
+                                        checked = formacionesEnCurso.getOrElse(index) { item.anioFin.isBlank() },
+                                        onCheckedChange = { enCurso ->
+                                            val updatedFlags = formacionesEnCurso.toMutableList()
+                                            while (updatedFlags.size <= index) updatedFlags.add(false)
+                                            updatedFlags[index] = enCurso
+                                            formacionesEnCurso = updatedFlags
+                                            formacionesEditadas = formacionesEditadas.mapIndexed { i, elemento ->
+                                                if (i == index) elemento.copy(anioFin = if (enCurso) "" else elemento.anioFin) else elemento
+                                            }
                                         }
-                                    }
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(c.nombre.ifBlank { stringResource(R.string.caregiver_edit_documento) }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Spacer(Modifier.height(2.dp))
-                                        Text(
-                                            stringResource(R.string.caregiver_edit_certificado_formato_estado, c.tipoArchivo.uppercase(), c.estadoValidacion.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.ROOT) else it.toString() }),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = secondaryTextColor
-                                        )
-                                    }
-                                    IconButton(onClick = { verCertificado(c) }, enabled = !uploadingCertificado) {
-                                        Icon(Icons.Default.Visibility, stringResource(R.string.caregiver_edit_ver_certificado_cd), tint = accentColor, modifier = Modifier.size(20.dp))
-                                    }
-                                    IconButton(onClick = { eliminarCertificado(c) }, enabled = !uploadingCertificado) {
-                                        Icon(Icons.Default.Delete, stringResource(R.string.caregiver_edit_eliminar_certificado_cd), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
-                                    }
+                                    )
+                                    Text(stringResource(R.string.caregiver_edit_actualmente_cursando), style = MaterialTheme.typography.labelSmall, color = secondaryTextColor)
+                                }
+                                if (!formacionesEnCurso.getOrElse(index) { item.anioFin.isBlank() }) {
+                                    CampoFechaEdicion(
+                                        label = stringResource(R.string.caregiver_edit_fecha_termino),
+                                        valor = item.anioFin,
+                                        onSeleccionar = { nuevo -> formacionesEditadas = formacionesEditadas.mapIndexed { i, elemento -> if (i == index) elemento.copy(anioFin = nuevo) else elemento } },
+                                        accentColor = accentColor,
+                                        containerColor = customColors.panelBackground,
+                                        textColor = textColor
+                                    )
                                 }
                             }
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    HardShadowButton(
-                        text = if (uploadingCertificado) stringResource(R.string.caregiver_edit_subiendo) else stringResource(R.string.caregiver_edit_subir_certificado),
-                        onClick = {
-                            certificadoPicker.launch(arrayOf("application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "image/png", "image/jpeg"))
-                        },
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
-                        containerColor = accentColor,
-                        contentColor = Color.White,
-                        shadowColor = shadowPalette.hardShadowPrimary,
-                        isDark = isDark,
-                        icon = Icons.Default.Add,
-                        enabled = !uploadingCertificado
-                    )
+                }
+            }
 
-                    }
-                    Spacer(modifier = Modifier.height(32.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        HardShadowButton(
-                            text = stringResource(R.string.action_back),
-                            onClick = { if (subSeccion == 1) subSeccion = 0 else step = 2 },
-                            modifier = Modifier.weight(1f).height(58.dp),
-                            containerColor = if (isDark) Color.White.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = if (isDark) Color.White else Color.DarkGray,
-                            shadowColor = shadowPalette.hardShadowPrimary.copy(alpha = if (isDark) 0.15f else 0.1f),
-                            isDark = isDark
-                        )
-                        HardShadowButton(
-                            text = if (subSeccion == 0) stringResource(R.string.action_next) else stringResource(R.string.action_finish),
-                            onClick = {
-                                if (subSeccion == 0) {
-                                    subSeccion = 1
-                                } else {
-                                    val edadTexto = com.example.cuidaleapp.ui.components.calcularEdad(fechaNacimiento).removeSuffix(" años")
-                                    if (fechaNacimiento.isNotBlank() && (edadTexto.toIntOrNull() ?: 0) < 18) {
-                                        errorEdadMinima = true
-                                    } else {
-                                        errorEdadMinima = false
-                                        viewModel.createCaregiverFicha(
-                                            especializacion,
-                                            "",
-                                            selectedCommunes,
-                                            selectedHorarios,
-                                            descripcion,
-                                            fechaNacimiento = fechaNacimiento.trim(),
-                                            discapacidad = discapacidadBool,
-                                            tipoDiscapacidad = tipoDiscapacidad.trim(),
-                                            tiempoDiscapacidad = tiempoDiscapacidad.trim(),
-                                            valorHoraReferencial = valorHoraReferencial,
-                                            formacionAcademica = formacionesEditadas,
-                                            experienciasLaborales = experienciasEditadas,
-                                            referenciasLaborales = parseReferencias(referenciasTexto),
-                                            certificados = certificadosList,
-                                            onSuccess = onFinishSuccess
-                                        )
-                                    }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.caregiver_edit_experiencia_titulo), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = textColor, modifier = Modifier.weight(1f))
+                TextButton(onClick = { experienciasEditadas = experienciasEditadas + ExperienciaLaboral() }) {
+                    Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp), tint = accentColor)
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.caregiver_edit_agregar), color = accentColor, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (experienciasEditadas.isEmpty()) {
+                Surface(color = customColors.inputBackground, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.caregiver_edit_sin_experiencia), modifier = Modifier.padding(14.dp), style = MaterialTheme.typography.bodySmall, color = secondaryTextColor.copy(alpha = 0.7f))
+                }
+            } else {
+                experienciasEditadas.forEachIndexed { index, item ->
+                    Surface(color = customColors.inputBackground, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Column(Modifier.padding(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(stringResource(R.string.caregiver_edit_experiencia_item, index + 1), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = accentColor, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { experienciasEditadas = experienciasEditadas.filterIndexed { i, _ -> i != index } }) {
+                                    Icon(Icons.Default.Delete, stringResource(R.string.caregiver_edit_eliminar_experiencia_cd), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                                 }
-                            },
-                            modifier = Modifier.weight(1.5f).height(58.dp),
-                            containerColor = accentColor,
-                            contentColor = Color.White,
-                            shadowColor = shadowPalette.hardShadowPrimary,
-                            isDark = isDark
-                        )
+                            }
+                            InputFieldLabel(text = stringResource(R.string.caregiver_edit_cargo), color = textColor)
+                            CuidaleTextField(
+                                value = item.cargo,
+                                onValueChange = { nuevo -> experienciasEditadas = experienciasEditadas.mapIndexed { i, elemento -> if (i == index) elemento.copy(cargo = nuevo) else elemento } },
+                                placeholder = stringResource(R.string.caregiver_edit_cargo_ph),
+                                singleLine = true,
+                                containerColor = customColors.panelBackground,
+                                textColor = textColor
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            InputFieldLabel(text = stringResource(R.string.caregiver_edit_empresa), color = textColor)
+                            CuidaleTextField(
+                                value = item.empresa,
+                                onValueChange = { nuevo -> experienciasEditadas = experienciasEditadas.mapIndexed { i, elemento -> if (i == index) elemento.copy(empresa = nuevo) else elemento } },
+                                placeholder = stringResource(R.string.caregiver_edit_empresa_ph),
+                                singleLine = true,
+                                containerColor = customColors.panelBackground,
+                                textColor = textColor
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CampoFechaEdicion(
+                                    label = stringResource(R.string.caregiver_edit_desde),
+                                    valor = item.desde,
+                                    onSeleccionar = { nuevo -> experienciasEditadas = experienciasEditadas.mapIndexed { i, elemento -> if (i == index) elemento.copy(desde = nuevo) else elemento } },
+                                    accentColor = accentColor,
+                                    containerColor = customColors.panelBackground,
+                                    textColor = textColor
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(
+                                        checked = experienciasActivas.getOrElse(index) { item.hasta.isBlank() },
+                                        onCheckedChange = { actual ->
+                                            val updatedFlags = experienciasActivas.toMutableList()
+                                            while (updatedFlags.size <= index) updatedFlags.add(false)
+                                            updatedFlags[index] = actual
+                                            experienciasActivas = updatedFlags
+                                            experienciasEditadas = experienciasEditadas.mapIndexed { i, elemento ->
+                                                if (i == index) elemento.copy(hasta = if (actual) "" else elemento.hasta) else elemento
+                                            }
+                                        }
+                                    )
+                                    Text(stringResource(R.string.caregiver_edit_sigo_trabajando), style = MaterialTheme.typography.labelSmall, color = secondaryTextColor)
+                                }
+                                if (!experienciasActivas.getOrElse(index) { item.hasta.isBlank() }) {
+                                    CampoFechaEdicion(
+                                        label = stringResource(R.string.caregiver_edit_hasta),
+                                        valor = item.hasta,
+                                        onSeleccionar = { nuevo -> experienciasEditadas = experienciasEditadas.mapIndexed { i, elemento -> if (i == index) elemento.copy(hasta = nuevo) else elemento } },
+                                        accentColor = accentColor,
+                                        containerColor = customColors.panelBackground,
+                                        textColor = textColor
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            InputFieldLabel(text = stringResource(R.string.caregiver_edit_referencias), color = textColor)
+            CuidaleTextField(
+                value = referenciasTexto,
+                onValueChange = { referenciasTexto = it },
+                placeholder = stringResource(R.string.caregiver_edit_referencias_ph),
+                singleLine = false,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp),
+                containerColor = customColors.inputBackground,
+                textColor = textColor
+            )
+
+
+            Spacer(modifier = Modifier.height(20.dp))
+        }
+
+        Button(
+            onClick = ::saveFicha,
+            enabled = !uploadingCertificado,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+        ) {
+            Text(stringResource(R.string.caregiver_profile_guardar))
         }
     }
 }
 
+@Composable
+private fun CaregiverFormSection(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    cardColor: Color,
+    accentColor: Color,
+    headerEnd: @Composable () -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        color = cardColor,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
+                Text(
+                    title,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                headerEnd()
+            }
+            Spacer(Modifier.height(16.dp))
+            content()
+        }
+    }
+}
 
 @Composable
 private fun CaregiverFichaView(
@@ -1565,7 +1508,7 @@ fun FamilyEditFlow(
                     }
                     Spacer(modifier = Modifier.height(20.dp))
 
-                    InputFieldLabel(text = stringResource(R.string.ficha_patient_name), color = textColor)
+                    InputFieldLabel(text = stringResource(R.string.requisitos_etiqueta_obligatorio, stringResource(R.string.ficha_patient_name)), color = textColor)
                     CuidaleTextField(
                         value = nombreCompleto,
                         onValueChange = { input -> 
@@ -1580,7 +1523,7 @@ fun FamilyEditFlow(
                     var pacienteFechaNacimiento by remember { mutableStateOf("") }
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Column(modifier = Modifier.weight(1f)) {
-                            InputFieldLabel(text = stringResource(R.string.ficha_age), color = textColor)
+                            InputFieldLabel(text = stringResource(R.string.requisitos_etiqueta_obligatorio, stringResource(R.string.ficha_age)), color = textColor)
                             CuidaleTextField(
                                 value = edad,
                                 onValueChange = { if ((it.isEmpty() || it.all { char -> char.isDigit() }) && it.length <= 3) edad = it },
@@ -1638,7 +1581,7 @@ fun FamilyEditFlow(
                         Spacer(modifier = Modifier.height(16.dp))
                         CuidaleExposedDropdown(label = stringResource(R.string.ficha_region), options = regionsList, selectedOption = region, onOptionSelected = { region = it })
                         Spacer(modifier = Modifier.height(12.dp))
-                        CuidaleExposedDropdown(label = stringResource(R.string.ficha_commune), options = communesForRegion, selectedOption = comuna, onOptionSelected = { comuna = it }, enabled = region.isNotBlank())
+                        CuidaleExposedDropdown(label = stringResource(R.string.requisitos_etiqueta_obligatorio, stringResource(R.string.ficha_commune)), options = communesForRegion, selectedOption = comuna, onOptionSelected = { comuna = it }, enabled = region.isNotBlank())
                     } else {
                         Spacer(modifier = Modifier.height(12.dp))
                         Surface(
@@ -1659,7 +1602,7 @@ fun FamilyEditFlow(
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
-                    InputFieldLabel(text = stringResource(R.string.ficha_patient_address), color = textColor)
+                    InputFieldLabel(text = stringResource(R.string.requisitos_etiqueta_obligatorio, stringResource(R.string.ficha_patient_address)), color = textColor)
                     CuidaleTextField(
                         value = calle,
                         onValueChange = { input -> 

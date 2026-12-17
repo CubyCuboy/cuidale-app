@@ -177,7 +177,7 @@ class MapaCuidadoresViewModel(application: Application) : AndroidViewModel(appli
                             val especialidad = fichaDoc?.getString("especializacion")
                                 ?.takeIf { it.isNotBlank() } ?: "Cuidador Certificado"
 
-                            if (!isLinked && (fotoUrl.isBlank() || !hasFicha)) continue
+                            if (fotoUrl.isBlank() || (!isLinked && !hasFicha)) continue
 
                             val apellido = doc.getString("apellido_pa") ?: ""
                             val nombreCompleto = "$nombre $apellido".trim()

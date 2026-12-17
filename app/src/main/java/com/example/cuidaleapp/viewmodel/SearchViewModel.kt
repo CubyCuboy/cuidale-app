@@ -274,7 +274,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                             } catch (e: Exception) {
                             }
 
-                            if (!isLinked && (foto.isBlank() || !hasFicha)) {
+                            if (foto.isBlank() || (!isLinked && !hasFicha)) {
                                 return@async null
                             }
                         } else {

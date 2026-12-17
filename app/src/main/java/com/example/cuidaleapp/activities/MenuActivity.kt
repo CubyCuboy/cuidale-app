@@ -4,7 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
+import com.example.cuidaleapp.ui.components.setVerifiedContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -22,7 +22,6 @@ import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -93,20 +92,6 @@ sealed class MenuNavigation {
 }
 
 class MenuActivity : ComponentActivity() {
-    override fun onResume() {
-        super.onResume()
-        val chatViewModel = androidx.lifecycle.ViewModelProvider(this)[ChatViewModel::class.java]
-        chatViewModel.setUserStatus(true)
-        chatViewModel.reportActivity()
-        android.util.Log.d("MenuActivity", "presence: online on resume")
-    }
-
-    override fun onPause() {
-        super.onPause()
-        val chatViewModel = androidx.lifecycle.ViewModelProvider(this)[ChatViewModel::class.java]
-        chatViewModel.setUserStatus(false)
-    }
-
     private var intentTrigger by mutableIntStateOf(0)
 
     override fun onNewIntent(intent: Intent) {
@@ -120,19 +105,31 @@ class MenuActivity : ComponentActivity() {
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         enableEdgeToEdge()
 
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                androidx.core.app.ActivityCompat.requestPermissions(this, arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 101)
+        setVerifiedContent {
+            LaunchedEffect(Unit) {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                    androidx.core.content.ContextCompat.checkSelfPermission(
+                        this@MenuActivity, android.Manifest.permission.POST_NOTIFICATIONS
+                    ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    androidx.core.app.ActivityCompat.requestPermissions(
+                        this@MenuActivity, arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 101
+                    )
+                }
+
+                val auth = com.google.firebase.auth.FirebaseAuth.getInstance()
+                val uid = auth.currentUser?.uid ?: return@LaunchedEffect
+                try {
+                    val token = com.google.firebase.messaging.FirebaseMessaging.getInstance().token.await()
+                    if (auth.currentUser?.uid != uid) return@LaunchedEffect
+                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                        .collection("usuarios").document(uid).update("fcmToken", token).await()
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    android.util.Log.w("MenuActivity", "No se pudo registrar el token de notificaciones.", error)
+                }
             }
-        }
-
-        com.google.firebase.messaging.FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-            val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return@addOnSuccessListener
-            com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                .collection("usuarios").document(uid).update("fcmToken", token)
-        }
-
-        setContent {
             val menuViewModel: MenuViewModel = viewModel()
             val profileViewModel: ProfileViewModel = viewModel()
             val fichaViewModel: FichaViewModel = viewModel()
@@ -334,8 +331,7 @@ class MenuActivity : ComponentActivity() {
                 }
             }
 
-            // Procesa el retorno del OAuth de Mercado Pago UNA sola vez (fuera
-            // de la composición) y evita reprocesar al rotar/recomponer.
+
             val oauthEstado = intent.getStringExtra("OAUTH_MP_ESTADO")
             var oauthResultadoConsumido by rememberSaveable { mutableStateOf(false) }
             LaunchedEffect(oauthEstado, oauthResultadoConsumido) {
@@ -380,15 +376,6 @@ class MenuActivity : ComponentActivity() {
                 }
             }
 
-            if (isLoggedOut) {
-                LaunchedEffect(Unit) {
-                    val intent = Intent(this@MenuActivity, LoginActivity::class.java)
-                    intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                    startActivity(intent)
-                    finish()
-                }
-            }
-
             CuidaleAppTheme(darkTheme = isDark) {
                 val mainTabs = remember { listOf(Notifications, Requests, Main, Chats, Profile) }
                 val tabIndex = mainTabs.indexOf(currentScreen)
@@ -403,9 +390,6 @@ class MenuActivity : ComponentActivity() {
                     }
                 }
 
-                // Dirección del deslizamiento entre pantallas: true = se vuelve (la nueva entra desde la izquierda).
-                // La usan el contenido y el título/subtítulo, para que se muevan juntos y hacia el mismo lado:
-                // hacia una pestaña de la derecha (o deslizando el dedo a la izquierda) todo entra desde la derecha.
                 fun esRegreso(initialS: MenuNavigation, targetS: MenuNavigation): Boolean {
                     val initialWeight = getScreenWeight(initialS)
                     val targetWeight = getScreenWeight(targetS)
@@ -423,7 +407,6 @@ class MenuActivity : ComponentActivity() {
                         else -> false
                     }
                 }
-                // El título se desplaza la misma distancia que el contenido (ancho de pantalla) para ir sincronizado.
                 val anchoPantallaPx = with(androidx.compose.ui.platform.LocalDensity.current) {
                     androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.roundToPx()
                 }
@@ -443,8 +426,7 @@ class MenuActivity : ComponentActivity() {
                     }
                 }
 
-                // Red de seguridad: si por cualquier motivo los datos no cargan,
-                // el splash nunca debe dejar la app congelada.
+
                 LaunchedEffect(Unit) {
                     if (showSplash) {
                         kotlinx.coroutines.delay(6000)
@@ -455,7 +437,7 @@ class MenuActivity : ComponentActivity() {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(Brush.verticalGradient(listOf(CuidaleThemeExtras.gradient.top, CuidaleThemeExtras.gradient.bottom)))
+                        .background(CuidaleThemeExtras.screenBackground)
                 ) {
                     if (!showSplash) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -693,7 +675,7 @@ class MenuActivity : ComponentActivity() {
                                                     },
                                                     label = "MenuNavigationAnimation"
                                                 ) { cs ->
-                                                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(CuidaleThemeExtras.gradient.top, CuidaleThemeExtras.gradient.bottom)))) {
+                                                    Box(Modifier.fillMaxSize().background(CuidaleThemeExtras.screenBackground)) {
                                                     CompositionLocalProvider(LocalMainTabHeader provides (cs in mainTabs || cs is SocialManagement)) {
                                                     when (cs) {
                                                         Main -> {
@@ -1012,13 +994,19 @@ class MenuActivity : ComponentActivity() {
                                                                             }
                                                                         )
                                                                     },
-                                                                    onProponerPrecio = { solicitudId, monto, rol ->
+                                                                    onProponerPrecio = { solicitudId, monto, _ ->
                                                                         solicitudViewModel.proponerPrecio(
                                                                             solicitudId = solicitudId,
                                                                             nuevoMonto = monto,
-                                                                            rol = rol,
                                                                             emisorNombre = userData.nombre,
-                                                                            emisorFoto = userData.fotoUrl
+                                                                            emisorFoto = userData.fotoUrl,
+                                                                            onError = { mensaje ->
+                                                                                android.widget.Toast.makeText(
+                                                                                    this@MenuActivity,
+                                                                                    mensaje,
+                                                                                    android.widget.Toast.LENGTH_LONG
+                                                                                ).show()
+                                                                            }
                                                                         )
                                                                     }
                                                                 )

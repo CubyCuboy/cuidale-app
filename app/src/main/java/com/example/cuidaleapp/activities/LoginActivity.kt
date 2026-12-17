@@ -3,7 +3,7 @@ package com.example.cuidaleapp.activities
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import com.example.cuidaleapp.ui.components.setVerifiedContent as setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.*

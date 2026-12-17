@@ -104,8 +104,8 @@ data class CuidaleCustomColors(
 
 private val LocalCuidaleGradient = staticCompositionLocalOf {
     CuidaleGradient(
-        top = CuidaleBlueTopLight,
-        bottom = CuidaleBlueBottomLight
+        top = CuidaleBackgroundLight,
+        bottom = CuidaleBackgroundLight
     )
 }
 
@@ -221,7 +221,7 @@ fun CuidaleAppTheme(
     val gradient = if (darkTheme) {
         CuidaleGradient(top = CuidaleBlueTopDark, bottom = CuidaleBlueBottomDark)
     } else {
-        CuidaleGradient(top = CuidaleBlueTopLight, bottom = CuidaleBlueBottomLight)
+        CuidaleGradient(top = CuidaleBackgroundLight, bottom = CuidaleBackgroundLight)
     }
 
     val shadowPalette = if (darkTheme) {

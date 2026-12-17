@@ -2,7 +2,7 @@ package com.example.cuidaleapp.activities
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import com.example.cuidaleapp.ui.components.setVerifiedContent as setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
@@ -27,11 +27,10 @@ class EmailVerificationActivity : ComponentActivity() {
         val initialEmail = intent.getStringExtra("email") ?: ""
         val origen = intent.getStringExtra("origen") ?: "login"
         val lockEmail = origen == "configuracion" || origen == "gestion_cuenta"
-        if (lockEmail) {
-            verificationViewModel.prepareLinkedEmail(initialEmail)
-        }
-
         setContent {
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                if (lockEmail) verificationViewModel.prepareLinkedEmail(initialEmail)
+            }
             val isDark by loginViewModel.isDarkMode.collectAsState()
             
             CuidaleAppRoot(darkTheme = isDark) {

@@ -242,20 +242,20 @@ async function verifyEmailCode(email, code, type, uid) {
   return { success: true };
 }
 
-exports.sendRecoveryCode = onCall({ ...RUN_OPTIONS, secrets: [GMAIL_EMAIL, GMAIL_PASS, RUT_HMAC_SECRET] }, async (req) => {
+exports.sendRecoveryCode = onCall({ ...RUN_OPTIONS, enforceAppCheck: true, secrets: [GMAIL_EMAIL, GMAIL_PASS, RUT_HMAC_SECRET] }, async (req) => {
   return await sendEmailCode(String((req.data && req.data.email) || ""), "recovery", String((req.data && req.data.uid) || ""));
 });
-exports.verifyRecoveryCode = onCall({ ...RUN_OPTIONS, secrets: [RUT_HMAC_SECRET] }, async (req) => {
+exports.verifyRecoveryCode = onCall({ ...RUN_OPTIONS, enforceAppCheck: true, secrets: [RUT_HMAC_SECRET] }, async (req) => {
   return await verifyEmailCode(req.data.email, req.data.code, "recovery", String(req.data.uid || ""));
 });
-exports.sendVerificationCode = onCall({ ...RUN_OPTIONS, secrets: [GMAIL_EMAIL, GMAIL_PASS, RUT_HMAC_SECRET] }, async (req) => {
+exports.sendVerificationCode = onCall({ ...RUN_OPTIONS, enforceAppCheck: true, secrets: [GMAIL_EMAIL, GMAIL_PASS, RUT_HMAC_SECRET] }, async (req) => {
   return await sendEmailCode(String((req.data && req.data.email) || ""), "verification", String((req.data && req.data.uid) || ""));
 });
-exports.verifyVerificationCode = onCall({ ...RUN_OPTIONS, secrets: [RUT_HMAC_SECRET] }, async (req) => {
+exports.verifyVerificationCode = onCall({ ...RUN_OPTIONS, enforceAppCheck: true, secrets: [RUT_HMAC_SECRET] }, async (req) => {
   return await verifyEmailCode(req.data.email, req.data.code, "verification", String(req.data.uid || ""));
 });
 
-exports.confirmPasswordReset = onCall(RUN_OPTIONS, async (req) => {
+exports.confirmPasswordReset = onCall({ ...RUN_OPTIONS, enforceAppCheck: true }, async (req) => {
   const { email, newPassword } = req.data || {};
   if (typeof newPassword !== "string" || newPassword.length < 8 ||
       !/[A-Z]/.test(newPassword) || !/[^A-Za-z0-9]/.test(newPassword)) {
@@ -297,7 +297,7 @@ exports.confirmPasswordReset = onCall(RUN_OPTIONS, async (req) => {
 });
 
 exports.reservarRut = onCall(
-  { ...RUN_OPTIONS, secrets: [RUT_HMAC_SECRET] },
+  { ...RUN_OPTIONS, enforceAppCheck: true, secrets: [RUT_HMAC_SECRET] },
   async (req) => {
     if (!req.auth || !req.auth.uid) {
       throw new HttpsError("unauthenticated", "Debes iniciar sesión.");
@@ -329,7 +329,7 @@ exports.reservarRut = onCall(
 );
 
 exports.resolveAccountByRut = onCall(
-  { ...RUN_OPTIONS, secrets: [RUT_HMAC_SECRET] },
+  { ...RUN_OPTIONS, enforceAppCheck: true, secrets: [RUT_HMAC_SECRET] },
   async (req) => {
     const rut = String((req.data && req.data.rut) || "");
     const clean = rut.replace(/\./g, "").replace(/-/g, "").trim().toUpperCase();

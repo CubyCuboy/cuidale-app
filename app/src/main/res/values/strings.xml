@@ -397,7 +397,7 @@
 
     <!-- Perfil -->
     <string name="profile_my_profile_upper">MI PERFIL</string>
-    <string name="profile_verify_now">Verificar ahora</string>
+    <string name="profile_verify_now">Verificar teléfono</string>
     <string name="profile_edit_button_upper">EDITAR PERFIL</string>
     <string name="info_rut">RUT</string>
     <string name="info_phone">TELÉFONO</string>
@@ -1767,4 +1767,23 @@ María González | Residencia Luz | +56912345678 | Encargada | Buena conducta</s
     <string name="medication_not_administered_at">No administrado a las %1$s</string>
     <string name="health_privacy_title">Información privada</string>
     <string name="health_privacy_message">Podrás ver estos datos cuando el cuidador y el representante hayan aceptado la solicitud y el acuerdo esté activo.</string>
+    <string name="app_check_unavailable">No pudimos verificar la app</string>
+    <string name="app_check_unavailable_detail">Comprueba tu conexión e inténtalo de nuevo.</string>
+    <string name="app_check_invalid">Esta versión de Cuídale no está verificada</string>
+    <string name="app_check_invalid_detail">Esta versión no es válida para acceder. Instala una versión oficial de Cuídale y vuelve a intentarlo.</string>
+    <string name="app_check_retry">Reintentar verificación</string>
+    <string name="requisitos_acciones_visibilidad">Acciones necesarias para la visibilidad</string>
+    <string name="requisitos_acciones_visibilidad_descripcion">Completa estas acciones obligatorias para que otros usuarios puedan ver tu ficha y tú puedas consultar las suyas.</string>
+    <string name="requisitos_informacion_opcional">Información opcional</string>
+    <string name="requisitos_obligatorios">Completa las acciones obligatorias</string>
+    <string name="requisitos_visibilidad">Mientras falten estas acciones, tu ficha no podrá aparecer en la búsqueda ni en el mapa. Complétalas para que otros usuarios puedan encontrarte.</string>
+    <string name="requisitos_contratacion">Completa estos datos del paciente para habilitar la búsqueda de cuidadores desde Inicio y poder contratar.</string>
+    <string name="requisitos_recomendaciones">Para completar la información</string>
+    <string name="requisitos_ficha_cuidador">Completar ficha del cuidador</string>
+    <string name="requisitos_ficha_familiar">Completar ficha del familiar</string>
+    <string name="requisitos_completo">Todos los requisitos completos</string>
+    <string name="requisitos_pendientes_progreso">Por completar: %1$d</string>
+    <string name="requisitos_etiqueta_obligatorio">%1$s · Obligatorio</string>
+    <string name="phone_auth_app_verification_failed">Firebase no pudo verificar esta instalación para enviar el SMS. Comprueba que la firma del APK esté registrada en Firebase Authentication y vuelve a intentarlo.</string>
+    <string name="requisitos_acciones_pendientes">Acciones pendientes: %1$d</string>
 </resources>

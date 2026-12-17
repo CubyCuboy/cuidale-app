@@ -3,7 +3,7 @@ package com.example.cuidaleapp.activities
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import com.example.cuidaleapp.ui.components.setVerifiedContent as setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
@@ -31,11 +31,10 @@ class RegisterActivity : ComponentActivity() {
         val externalDisplayName = intent.getStringExtra("EXTERNAL_DISPLAY_NAME") ?: ""
         val externalPhotoUrl = intent.getStringExtra("EXTERNAL_PHOTO_URL") ?: ""
 
-        if (isExternal) {
-            registerViewModel.initExternal(externalEmail, externalUid, externalProvider, externalDisplayName, externalPhotoUrl)
-        }
-
         setContent {
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                if (isExternal) registerViewModel.initExternal(externalEmail, externalUid, externalProvider, externalDisplayName, externalPhotoUrl)
+            }
             val isDark by loginViewModel.isDarkMode.collectAsState()
             
             CuidaleAppRoot(darkTheme = isDark) {

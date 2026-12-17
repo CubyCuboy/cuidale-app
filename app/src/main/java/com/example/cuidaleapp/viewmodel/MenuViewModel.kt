@@ -22,7 +22,10 @@ class MenuViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("cuidale_prefs", Context.MODE_PRIVATE)
     private val userSession = UserSession(application)
 
-    private val _userData = MutableStateFlow(userSession.getUser())
+    private fun perfilLocal(uid: String?): UserData =
+        userSession.getUser().takeIf { uid != null && it.uid == uid } ?: UserData()
+
+    private val _userData = MutableStateFlow(perfilLocal(auth.currentUser?.uid))
     val userData: StateFlow<UserData> = _userData.asStateFlow()
 
     private val _isLoggedOut = MutableStateFlow(false)
@@ -66,10 +69,10 @@ class MenuViewModel(application: Application) : AndroidViewModel(application) {
                     userSession.saveUser(remoteUser)
                     _userData.value = remoteUser
                 } else {
-                    _userData.value = userSession.getUser()
+                    _userData.value = perfilLocal(auth.currentUser?.uid)
                 }
             } catch (e: Exception) {
-                _userData.value = userSession.getUser()
+                _userData.value = perfilLocal(auth.currentUser?.uid)
             }
         }
     }

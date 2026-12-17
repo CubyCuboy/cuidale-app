@@ -1,5 +1,6 @@
 package com.example.cuidaleapp.viewmodel
 
+import com.example.cuidaleapp.R
 import android.app.Activity
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -7,7 +8,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.cuidaleapp.data.UserSession
 import com.example.cuidaleapp.utils.PhoneUtils
 import com.google.firebase.FirebaseException
+import com.google.firebase.FirebaseTooManyRequestsException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthMissingActivityForRecaptchaException
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.PhoneAuthCredential
 import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
@@ -82,7 +87,7 @@ class PhoneVerificationViewModel(application: Application) : AndroidViewModel(ap
         }
     }
 
-    fun sendVerificationCode(activity: Activity) {
+    fun sendVerificationCode(activity: Activity, forceResend: Boolean = false) {
         val phone = _phoneNumber.value.trim()
         if (phone.isEmpty()) {
             _uiState.value = PhoneVerificationUiState.Error("Ingresa un número de teléfono válido")
@@ -101,7 +106,10 @@ class PhoneVerificationViewModel(application: Application) : AndroidViewModel(ap
             }
 
             override fun onVerificationFailed(e: FirebaseException) {
-                _uiState.value = PhoneVerificationUiState.Error(e.localizedMessage ?: "Fallo en la verificación")
+                val tipo = (e as? com.google.firebase.auth.FirebaseAuthException)?.errorCode
+                    ?: e.javaClass.simpleName
+                android.util.Log.w("CuidaLePhoneAuth", "Verificación SMS rechazada ($tipo).")
+                _uiState.value = PhoneVerificationUiState.Error(mensajeVerificacion(e))
             }
 
             override fun onCodeSent(
@@ -122,8 +130,47 @@ class PhoneVerificationViewModel(application: Application) : AndroidViewModel(ap
             .setTimeout(60L, TimeUnit.SECONDS)
             .setActivity(activity)
             .setCallbacks(callbacks)
+            .apply {
+                val token = resendToken
+                if (forceResend && token != null) {
+                    setForceResendingToken(token)
+                }
+            }
             .build()
         PhoneAuthProvider.verifyPhoneNumber(options)
+    }
+
+    private fun mensajeVerificacion(e: FirebaseException): String {
+        if (e is FirebaseAuthMissingActivityForRecaptchaException) {
+            return "No se pudo iniciar la verificación de seguridad de reCAPTCHA. Vuelve a intentarlo."
+        }
+        if (e is FirebaseTooManyRequestsException) {
+            return "Google bloqueó temporalmente las solicitudes de este dispositivo por demasiados intentos. Registra el número en 'Números de teléfono para pruebas' en Firebase Console o espera unos minutos."
+        }
+        val raw = e.localizedMessage.orEmpty()
+        val detalle = generateSequence<Throwable>(e) { it.cause }
+            .mapNotNull { it.message }
+            .joinToString(" ")
+        val texto = listOf(raw, detalle).joinToString(" ")
+
+        val codigo = (e as? com.google.firebase.auth.FirebaseAuthException)?.errorCode.orEmpty()
+        val errorApp = codigo in setOf(
+            "ERROR_MISSING_APP_IDENTIFIER", "ERROR_APP_NOT_AUTHORIZED", "ERROR_INVALID_APP_CREDENTIAL",
+            "ERROR_MISSING_APP_CREDENTIAL", "ERROR_CAPTCHA_CHECK_FAILED"
+        ) || listOf("app identifier", "play integrity", "play_integrity_token", "recaptcha", "17028", "not authorized")
+            .any { texto.contains(it, ignoreCase = true) }
+
+        val recursos = getApplication<Application>()
+        return when {
+            errorApp -> recursos.getString(R.string.phone_auth_app_verification_failed)
+            e is FirebaseAuthInvalidCredentialsException ->
+                "El número de teléfono no es válido. Revísalo e inténtalo de nuevo."
+            texto.contains("17010") || texto.contains("TOO_MANY_ATTEMPTS", ignoreCase = true) ->
+                "Demasiados intentos. Espera unos minutos antes de reintentar."
+            e is com.google.firebase.FirebaseNetworkException || texto.contains("network", ignoreCase = true) ->
+                "No hay conexión a internet. Revisa tu red e inténtalo de nuevo."
+            else -> "No se pudo enviar el código de verificación. Inténtalo de nuevo."
+        }
     }
 
     fun verifyCode() {
@@ -156,6 +203,18 @@ class PhoneVerificationViewModel(application: Application) : AndroidViewModel(ap
                 val user = auth.currentUser
                 if (user != null) {
                     val formattedPhone = PhoneUtils.formatChileanPhone(_phoneNumber.value)
+
+                    try {
+                        user.updatePhoneNumber(credential).await()
+                    } catch (_: FirebaseAuthUserCollisionException) {
+                        if (user.phoneNumber != PhoneUtils.formatForFirebase(_phoneNumber.value)) {
+                            _uiState.value = PhoneVerificationUiState.Error(
+                                "Este número ya está asociado a otra cuenta."
+                            )
+                            return@launch
+                        }
+                    }
+
                     val updates = mapOf(
                         "telefonoVerificado" to true,
                         "telefono" to formattedPhone

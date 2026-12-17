@@ -26,8 +26,16 @@ import com.example.cuidaleapp.ui.components.*
 import com.example.cuidaleapp.ui.theme.CuidaleThemeExtras
 import com.example.cuidaleapp.viewmodel.PhoneVerificationViewModel
 import com.example.cuidaleapp.viewmodel.PhoneVerificationUiState
-import android.app.Activity
 import androidx.compose.foundation.shape.CircleShape
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @Composable
 fun PhoneVerificationScreen(
@@ -42,6 +50,10 @@ fun PhoneVerificationScreen(
     val timeLeft by viewModel.timeLeft.collectAsState()
     val attemptsLeft by viewModel.attemptsLeft.collectAsState()
     val context = LocalContext.current
+
+    val activity = remember(context) { context.findActivity() }
+    val enviarCodigo: () -> Unit = { activity?.let { viewModel.sendVerificationCode(it) } }
+    val reenviarCodigo: () -> Unit = { activity?.let { viewModel.sendVerificationCode(it, forceResend = true) } }
 
     val onGradientText = CuidaleThemeExtras.customColors.onGradient
     val stepsLabels = listOf(
@@ -114,7 +126,7 @@ fun PhoneVerificationScreen(
                         Step1PhoneContent(
                             phone = phone,
                             onPhoneChange = viewModel::onPhoneChange,
-                            onSend = { viewModel.sendVerificationCode(context as Activity) },
+                            onSend = enviarCodigo,
                             isDark = isDark,
                             isLoading = false,
                             error = error
@@ -128,7 +140,7 @@ fun PhoneVerificationScreen(
                             attemptsLeft = attemptsLeft,
                             onCodeChange = viewModel::onCodeChange,
                             onVerify = viewModel::verifyCode,
-                            onResend = { viewModel.sendVerificationCode(context as Activity) },
+                            onResend = reenviarCodigo,
                             onBack = viewModel::resetToStep1,
                             isDark = isDark,
                             isLoading = false,
@@ -148,13 +160,13 @@ fun PhoneVerificationScreen(
                              Step2CodeContent(
                                 code = code, phone = phone, timeLeft = timeLeft, attemptsLeft = attemptsLeft,
                                 onCodeChange = viewModel::onCodeChange, onVerify = viewModel::verifyCode, 
-                                onResend = { viewModel.sendVerificationCode(context as Activity) }, 
+                                onResend = reenviarCodigo, 
                                 onBack = viewModel::resetToStep1, isDark = isDark, isLoading = false, error = error
                             )
                         } else {
                             Step1PhoneContent(
                                 phone = phone, onPhoneChange = viewModel::onPhoneChange, 
-                                onSend = { viewModel.sendVerificationCode(context as Activity) }, 
+                                onSend = enviarCodigo, 
                                 isDark = isDark, isLoading = false, error = error
                             )
                         }

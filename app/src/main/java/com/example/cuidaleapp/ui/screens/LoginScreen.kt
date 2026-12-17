@@ -504,17 +504,16 @@ fun LoginForm(
 
 @Composable
 fun LoginLoadingScreen() {
-    val gradient = CuidaleThemeExtras.gradient
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(gradient.top, gradient.bottom))),
+            .background(CuidaleThemeExtras.screenBackground),
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             AnimatedLoadingDots(
                 text = stringResource(R.string.common_loading_short),
-                color = CuidaleThemeExtras.customColors.onGradient,
+                color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.fillMaxWidth()
             )
         }

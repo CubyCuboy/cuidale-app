@@ -6,8 +6,6 @@ import androidx.compose.ui.graphics.Color
 val CuidaleBackgroundLight = Color(0xFFD4EDF3)
 val CuidaleRequestSurfaceLight = Color(0xFFE0F2F7)
 val CuidaleRequestBorderLight = Color(0xFF7DB8C9)
-val CuidaleBlueTopLight = Color(0xFF48CAE4)
-val CuidaleBlueBottomLight = Color(0xFF0077B6)
 val CuidaleSurfaceLight = Color(0xFFF6FCFE)
 val CuidaleSurfaceSoftLight = Color(0xFFE8F6FA)
 val CuidaleSurfaceSoftLightVariant = CuidaleSurfaceSoftLight

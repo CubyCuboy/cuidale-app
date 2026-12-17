@@ -32,15 +32,15 @@ fun InformeServicioScreen(
     informe: InformeTurno,
     onNavigateBack: () -> Unit
 ) {
-    val gradient = CuidaleThemeExtras.gradient
+    val headerColor = MaterialTheme.colorScheme.onBackground
 
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
-                title = { Text(stringResource(R.string.informe_titulo), fontWeight = FontWeight.Bold, color = Color.White) },
+                title = { Text(stringResource(R.string.informe_titulo), fontWeight = FontWeight.Bold, color = headerColor) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = headerColor)
                     }
                 },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color.Transparent)
@@ -51,7 +51,7 @@ fun InformeServicioScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(gradient.top, gradient.bottom)))
+                .background(CuidaleThemeExtras.screenBackground)
                 .padding(innerPadding)
         ) {
             LazyColumn(

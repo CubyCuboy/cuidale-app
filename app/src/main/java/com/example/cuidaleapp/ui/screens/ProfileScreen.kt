@@ -235,11 +235,12 @@ fun ProfileScreen(
                                         com.example.cuidaleapp.ui.components.VerificationBadge(userData.verificacionOficial)
                                     }
 
-                                    if (userData.telefono.isNotEmpty() && !userData.telefonoVerificado) {
+                                    if (userData.uid.isNotBlank() && !userData.telefonoVerificado) {
                                         Spacer(modifier = Modifier.height(12.dp))
                                         Surface(
                                             color = customColors.warningContainer,
                                             shape = RoundedCornerShape(12.dp),
+                                            enabled = isOnline,
                                             onClick = {
                                                 context.startActivity(Intent(context, PhoneVerificationActivity::class.java))
                                             }
@@ -248,8 +249,9 @@ fun ProfileScreen(
                                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Icon(Icons.Default.VerifiedUser, null, modifier = Modifier.size(14.dp), tint = customColors.warning)
-                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Icon(Icons.Default.Phone, contentDescription = null,
+                                                    modifier = Modifier.size(14.dp), tint = customColors.warning)
+                                                Spacer(Modifier.width(6.dp))
                                                 Text(
                                                     stringResource(R.string.profile_verify_now),
                                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
@@ -490,24 +492,6 @@ fun ProfileScreen(
                                 modifier = Modifier.padding(start = 8.dp, bottom = 12.dp)
                             )
 
-                            // Requisitos de la ficha (la foto del cuidador se repite aquí: es requisito de ambos).
-                            if (fichaState is FichaState.View || fichaState is FichaState.NotFound) {
-                                val requisitosDeFicha = com.example.cuidaleapp.ui.components.requisitosFicha(
-                                    userData,
-                                    (fichaState as? FichaState.View)?.data
-                                )
-                                if (requisitosDeFicha.pendientes.isNotEmpty()) {
-                                    com.example.cuidaleapp.ui.components.TarjetaRequisitos(
-                                        titulo = if (userData.rol == "cuidador") "Completitud de la ficha técnica" else "Ficha del familiar",
-                                        estado = requisitosDeFicha,
-                                        accentColor = accentColor,
-                                        textColor = textColor,
-                                        secondaryTextColor = secondaryTextColor,
-                                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 16.dp)
-                                    )
-                                }
-                            }
-
                             Crossfade(
                                 targetState = fichaState,
                                 animationSpec = tween(350),
@@ -518,6 +502,15 @@ fun ProfileScreen(
                                         FichaSkeleton()
                                     }
                                     is FichaState.View -> {
+                                        if (isFichaExpanded) {
+                                            RequisitosFichaEnVista(
+                                                usuario = userData,
+                                                rol = fichaRole.ifBlank { userData.rol },
+                                                datos = state.data,
+                                                accentColor = accentColor,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                                            )
+                                        }
                                         ProfileDetailView(
                                             role = fichaRole,
                                             data = state.data,

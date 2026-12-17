@@ -14,6 +14,7 @@ val localProperties = Properties().apply {
     }
 }
 val mapboxToken: String = localProperties.getProperty("MAPBOX_PUBLIC_TOKEN") ?: ""
+val recaptchaSiteKey: String = localProperties.getProperty("RECAPTCHA_SITE_KEY") ?: ""
 
 android {
     namespace = "com.example.cuidaleapp"
@@ -37,6 +38,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         resValue("string", "mapbox_access_token", mapboxToken)
+        resValue("string", "recaptcha_site_key", recaptchaSiteKey)
     }
 
     buildTypes {
@@ -62,6 +64,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
@@ -108,6 +111,9 @@ dependencies {
     implementation("com.google.firebase:firebase-database")
     implementation("com.google.firebase:firebase-storage")
     implementation("com.google.firebase:firebase-functions")
+    implementation("com.google.firebase:firebase-appcheck-playintegrity")
+    implementation("com.google.firebase:firebase-appcheck-recaptcha")
+    implementation("com.google.firebase:firebase-appcheck-debug")
     implementation("com.google.android.gms:play-services-auth:22.0.0")
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)

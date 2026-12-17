@@ -12,12 +12,19 @@ import coil3.request.crossfade
 import com.example.cuidaleapp.utils.AppNavigationState
 import com.example.cuidaleapp.utils.ChatCacheStore
 import com.example.cuidaleapp.utils.ConnectivityObserver
+import com.example.cuidaleapp.utils.ResilientAppCheckProviderFactory
 import okio.Path.Companion.toPath
 
 class CuidaleApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        val recaptchaSiteKey = runCatching {
+            getString(R.string.recaptcha_site_key)
+        }.getOrDefault("")
+        com.google.firebase.appcheck.FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+            ResilientAppCheckProviderFactory(recaptchaSiteKey)
+        )
         ConnectivityObserver.initialize(this)
         ChatCacheStore.init(this)
         com.example.cuidaleapp.utils.AppDiskCacheStore.init(this)
