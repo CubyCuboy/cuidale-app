@@ -71,8 +71,7 @@ fun ProfileScreen(
     pendingNotifs: Int = 0,
     solicitudViewModel: com.example.cuidaleapp.viewmodel.SolicitudViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
     resaltarCalificaciones: Boolean = false,
-    onNavigateToHistory: () -> Unit = {},
-    onCompletarFicha: (() -> Unit)? = null
+    onNavigateToHistory: () -> Unit = {}
 ) {
     val isOnline by ConnectivityObserver.isOnline.collectAsState()
     val userData by viewModel.userData.collectAsState()
@@ -263,25 +262,23 @@ fun ProfileScreen(
 
                                 Spacer(modifier = Modifier.height(20.dp))
 
-                                val fichaData = (fichaState as? FichaState.View)?.data
-                                if (userData.rol in setOf("cuidador", "representante") &&
-                                    (fichaData != null || fichaState is FichaState.NotFound)
+                                // Requisitos del perfil (datos personales). Los de la ficha van en su sección.
+                                val requisitosDePerfil = com.example.cuidaleapp.ui.components.requisitosPerfil(userData)
+                                AnimatedVisibility(
+                                    visible = requisitosDePerfil.pendientes.isNotEmpty(),
+                                    enter = expandVertically(),
+                                    exit = shrinkVertically()
                                 ) {
-                                    val pasos = pasosCompletarFicha(userData.rol, fichaData)
-                                    CompletarPerfilFicha(
-                                        pasos = pasos,
-                                        esCuidador = userData.rol == "cuidador",
-                                        accentColor = accentColor,
-                                        habilitado = isOnline,
-                                        onCompletar = {
-                                            if (onCompletarFicha != null) {
-                                                onCompletarFicha()
-                                            } else {
-                                                context.startActivity(Intent(context, FichaActivity::class.java)
-                                                    .putExtra("START_EDIT_MODE", true))
-                                            }
-                                        }
-                                    )
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Spacer(modifier = Modifier.height(24.dp))
+                                        com.example.cuidaleapp.ui.components.TarjetaRequisitos(
+                                            titulo = stringResource(R.string.profile_completion_title),
+                                            estado = requisitosDePerfil,
+                                            accentColor = accentColor,
+                                            textColor = textColor,
+                                            secondaryTextColor = secondaryTextColor
+                                        )
+                                    }
                                 }
 
                                 Spacer(modifier = Modifier.height(24.dp))
@@ -493,6 +490,24 @@ fun ProfileScreen(
                                 modifier = Modifier.padding(start = 8.dp, bottom = 12.dp)
                             )
 
+                            // Requisitos de la ficha (la foto del cuidador se repite aquí: es requisito de ambos).
+                            if (fichaState is FichaState.View || fichaState is FichaState.NotFound) {
+                                val requisitosDeFicha = com.example.cuidaleapp.ui.components.requisitosFicha(
+                                    userData,
+                                    (fichaState as? FichaState.View)?.data
+                                )
+                                if (requisitosDeFicha.pendientes.isNotEmpty()) {
+                                    com.example.cuidaleapp.ui.components.TarjetaRequisitos(
+                                        titulo = if (userData.rol == "cuidador") "Completitud de la ficha técnica" else "Ficha del familiar",
+                                        estado = requisitosDeFicha,
+                                        accentColor = accentColor,
+                                        textColor = textColor,
+                                        secondaryTextColor = secondaryTextColor,
+                                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 16.dp)
+                                    )
+                                }
+                            }
+
                             Crossfade(
                                 targetState = fichaState,
                                 animationSpec = tween(350),
@@ -660,125 +675,6 @@ private fun formatMiles(valor: Int): String {
         sb.append(c)
     }
     return sb.toString()
-}
-
-internal data class PasoCompletarFicha(
-    val titulo: Int,
-    val completo: Boolean,
-    val certificado: Boolean = false
-)
-
-internal fun pasosCompletarFicha(rol: String, ficha: Map<String, Any>?): List<PasoCompletarFicha> {
-    val datos = ficha.orEmpty()
-    fun campo(clave: String): Boolean = when (val valor = datos[clave]) {
-        is String -> valor.isNotBlank()
-        is Number -> valor.toDouble() > 0
-        else -> false
-    }
-    fun lista(clave: String): Boolean =
-        (datos[clave] as? List<*>)?.any { it is String && it.isNotBlank() } == true
-
-    if (rol == "cuidador") {
-        val tieneCertificado = (datos["certificados"] as? List<*>)?.any { elemento ->
-            val documento = elemento as? Map<*, *> ?: return@any false
-            (documento["urlArchivo"] as? String)?.isNotBlank() == true ||
-                (documento["storagePath"] as? String)?.isNotBlank() == true
-        } == true
-        return listOf(
-            PasoCompletarFicha(R.string.profile_step_training, campo("especializacion")),
-            PasoCompletarFicha(R.string.profile_step_presentation, campo("descripcion")),
-            PasoCompletarFicha(R.string.profile_step_availability, lista("comunas") && lista("horarios")),
-            PasoCompletarFicha(R.string.profile_step_certificates, tieneCertificado, certificado = true)
-        )
-    }
-
-    return listOf(
-        PasoCompletarFicha(R.string.profile_step_family_identity, listOf("nombre_completo", "edad", "genero").all(::campo)),
-        PasoCompletarFicha(R.string.profile_step_family_location, listOf("region", "comuna", "calle", "numero").all(::campo)),
-        PasoCompletarFicha(R.string.profile_step_family_care, listOf("nivel_dependencia", "movilidad", "comunicacion").all(::campo))
-    )
-}
-
-@Composable
-private fun CompletarPerfilFicha(
-    pasos: List<PasoCompletarFicha>,
-    esCuidador: Boolean,
-    accentColor: Color,
-    habilitado: Boolean,
-    onCompletar: () -> Unit
-) {
-    val completos = pasos.count { it.completo }
-    val progreso = completos.toFloat() / pasos.size
-    val colors = MaterialTheme.colorScheme
-    val customColors = CuidaleThemeExtras.customColors
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = stringResource(R.string.profile_completion_title),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = stringResource(if (esCuidador) R.string.profile_completion_caregiver else R.string.profile_completion_family),
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant
-        )
-        Text(stringResource(R.string.profile_completion_progress, completos, pasos.size, (progreso * 100).toInt()),
-            style = MaterialTheme.typography.labelMedium, color = accentColor)
-        LinearProgressIndicator(
-            progress = { progreso },
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(50)),
-            color = accentColor,
-            trackColor = accentColor.copy(alpha = 0.12f)
-        )
-        pasos.forEachIndexed { index, paso ->
-            val advertencia = paso.certificado && !paso.completo
-            Surface(
-                color = if (advertencia) customColors.warningContainer else colors.surfaceVariant.copy(alpha = 0.48f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = when {
-                            advertencia -> Icons.Default.WarningAmber
-                            paso.completo -> Icons.Default.CheckCircle
-                            else -> Icons.Default.RadioButtonUnchecked
-                        },
-                        contentDescription = null,
-                        tint = if (advertencia) customColors.warning else accentColor
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = stringResource(R.string.profile_completion_step, index + 1, stringResource(paso.titulo)),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colors.onSurface
-                        )
-                        Text(
-                            text = stringResource(when {
-                                advertencia -> R.string.profile_completion_certificates_warning
-                                paso.completo -> R.string.profile_completion_done
-                                else -> R.string.profile_completion_pending
-                            }),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-        if (completos < pasos.size) {
-            OutlinedButton(
-                onClick = onCompletar,
-                enabled = habilitado,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text(stringResource(R.string.profile_completion_open_form)) }
-        }
-    }
 }
 
 @Composable

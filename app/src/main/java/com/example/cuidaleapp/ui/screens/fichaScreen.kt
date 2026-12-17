@@ -216,6 +216,14 @@ fun FichaScreen(
                                 val tareasPlantilla by viewModel.tareasPlantilla.collectAsState()
                                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                     if (role == "cuidador") {
+                                        // Lo que falta para que la ficha esté completa (incluida la foto de perfil,
+                                        // que se pide en perfil y en ficha porque sin ella el cuidador no es visible).
+                                        com.example.cuidaleapp.ui.components.TarjetaRequisitos(
+                                            titulo = "Completitud de la ficha técnica",
+                                            estado = com.example.cuidaleapp.ui.components.requisitosFicha(userData, targetState.data),
+                                            accentColor = accentColor,
+                                            modifier = Modifier.padding(horizontal = 4.dp)
+                                        )
                                         CaregiverFichaView(
                                             data = targetState.data,
                                             tareasPlantilla = tareasPlantilla,
@@ -271,7 +279,15 @@ fun FichaScreen(
                                     )
                                 }
                             }
-                            is FichaState.NotFound -> {
+                            is FichaState.NotFound -> Column {
+                                if (role == "cuidador" && userData.fotoUrl.isBlank()) {
+                                    com.example.cuidaleapp.ui.components.TarjetaRequisitos(
+                                        titulo = "Para aparecer en búsquedas",
+                                        estado = com.example.cuidaleapp.ui.components.requisitosFicha(userData, null),
+                                        accentColor = accentColor,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
+                                    )
+                                }
                                 FichaPlaceholder(
                                     role = role,
                                     accentColor = accentColor,

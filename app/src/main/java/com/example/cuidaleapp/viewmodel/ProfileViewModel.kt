@@ -476,6 +476,9 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                 false
             }
 
+            // Se activa si el cuidador no tiene ficha (ver la carga de la ficha más abajo).
+            var fichaCuidadorFaltante = false
+
             // Perfil ajeno: solo los datos públicos (usuarios/{uid} solo lo lee su dueño).
             otherProfileListener = db.collection(if (targetUid == myUid) "usuarios" else "perfiles").document(targetUid)
                 .addSnapshotListener { doc, e ->
@@ -498,8 +501,9 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                         return@addSnapshotListener
                     }
 
-                    val fotoCuidadorVacia = user?.rol == "cuidador" && user.fotoUrl.isBlank()
-                    if (fotoCuidadorVacia && myUid != targetUid && !estaVinculado) {
+                    // Foto y ficha son obligatorias para que un cuidador sea visible.
+                    val cuidadorIncompleto = user?.rol == "cuidador" && (user.fotoUrl.isBlank() || fichaCuidadorFaltante)
+                    if (cuidadorIncompleto && myUid != targetUid && !estaVinculado) {
                         _otherProfileState.value = RemoteState.Error("Este perfil no se encuentra disponible.")
                         _otherFichaState.value = FichaState.Error("Perfil Incompleto")
                         return@addSnapshotListener
@@ -527,6 +531,13 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     }
                 } else {
                     _otherFichaState.value = FichaState.NotFound
+                    if (myUid != targetUid && !estaVinculado) {
+                        fichaCuidadorFaltante = true
+                        if (_otherUserData.value?.uid == targetUid && _otherUserData.value?.rol == "cuidador") {
+                            _otherProfileState.value = RemoteState.Error("Este perfil no se encuentra disponible.")
+                            _otherFichaState.value = FichaState.Error("Perfil Incompleto")
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 _otherFichaState.value = FichaState.Error("Error")

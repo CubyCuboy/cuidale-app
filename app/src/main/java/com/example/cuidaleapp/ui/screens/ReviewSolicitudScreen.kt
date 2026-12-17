@@ -321,11 +321,13 @@ fun ReviewSolicitudScreen(
                                     icon = Icons.Default.CheckCircle,
                                     onClick = {
                                         postulando = true
-                                        viewModel.postularASolicitud(solicitud) {
+                                        viewModel.postularASolicitud(solicitud) { error ->
                                             postulando = false
-                                            yaPostulado = true
+                                            if (error == null) yaPostulado = true
                                             scope.launch {
-                                                snackbarHostState.showSnackbar("Postulación enviada. El representante debe aceptarte para iniciar el servicio.")
+                                                snackbarHostState.showSnackbar(
+                                                    error ?: "Postulación enviada. El representante debe aceptarte para iniciar el servicio."
+                                                )
                                             }
                                         }
                                     }
